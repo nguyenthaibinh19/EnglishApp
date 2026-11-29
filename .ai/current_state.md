@@ -4,9 +4,11 @@
 
 ## Latest verified coordination checkpoint — 2026-11-29
 
-**Current priority:** **Phase 20.1 Integrated Local Product Candidate** — Owner review on branch `phase20.1/integrated-local-candidate`. Tag `APP_20D1_INTEGRATED_LOCAL_CANDIDATE_READY_FOR_OWNER_REVIEW`. Proposed version **v1.6.0** is **not** authorized for public release. **Do not merge** before Architect review. Notes: [PHASE-20.1-integrated-local-candidate.md](plans/PHASE-20.1-integrated-local-candidate.md). Artifacts: `D:\EnglishApp\.local\20d1-candidate\`.
+**Current priority:** **Phase 20.1 closeout → Phase 20.2 production readiness.** Owner trial accepted (`APP_20D1_OWNER_TRIAL_ACCEPTED_CLOSEOUT_REQUIRED`). Closeout safety corrections on `phase20.1/integrated-local-candidate` @ `f7f397a6ec8b58fd489b2bfbb87e00f29970ae5f`. Tag `APP_20D1_CLOSED_INTEGRATED_LOCAL_CANDIDATE`. Notes: [PHASE-20.1-integrated-local-candidate.md](plans/PHASE-20.1-integrated-local-candidate.md). Artifacts: `D:\EnglishApp\.local\20d1-candidate\`.
 
-**Production follow-up:** Phase 20.2 readiness checklist only (genuine AI, production-data activation, v1.5.0 compatibility, locked-study decision, upgrade/rollback, Cloud Sync, final release validation). Do not implement without the next Architect brief.
+**EXE revisions:** Owner-reviewed `2e5593de131900aa970fc28df3857f1aeed0a3fe`; closeout safety rebuild `f7f397a6ec8b58fd489b2bfbb87e00f29970ae5f`. Proposed **v1.6.0** remains not a public release.
+
+**AI Memory:** external read-only MCP pilot accepted (`APP_AI_MEMORY_CURSOR_CONNECTION_VERIFIED`). Does **not** authorize installing AI Memory inside LangStudyGuard.
 
 **Phase 19.6 Library, Progress and Settings is closed.** Tag `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS`. Merge PR [#42](https://github.com/nguyenthaibinh19/EnglishApp/pull/42) at `e3a63867b6e13069aad85c9b4abee2d1a723c4c0`. Merged, unreleased development functionality. Notes: [PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md). Evidence: `D:\EnglishApp\.local\19d6-preview\`. Not in the installed v1.5.0 download.
 
