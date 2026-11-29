@@ -4,8 +4,10 @@ Directional plan — **not** a rigid release commitment. Update when phases comp
 
 ## Latest operational checkpoint — 2026-11-29
 
+- **Phase 20.1 Integrated Local Product Candidate is ready for Owner review** on `phase20.1/integrated-local-candidate`. Tag `APP_20D1_INTEGRATED_LOCAL_CANDIDATE_READY_FOR_OWNER_REVIEW`. Proposed **v1.6.0** candidate only — not a public release. Notes: [PHASE-20.1-integrated-local-candidate.md](plans/PHASE-20.1-integrated-local-candidate.md). Artifacts under `D:\EnglishApp\.local\20d1-candidate\`. **Do not merge** before Architect review.
+- **Phase 20.2** (production readiness): checklist only until the next Architect brief — genuine AI, production-data activation, v1.5.0 compatibility, locked-study decision, upgrade/rollback, Cloud Sync, final release validation.
 - **Phase 19.6 Library, Progress and Settings is closed and merged, and it is unreleased.** Tag `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS`. PR [#42](https://github.com/nguyenthaibinh19/EnglishApp/pull/42), merge `e3a63867b6e13069aad85c9b4abee2d1a723c4c0`. Notes: [PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md). Not in v1.5.0.
-- **Next product priority:** Production Integration and Release Candidate preparation — pending a separate Architect brief.
+- **Next product priority after 20.1 Owner/Architect review:** Phase 20.2 production readiness — pending a separate Architect brief.
 - **Phase 19.5A Progressive Sentence Practice is closed and merged, and it is unreleased.** Tag `APP_19D5A_CLOSED_SENTENCE_PRACTICE`. PR [#40](https://github.com/nguyenthaibinh19/EnglishApp/pull/40), merge `5812be03feb507e4656c78e5c157f80f12f42a96`. Notes: [PHASE-19.5A-sentence-practice.md](plans/PHASE-19.5A-sentence-practice.md). Dutch A1 author-curated / pending expert validation. Not in v1.5.0.
 - **Phase 19.5B Structured AI Feedback and Sentence Skill is closed and merged, and it is unreleased.** Tag `APP_19D5B_CLOSED_STRUCTURED_FEEDBACK_SENTENCE_SKILL`. PR [#41](https://github.com/nguyenthaibinh19/EnglishApp/pull/41), merge `98cf2191a9ebbb0d6f513c14cbaedf898fefdd48`. Notes: [PHASE-19.5B-structured-feedback-sentence-skill.md](plans/PHASE-19.5B-structured-feedback-sentence-skill.md). ADR-027 Accepted. Not in v1.5.0.
 - **Phase 19.4C is closed and merged, and it is unreleased.** PR #38, merge `55a1efc9b6b9d76f621b2e4f7740c3470ac77192`. Opt-in isolated Adaptive Study on FreeHome/StudyMaster. Notes: [PHASE-19.4C-adaptive-study-integration.md](plans/PHASE-19.4C-adaptive-study-integration.md).
@@ -13,7 +15,7 @@ Directional plan — **not** a rigid release commitment. Update when phases comp
 - **Phase 19.4A is closed and merged, and it is unreleased.** PR #34, merge `e33373110544a1ca4fca6905b8741d47e4932fc4`. Notes: [PHASE-19.4A-adaptive-vocabulary.md](plans/PHASE-19.4A-adaptive-vocabulary.md).
 - **Phase 19.3 is closed.** Merged by PR #32 at `7aedf7a423d2ef244ce37b5d3f348c7f75ed0241`. Local Windows speech is in source. Not in the public v1.5.0 download.
 - **Phase 19.2B UI is merged** (PR #31, `5f8f3c0`) and is also not in v1.5.0. The Tkinter fallback branch stays unmerged.
-- **Next review:** Production Integration / RC brief. Do not replace the legacy quiz on the installed Study button.
+- **Next review:** Owner explores the 20.1 local candidate; Architect reviews before merge. Installed Study button stays legacy until a production brief.
 - 18C.1, 18C.2, and 18C.3B remain **CLOSED**. 18B.10A remains **AUDIT ACCEPTED, IMPLEMENTATION DEFERRED**. 18B.10B–E remain **NOT AUTHORIZED**.
 - **18B.9 PAUSED, NOT CLOSED.** Google Drive stays **NOT CONFIGURED**. Staging deployment **NOT STARTED**. The 2026-11-24 note that production Cloud Sync was ON for the pilot was not rechecked on 2026-11-27. The November 25 backup-timer elapse is historical.
 - Taste Skill and AI Memory are **PROPOSED — NOT AUDITED — NOT AUTHORIZED FOR INSTALLATION**. See [AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md](plans/AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md).

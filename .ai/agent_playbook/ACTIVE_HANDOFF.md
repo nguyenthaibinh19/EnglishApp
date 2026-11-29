@@ -5,26 +5,32 @@ Rolling coordination checkpoint. Product position is [current_state.md](../curre
 ## 1. Checkpoint metadata
 
 - Written: 2026-11-29.
-- Tag: `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS`. Phase 19.6 Library, Progress and Settings is closed. Merge PR [#42](https://github.com/nguyenthaibinh19/EnglishApp/pull/42) at `e3a63867b6e13069aad85c9b4abee2d1a723c4c0`. Merged, unreleased development functionality.
-- Prior closed: `APP_19D5B_CLOSED_STRUCTURED_FEEDBACK_SENTENCE_SKILL` / Phase 19.5B merge PR [#41](https://github.com/nguyenthaibinh19/EnglishApp/pull/41) at `98cf2191a9ebbb0d6f513c14cbaedf898fefdd48`.
-- Public release remains v1.5.0. Phase 19 UI/audio/adaptive/practice/19.5/19.6 are not in that download.
+- Tag: `APP_20D1_INTEGRATED_LOCAL_CANDIDATE_READY_FOR_OWNER_REVIEW`.
+- Branch: `phase20.1/integrated-local-candidate` (review only — **do not merge** before Architect review).
+- Baseline main: `df846c6d0622e5a758660503ba0136e018f19b56`.
+- Prior closed: `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS` / Phase 19.6 merge PR [#42](https://github.com/nguyenthaibinh19/EnglishApp/pull/42).
+- Proposed candidate version: **v1.6.0** (not authorized for public release). Installed download remains **v1.5.0**.
 - 18C.1–18C.3B remain CLOSED. 18B.10A **AUDIT ACCEPTED, IMPLEMENTATION DEFERRED.** 18B.9 **PAUSED.** Staging **NOT STARTED.**
 - Taste Skill and AI Memory remain **PROPOSED — NOT AUTHORIZED FOR INSTALLATION.**
-- Ecosystem: `C-APP-AI-001` v0.2.0 unchanged. Deployed `/api/grade` unchanged. No private AI repo changes. `LocalAIProvider` still **NOT AUTHORIZED**.
+- Ecosystem: `C-APP-AI-001` v0.2.0 unchanged. Deployed `/api/grade` unchanged. No private AI repo changes. `LocalAIProvider` still **NOT AUTHORIZED**. No live AI in Phase 20.1.
 
 ## 2. Evidence
 
-- Phase 19.6: [PHASE-19.6-library-progress-settings.md](../plans/PHASE-19.6-library-progress-settings.md).
-- Demo root `D:\EnglishApp\.local\19d6-preview`. Screenshots under `screenshots/`. Evidence JSON `library-progress-settings-evidence.json`.
-- Activation for sentence summary / adaptive paths: `LG_ADAPTIVE_STUDY=1` + isolated `LG_DATA_DIR` + `LOCK_SCREEN=0`.
-- Closeout verification **125 passed, 1 skipped, 0 failed** (per-file). Focused 19.6 file: **12 passed**.
+- Plan: [PHASE-20.1-integrated-local-candidate.md](../plans/PHASE-20.1-integrated-local-candidate.md).
+- Candidate root: `D:\EnglishApp\.local\20d1-candidate\`.
+- EXE: `D:\EnglishApp\.local\20d1-candidate\dist\langstudyguard-local-candidate.exe`.
+- Launcher: `D:\EnglishApp\.local\20d1-candidate\Launch-Local-Candidate.bat`.
+- Synthetic data: `D:\EnglishApp\.local\20d1-candidate\data\`.
+- Smoke evidence: `product-smoke-evidence.json` + `screenshots\` under the candidate root.
+- Activation: EXE basename / `LG_LOCAL_CANDIDATE=1` / `--local-candidate` + `LG_ADAPTIVE_STUDY=1` + `LG_DATA_DIR` under `20d1-candidate` + `LOCK_SCREEN=0`.
 
 ## 3. Next authorized action
 
-1. Wait for the Production Integration and Release Candidate Architect brief. Do not start RC work from this checkpoint alone.
-2. Do not expose sentence practice or Adaptive Study on the installed Study button. Do not rebuild or publish an executable without a release brief.
-3. Do not sync PracticeRecord or SentenceSkillRecord, migrate `account_study.db`, change deployed `/api/grade`, or open a Grammar Library browser without a new brief.
-4. Do not install Taste Skill or AI Memory. Leave Phase 18 safety decisions closed.
+1. Product Owner launches the local candidate via the bat launcher and explores the integrated learning flow.
+2. Architect reviews the branch; merge only after Architect approval.
+3. Do not implement Phase 20.2 production changes without the next Architect brief.
+4. Do not publish GitHub Releases, replace installed v1.5.0, write production AppData, enable Startup, or call live AI from this candidate.
+5. Do not install Taste Skill or AI Memory. Leave Phase 18 safety decisions closed.
 
 ## 4. STOP
 

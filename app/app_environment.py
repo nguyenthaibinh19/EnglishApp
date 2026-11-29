@@ -96,16 +96,30 @@ class EnvironmentIdentity:
     identity_error: str = ""
     # Explicit RC smoke overlay — independent of production build channel.
     rc_smoke: bool = False
+    # Phase 20.1 local product candidate — independent of production EXE.
+    local_candidate: bool = False
 
     @property
     def is_production(self) -> bool:
-        return self.runtime_environment == ENV_PRODUCTION and not self.rc_smoke
+        return (
+            self.runtime_environment == ENV_PRODUCTION
+            and not self.rc_smoke
+            and not self.local_candidate
+        )
 
     @property
     def is_non_production(self) -> bool:
-        return self.runtime_environment != ENV_PRODUCTION or self.rc_smoke
+        return (
+            self.runtime_environment != ENV_PRODUCTION
+            or self.rc_smoke
+            or self.local_candidate
+        )
 
     def display_title(self, app_name: str = "Language Guard") -> str:
+        if self.local_candidate:
+            ver = self.version if self.version and self.version != "unknown" else ""
+            suffix = f" v{ver}" if ver else ""
+            return f"{app_name} — LOCAL CANDIDATE{suffix}"
         if self.rc_smoke:
             return f"{app_name} — PRODUCTION BACKEND · RC TEST DATA"
         label = {
@@ -118,6 +132,8 @@ class EnvironmentIdentity:
     def banner_text(self) -> str:
         if self.identity_error:
             return f"ENVIRONMENT ERROR — {self.identity_error}"
+        if self.local_candidate:
+            return "LOCAL CANDIDATE — isolated synthetic data · not production"
         if self.rc_smoke:
             return "PRODUCTION BACKEND · RC TEST DATA"
         if self.runtime_environment == ENV_PRODUCTION:
@@ -334,6 +350,14 @@ def resolve_identity(
         exe_name = RC_EXE_BASENAME
         startup = RC_STARTUP_LINK
 
+    local_cand = False
+    try:
+        from local_candidate import is_local_candidate as _is_local_candidate
+
+        local_cand = bool(_is_local_candidate(frozen=frozen))
+    except Exception:
+        local_cand = False
+
     return EnvironmentIdentity(
         build_channel=build_channel or "unknown",
         runtime_environment=display_runtime,
@@ -346,6 +370,7 @@ def resolve_identity(
         network_writes_allowed=writes_ok,
         identity_error=error,
         rc_smoke=bool(rc_active and not error),
+        local_candidate=bool(local_cand and not error),
     )
 
 

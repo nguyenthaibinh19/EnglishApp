@@ -1171,6 +1171,8 @@ class StudyMasterApp:
                 ),
             )
             return
+        # Ordinary path: no Fake AI. Simulated AI only when explicitly opted in.
+        from local_candidate import sentence_simulated_ai_enabled
         code = config.active_code() if code is None else code
         code = str(code or "").strip().lower()
         if (
@@ -1255,7 +1257,12 @@ class StudyMasterApp:
             )
 
         self._suspend_for_activity()
-        grade_service = build_demo_grade_service("accept_valid")
+        if sentence_simulated_ai_enabled():
+            grade_service = build_demo_grade_service("accept_valid")
+        else:
+            # Reviewed local answers still grade locally. Unlisted open writing
+            # receives honest ungraded feedback (no FakeSentenceGradeProvider).
+            grade_service = None
         if after_vocab:
             self._resume_after_sentence = (code, generation)
             self._sentence_resume_done = False
@@ -2128,14 +2135,28 @@ def main():
     import sys
 
     from home_app import FreeHome
+    from local_candidate import candidate_isolation_error, is_local_candidate
 
     problem = config.data_root_error()
     if problem:
         root = tk.Tk()
         root.withdraw()
+        label = (
+            "Local candidate stopped before opening data.\n"
+            if is_local_candidate()
+            else "RC smoke stopped before opening data.\n"
+        )
+        messagebox.showerror(config.APP_NAME, label + problem)
+        root.destroy()
+        return
+
+    candidate_problem = candidate_isolation_error()
+    if candidate_problem:
+        root = tk.Tk()
+        root.withdraw()
         messagebox.showerror(
             config.APP_NAME,
-            "RC smoke stopped before opening data.\n" + problem,
+            "Local candidate stopped before opening data.\n" + candidate_problem,
         )
         root.destroy()
         return

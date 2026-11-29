@@ -374,10 +374,12 @@ def test_home_and_studymaster_lifecycle_on_one_tk(monkeypatch, tmp_path):
         home._invalidate_owned_callbacks = lambda: None
         home._stop_sync_status_polling = lambda: None
         home.refresh = lambda: None
+        home._start_study()
+        assert captured["prefer_adaptive"] is True
+        home._start_legacy_study()
+        assert captured["prefer_adaptive"] is False
         home._start_adaptive_study()
         assert captured["prefer_adaptive"] is True
-        home._start_study()
-        assert captured["prefer_adaptive"] is False
 
         for child in list(root.winfo_children()):
             try:

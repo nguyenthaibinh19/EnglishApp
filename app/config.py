@@ -61,9 +61,22 @@ def data_dir() -> str:
 
     ``LG_DATA_DIR`` may point at an isolated synthetic directory for tests.
     Non-production builds refuse production AppData / install paths (ADR-025 F1).
+    Local candidate (Phase 20.1) requires LG_DATA_DIR under ``20d1-candidate``.
     """
     identity = environment_identity()
     explicit = (os.environ.get("LG_DATA_DIR") or "").strip()
+    if getattr(identity, "local_candidate", False):
+        from local_candidate import validate_candidate_data_root
+
+        if not explicit:
+            raise app_environment.EnvironmentIdentityError(
+                "Local candidate requires LG_DATA_DIR under an isolated "
+                "20d1-candidate directory."
+            )
+        ok, detail = validate_candidate_data_root(explicit)
+        if not ok:
+            raise app_environment.EnvironmentIdentityError(detail)
+        return app_environment.assert_data_root_allowed(detail, identity=identity)
     if identity.rc_smoke:
         if not explicit:
             raise app_environment.EnvironmentIdentityError(
@@ -572,7 +585,7 @@ def reload():
     if not is_frozen():
         load_dotenv()
 
-    if identity.rc_smoke:
+    if identity.rc_smoke or getattr(identity, "local_candidate", False):
         try:
             data_dir()
         except app_environment.EnvironmentIdentityError as error:

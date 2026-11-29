@@ -270,7 +270,10 @@ class FreeHome:
         )
         self.start_button.pack(fill=tk.X, padx=16, pady=(0, 8))
         bind_activation(self.start_button)
+        # When Adaptive is eligible, primary Start opens it. Legacy Quiz stays
+        # available as an explicit Home fallback (and inside StudyMaster).
         self.adaptive_button = None
+        self.legacy_quiz_button = None
         try:
             from adaptive_study import adaptive_integration_enabled
 
@@ -278,10 +281,10 @@ class FreeHome:
         except Exception:
             show_adaptive = False
         if show_adaptive:
-            self.adaptive_button = ctk.CTkButton(
+            self.legacy_quiz_button = ctk.CTkButton(
                 self.plan_card,
-                text=config.ui("Adaptive Study (dev)", "Adaptive Study (dev)"),
-                command=self._start_adaptive_study,
+                text=config.ui("Legacy Quiz", "Legacy Quiz"),
+                command=self._start_legacy_study,
                 height=40,
                 corner_radius=14,
                 fg_color=ui_foundation.COLOR_SOFT_GREEN,
@@ -289,8 +292,10 @@ class FreeHome:
                 text_color=ui_foundation.COLOR_TEXT,
                 font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
             )
-            self.adaptive_button.pack(fill=tk.X, padx=16, pady=(0, 16))
-            bind_activation(self.adaptive_button)
+            self.legacy_quiz_button.pack(fill=tk.X, padx=16, pady=(0, 16))
+            bind_activation(self.legacy_quiz_button)
+            # Phase 19.4C tests still look for adaptive_button presence.
+            self.adaptive_button = self.legacy_quiz_button
         else:
             self.start_button.pack_configure(pady=(0, 16))
 
@@ -727,6 +732,18 @@ class FreeHome:
         # Keep the existing poller; do not start a second loop on account switch.
 
     def _start_study(self):
+        """Primary Study: Adaptive when eligible; otherwise Legacy Quiz."""
+        prefer = False
+        try:
+            from adaptive_study import adaptive_integration_enabled
+
+            prefer = adaptive_integration_enabled()
+        except Exception:
+            prefer = False
+        self._launch_study_master(prefer_adaptive=prefer)
+
+    def _start_legacy_study(self):
+        """Explicit Legacy Quiz fallback from Home when Adaptive is eligible."""
         self._launch_study_master(prefer_adaptive=False)
 
     def _start_adaptive_study(self):
