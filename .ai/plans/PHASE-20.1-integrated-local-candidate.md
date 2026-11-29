@@ -37,10 +37,12 @@ Ordinary `langstudyguard.exe` without these markers keeps the frozen Adaptive ha
 
 - Channel: `development` (staging packaging mechanics reused; local-only output).
 - Proposed version: `1.6.0` (manifest). Public release remains v1.5.0.
+- Built from commit: `2e5593de131900aa970fc28df3857f1aeed0a3fe`
 - Output root: `D:\EnglishApp\.local\20d1-candidate\`
 - EXE: `D:\EnglishApp\.local\20d1-candidate\dist\langstudyguard-local-candidate.exe`
 - Launcher: `D:\EnglishApp\.local\20d1-candidate\Launch-Local-Candidate.bat`
 - Synthetic data: `D:\EnglishApp\.local\20d1-candidate\data\`
+- Evidence: `D:\EnglishApp\.local\20d1-candidate\product-smoke-evidence.json`
 
 Build: `build_local_candidate_exe.bat` + `LangStudyGuardLocalCandidate.spec`.
 
