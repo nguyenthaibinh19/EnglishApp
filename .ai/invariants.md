@@ -94,8 +94,10 @@ Near answers and hint-assisted exact answers are **non-mastered**. Do not casual
 - FreeHome library reuse: switching study language must destroy the previous library window; never lift or edit another language’s vocabulary.
 - Account switch must close library, word detail, progress, settings, and conflict windows; do not start a second sync-status poller.
 - Progress / You rendering must not create vocabulary attempt, SRS, or outbox learning events. Explicit Practice these words and Add/Edit keep existing authorized write paths.
-- Sentence-practice summary is read-only and device-local. Do not fabricate grammar mastery. Do not open production/RC AppData roots. Do not create a sentence-skill database merely to render emptiness.
-- Settings must not invent preference keys, fabricate Synced status, or cloud-sync PracticeRecord / SentenceSkillRecord. Show conflict / guest-import actions only when eligible. Never show emergency codes in titles, logs, or screenshots.
+- Word Detail mutations must resolve by captured vocabulary UUID under the original account/language binding. Do not mutate a different word at a stale store index after reorder, delete, or sync refresh. Reject stale enrichment callbacks.
+- Sentence-practice summary reuses the Adaptive Study activation guard. It is read-only and device-local. Do not fabricate grammar mastery. Do not open production/RC AppData roots. Do not create a sentence-skill database merely to render emptiness. Do not expose exception text or filesystem paths to learners.
+- Guest Import consent binds to the approved account and language. Invalidate on account/language change and Home→Study. Revalidate before grant/import. Never auto-import.
+- Settings must not invent preference keys, fabricate Synced status, or cloud-sync practice/sentence history. Show conflict / guest-import actions only when eligible. Never show emergency codes in titles, logs, or screenshots.
 
 ## Adaptive Study integration (19.4C)
 

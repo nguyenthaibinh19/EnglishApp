@@ -115,10 +115,12 @@ class FreeHome:
         self._settings_guest_import_btn = None
         self._vocab_conflict_window = None
         self._prefs_conflict_window = None
+        self._guest_import_window = None
         self._refreshing_visible_account = False
         self._sync_detail_text = ""
         self._in_plan_refresh = False
         self._library_app = None
+        self._progress_app = None
 
         shell = ctk.CTkFrame(root, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
         shell.pack(fill=tk.BOTH, expand=True)
@@ -690,6 +692,7 @@ class FreeHome:
         import account_session
 
         settings = getattr(self, "_settings_dialog", None)
+        guest_import = getattr(self, "_guest_import_window", None)
         account_session.close_account_bound_windows(
             self.bank_window,
             self.mistake_window,
@@ -697,6 +700,7 @@ class FreeHome:
             self._vocab_conflict_window,
             self._prefs_conflict_window,
             settings,
+            guest_import,
         )
         self.bank_window = None
         self.mistake_window = None
@@ -708,7 +712,9 @@ class FreeHome:
         self._settings_vocab_conflict_btn = None
         self._settings_prefs_conflict_btn = None
         self._settings_guest_import_btn = None
+        self._guest_import_window = None
         self._library_app = None
+        self._progress_app = None
 
     def _on_account_session_changed(self):
         """Rebind dashboard after login/logout/switch — no Guest auto-import."""
@@ -731,8 +737,18 @@ class FreeHome:
         self.refresh()  # avoid stale plan before launch
         self._invalidate_owned_callbacks()
         self._stop_sync_status_polling()
+        self._invalidate_guest_import()
         self._close_bank()
         self._close_mistake_book()
+        progress = getattr(self, "progress_window", None)
+        if progress is not None:
+            try:
+                if progress.winfo_exists():
+                    progress.destroy()
+            except tk.TclError:
+                pass
+            self.progress_window = None
+            self._progress_app = None
         for child in list(self.root.winfo_children()):
             try:
                 child.destroy()
@@ -869,6 +885,7 @@ class FreeHome:
             name = study_var.get()
             for code, label in zip(study_codes, study_names):
                 if label == name:
+                    self._invalidate_guest_import()
                     config.set_language(code)
                     self.refresh()
                     break
@@ -895,7 +912,21 @@ class FreeHome:
 
         def on_native_change(_event=None):
             config.set_native("en" if native_var.get() == "English" else "vi")
+            # Rebuild settings so section titles and buttons re-localize.
+            self._settings_dialog = None
+            self._settings_account_panel = None
+            self._reading_var = None
+            self._listening_var = None
+            self._settings_sync_label = None
+            self._settings_vocab_conflict_btn = None
+            self._settings_prefs_conflict_btn = None
+            self._settings_guest_import_btn = None
+            try:
+                dialog.destroy()
+            except tk.TclError:
+                pass
             self.refresh()
+            self._open_settings()
 
         native_box.bind("<<ComboboxSelected>>", on_native_change)
 
@@ -945,6 +976,7 @@ class FreeHome:
             lock_note,
             font=ui_foundation.FONT_SMALL,
             bg=ui_foundation.COLOR_CARD,
+            wraplength=400,
         ).pack(anchor="w", pady=(6, 0))
 
         # --- Account and Cloud Sync ---
@@ -956,11 +988,12 @@ class FreeHome:
         ui_foundation.label(
             account,
             config.ui(
-                "PracticeRecord và SentenceSkillRecord chưa đồng bộ đám mây — chỉ lưu trên thiết bị.",
-                "PracticeRecord and SentenceSkillRecord are not cloud-synced — device-local only.",
+                "Lịch sử luyện tập và luyện câu chỉ lưu trên thiết bị này — chưa đồng bộ đám mây.",
+                "Practice and sentence history stay on this device — not cloud-synced.",
             ),
             font=ui_foundation.FONT_SMALL,
             bg=ui_foundation.COLOR_CARD,
+            wraplength=400,
         ).pack(anchor="w", pady=(0, 8))
         from account_panel import AccountPanel
 
@@ -998,6 +1031,7 @@ class FreeHome:
             ),
             font=ui_foundation.FONT_SMALL,
             bg=ui_foundation.COLOR_CARD,
+            wraplength=400,
         ).pack(anchor="w", pady=(0, 8))
         ui_foundation.quiet_button(
             voice,
@@ -1015,6 +1049,7 @@ class FreeHome:
             ),
             font=ui_foundation.FONT_SMALL,
             bg=ui_foundation.COLOR_CARD,
+            wraplength=400,
         ).pack(anchor="w", pady=(0, 8))
         ui_foundation.quiet_button(
             emergency,
@@ -1038,14 +1073,48 @@ class FreeHome:
             anchor="e", pady=(12, 0)
         )
 
+    def _invalidate_guest_import(self):
+        window = getattr(self, "_guest_import_window", None)
+        if window is None:
+            return
+        app = getattr(window, "_legacy_import_app", None)
+        if app is not None and hasattr(app, "invalidate"):
+            app.invalidate()
+        else:
+            try:
+                if window.winfo_exists():
+                    window.destroy()
+            except tk.TclError:
+                pass
+        self._guest_import_window = None
+
     def _open_guest_import(self):
         from legacy_import_app import open_legacy_import
 
-        open_legacy_import(
+        existing = getattr(self, "_guest_import_window", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.lift()
+                    return existing
+            except tk.TclError:
+                pass
+        window = open_legacy_import(
             self.root,
             language_code=config.active_code(),
             on_done=lambda _result: self.refresh(),
         )
+        self._guest_import_window = window
+
+        def _clear(_event=None):
+            if getattr(self, "_guest_import_window", None) is window:
+                self._guest_import_window = None
+
+        try:
+            window.bind("<Destroy>", _clear, add="+")
+        except tk.TclError:
+            pass
+        return window
 
     def _emergency_code(self, parent):
         import emergency_enroll
@@ -1119,13 +1188,26 @@ class FreeHome:
     def _show_mistake_book(self, code):
         from mistake_book_app import MistakeBookApp
 
+        code = str(code or "").strip().lower()
         config.set_language(code)
         self.refresh()
-        if self.mistake_window is not None and self.mistake_window.winfo_exists():
-            self.mistake_window.destroy()
+        existing = self.mistake_window
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    bound = str(
+                        getattr(getattr(self, "_mistake_app", None), "language_code", "")
+                        or ""
+                    ).strip().lower()
+                    if bound == code and getattr(self, "_mistake_app", None) is not None:
+                        existing.lift()
+                        return
+                    existing.destroy()
+            except tk.TclError:
+                pass
         self.mistake_window = tk.Toplevel(self.root)
         ui_common.own_toplevel(self.mistake_window, self.root)
-        MistakeBookApp(self.mistake_window, language_code=code)
+        self._mistake_app = MistakeBookApp(self.mistake_window, language_code=code)
         self.mistake_window.bind(
             "<Destroy>", lambda _e: self._schedule_owned_refresh(), add="+"
         )
@@ -1133,13 +1215,28 @@ class FreeHome:
     def _show_progress(self, code):
         from progress_app import ProgressApp
 
+        code = str(code or "").strip().lower()
         config.set_language(code)
         self.refresh()
-        if self.progress_window is not None and self.progress_window.winfo_exists():
-            self.progress_window.destroy()
+        existing = self.progress_window
+        app = getattr(self, "_progress_app", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    bound = str(getattr(app, "language_code", "") or "").strip().lower()
+                    if bound and bound == code and app is not None:
+                        existing.lift()
+                        try:
+                            app.refresh()
+                        except Exception:
+                            pass
+                        return
+                    existing.destroy()
+            except tk.TclError:
+                pass
         self.progress_window = tk.Toplevel(self.root)
         ui_common.own_toplevel(self.progress_window, self.root)
-        ProgressApp(self.progress_window, language_code=code)
+        self._progress_app = ProgressApp(self.progress_window, language_code=code)
         self.progress_window.bind(
             "<Destroy>", lambda _e: self._schedule_owned_refresh(), add="+"
         )
@@ -1181,9 +1278,21 @@ class FreeHome:
         )
 
     def _close_bank(self):
-        if self.bank_window is not None and self.bank_window.winfo_exists():
-            self.bank_window.destroy()
+        bank = getattr(self, "bank_window", None)
+        if bank is not None:
+            try:
+                if bank.winfo_exists():
+                    bank.destroy()
+            except tk.TclError:
+                pass
+            self.bank_window = None
 
     def _close_mistake_book(self):
-        if self.mistake_window is not None and self.mistake_window.winfo_exists():
-            self.mistake_window.destroy()
+        mistake = getattr(self, "mistake_window", None)
+        if mistake is not None:
+            try:
+                if mistake.winfo_exists():
+                    mistake.destroy()
+            except tk.TclError:
+                pass
+            self.mistake_window = None

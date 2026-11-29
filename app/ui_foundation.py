@@ -77,8 +77,16 @@ def paint_root(root: tk.Misc) -> None:
         pass
 
 
-def label(parent: tk.Misc, text: str, *, font=None, fg: str = COLOR_TEXT, bg: str = COLOR_BG) -> tk.Label:
-    return tk.Label(
+def label(
+    parent: tk.Misc,
+    text: str,
+    *,
+    font=None,
+    fg: str = COLOR_TEXT,
+    bg: str = COLOR_BG,
+    wraplength: int = 0,
+) -> tk.Label:
+    widget = tk.Label(
         parent,
         text=text,
         font=font or FONT_BODY,
@@ -87,6 +95,9 @@ def label(parent: tk.Misc, text: str, *, font=None, fg: str = COLOR_TEXT, bg: st
         justify="left",
         anchor="w",
     )
+    if wraplength:
+        widget.configure(wraplength=int(wraplength))
+    return widget
 
 
 def card(parent: tk.Misc) -> tk.Frame:

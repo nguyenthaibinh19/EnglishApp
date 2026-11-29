@@ -4,7 +4,8 @@ Directional plan — **not** a rigid release commitment. Update when phases comp
 
 ## Latest operational checkpoint — 2026-11-29
 
-- **Phase 19.6 Library, Progress and Settings is ready for review** on `phase19.6/library-progress-settings` (`APP_19D6_LIBRARY_PROGRESS_SETTINGS_READY_FOR_REVIEW`). Baseline `5c2b05694e599630288fdd9aacf87e127b21497b`. Notes: [PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md). Not merged. Not in v1.5.0.
+- **Phase 19.6 Library, Progress and Settings is closed and merged, and it is unreleased.** Tag `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS`. Notes: [PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md). Not in v1.5.0.
+- **Next product priority:** Production Integration and Release Candidate preparation — pending a separate Architect brief.
 - **Phase 19.5A Progressive Sentence Practice is closed and merged, and it is unreleased.** Tag `APP_19D5A_CLOSED_SENTENCE_PRACTICE`. PR [#40](https://github.com/nguyenthaibinh19/EnglishApp/pull/40), merge `5812be03feb507e4656c78e5c157f80f12f42a96`. Notes: [PHASE-19.5A-sentence-practice.md](plans/PHASE-19.5A-sentence-practice.md). Dutch A1 author-curated / pending expert validation. Not in v1.5.0.
 - **Phase 19.5B Structured AI Feedback and Sentence Skill is closed and merged, and it is unreleased.** Tag `APP_19D5B_CLOSED_STRUCTURED_FEEDBACK_SENTENCE_SKILL`. PR [#41](https://github.com/nguyenthaibinh19/EnglishApp/pull/41), merge `98cf2191a9ebbb0d6f513c14cbaedf898fefdd48`. Notes: [PHASE-19.5B-structured-feedback-sentence-skill.md](plans/PHASE-19.5B-structured-feedback-sentence-skill.md). ADR-027 Accepted. Not in v1.5.0.
 - **Phase 19.4C is closed and merged, and it is unreleased.** PR #38, merge `55a1efc9b6b9d76f621b2e4f7740c3470ac77192`. Opt-in isolated Adaptive Study on FreeHome/StudyMaster. Notes: [PHASE-19.4C-adaptive-study-integration.md](plans/PHASE-19.4C-adaptive-study-integration.md).
@@ -12,14 +13,14 @@ Directional plan — **not** a rigid release commitment. Update when phases comp
 - **Phase 19.4A is closed and merged, and it is unreleased.** PR #34, merge `e33373110544a1ca4fca6905b8741d47e4932fc4`. Notes: [PHASE-19.4A-adaptive-vocabulary.md](plans/PHASE-19.4A-adaptive-vocabulary.md).
 - **Phase 19.3 is closed.** Merged by PR #32 at `7aedf7a423d2ef244ce37b5d3f348c7f75ed0241`. Local Windows speech is in source. Not in the public v1.5.0 download.
 - **Phase 19.2B UI is merged** (PR #31, `5f8f3c0`) and is also not in v1.5.0. The Tkinter fallback branch stays unmerged.
-- **Next review:** Architect review of Phase 19.6 (do not merge until accepted). Do not replace the legacy quiz on the installed Study button.
+- **Next review:** Production Integration / RC brief. Do not replace the legacy quiz on the installed Study button.
 - 18C.1, 18C.2, and 18C.3B remain **CLOSED**. 18B.10A remains **AUDIT ACCEPTED, IMPLEMENTATION DEFERRED**. 18B.10B–E remain **NOT AUTHORIZED**.
 - **18B.9 PAUSED, NOT CLOSED.** Google Drive stays **NOT CONFIGURED**. Staging deployment **NOT STARTED**. The 2026-11-24 note that production Cloud Sync was ON for the pilot was not rechecked on 2026-11-27. The November 25 backup-timer elapse is historical.
 - Taste Skill and AI Memory are **PROPOSED — NOT AUDITED — NOT AUTHORIZED FOR INSTALLATION**. See [AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md](plans/AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md).
 
 ### Next learning work, from the accepted Phase 19.1 specification
 
-Phase 19.4A–C and 19.5A–B implement items 1–5 as merged, unreleased unlocked preview. Item 7 (Library/Progress/Settings) is ready for 19.6 review. Item 8 (mascot) stays deferred.
+Phase 19.4A–C, 19.5A–B, and 19.6 implement items 1–7 as merged, unreleased unlocked preview. Item 8 (mascot) stays deferred.
 
 1. Adaptive Vocabulary: introduction, multiple choice, missing letters, assisted recall, and independent typing. Merged at `e33373110544a1ca4fca6905b8741d47e4932fc4`. Not in the installed v1.5.0 download. The production study button still opens the legacy quiz.
 2. Assistance after repeated failures. Two failures at the same step move to an easier vocabulary exercise. This is a session policy, not an SRS formula.
@@ -27,7 +28,7 @@ Phase 19.4A–C and 19.5A–B implement items 1–5 as merged, unreleased unlock
 4. Progressive sentence exercises: word bank, fill-in-the-blank, guided writing, and independent writing. **19.5A/B closed** — Dutch A1 author-curated pack; local SentenceSkillRecord + cross-session scaffolding.
 5. Expandable Grammar Companion with curated grammar rules and provisional simulated AI adapter outside reviewed answers. **19.5A/B closed** — structured segments + validated rule references — no Grammar Library browser yet.
 6. Improved feedback and session completion presentation. **Partially addressed in 19.5B; Library/Progress/Settings presentation in 19.6.**
-7. Further Library, Progress, and Settings redesign. **Phase 19.6 — ready for review** ([PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md)).
+7. Further Library, Progress, and Settings redesign. **Phase 19.6 closed** ([PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md)).
 8. Mascot and animation stay deferred.
 
 ## Historical operational checkpoint — 2026-11-24

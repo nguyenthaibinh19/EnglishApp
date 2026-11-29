@@ -73,7 +73,7 @@ SentencePracticeSummaryView ← SentenceSkillRecord (device-local, read-only)
 
 - Read-only analytics for one study language (practiced/new headline, 7-day activity, recent independent answers).
 - Words to practice uses Mistake Book attention (not due reviews); Practice these words reuses the existing unlocked quiz path.
-- Optional sentence summary is presentation-only; does not open production AppData or create an empty DB.
+- Optional sentence summary reuses `adaptive_unlocked_allowed`, opens an existing skill DB read-only only, and never creates files for emptiness.
 - Reuses DailyStudy / SRS / MistakeBook helpers — UI must not redefine them.
 - Overview **Needs attention** = current actionable vocab only (orphans excluded from that count).
 - See [ADR-014](decisions/ADR-014-learning-progress-dashboard.md) and [PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md).
@@ -83,7 +83,7 @@ SentencePracticeSummaryView ← SentenceSkillRecord (device-local, read-only)
 - FreeHome Words opens `VocabularyLibraryApp` for the active account/language.
 - Language change must destroy and reopen the library — never lift another language’s window.
 - List rows use `learning_state_label`; `FILTER_*` keys stay `all` / `due` / `new` / `attention` (due copy: To review).
-- Add Word collapses optional fields; `commit_vocab_edit` preserves stable UUIDs.
+- Add Word collapses optional fields; edit/delete/enrichment resolve by captured UUID (`resolve_vocab_target`) and reject stale account/language bindings — never fall back to a prior store index.
 
 ## StudySession
 

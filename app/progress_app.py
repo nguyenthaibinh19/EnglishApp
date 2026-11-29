@@ -21,11 +21,23 @@ class ProgressApp:
 
     def __init__(self, window: tk.Misc, language_code: str = None):
         self.window = window
-        self.language_code = language_code or config.active_code()
+        self.language_code = str(language_code or config.active_code() or "").strip().lower()
         config.set_language(self.language_code)
         self._view: ProgressViewModel | None = None
         self.practice_window = None
+        self.mistake_book_window = None
         self._practice_entries: list = []
+        self._bound_language = self.language_code
+        try:
+            from study_data import is_signed_in
+
+            self._bound_account = (
+                f"account:{int(config.account_user_id() or 0)}"
+                if is_signed_in()
+                else "guest"
+            )
+        except Exception:
+            self._bound_account = "guest"
 
         ui_common.apply_theme(window)
         ui_foundation.paint_root(window)
@@ -291,8 +303,37 @@ class ProgressApp:
             wraplength=460,
         ).pack(anchor="w", pady=(8, 0))
 
+    def _binding_still_current(self) -> bool:
+        if str(self.language_code or "").strip().lower() != self._bound_language:
+            return False
+        try:
+            from study_data import is_signed_in
+
+            current = (
+                f"account:{int(config.account_user_id() or 0)}"
+                if is_signed_in()
+                else "guest"
+            )
+        except Exception:
+            current = "guest"
+        return current == self._bound_account
+
+    def _close_child_windows(self):
+        for attr in ("practice_window", "mistake_book_window"):
+            win = getattr(self, attr, None)
+            if win is None:
+                continue
+            try:
+                if win.winfo_exists():
+                    win.destroy()
+            except tk.TclError:
+                pass
+            setattr(self, attr, None)
+
     def _start_practice(self):
         """Reuse Mistake Book practice workflow (authorized VocabQuizApp path)."""
+        if not self._binding_still_current():
+            return
         if self.practice_window is not None:
             try:
                 if self.practice_window.winfo_exists():
@@ -304,17 +345,38 @@ class ProgressApp:
         from mistake_book import load_mistake_summaries, practice_target, resolve_practice_entries
         from study_data import open_study_data
 
+        if not self._binding_still_current():
+            return
         bundle = open_study_data(self.language_code)
         summaries = load_mistake_summaries(language_code=self.language_code)
         entries = resolve_practice_entries(summaries, bundle.vocab.all())
         self._practice_entries = entries
         if not entries:
             return
+        if not self._binding_still_current():
+            return
 
         from quiz_app import VocabQuizApp
 
+        opened_language = self._bound_language
+        opened_account = self._bound_account
         self.practice_window = tk.Toplevel(self.window)
         ui_common.own_toplevel(self.practice_window, self.window)
+
+        def on_closed():
+            self.practice_window = None
+            if (
+                self._bound_language != opened_language
+                or self._bound_account != opened_account
+                or not self._binding_still_current()
+            ):
+                return
+            try:
+                if self.window.winfo_exists():
+                    self.refresh()
+            except tk.TclError:
+                pass
+
         VocabQuizApp(
             self.practice_window,
             store=bundle.vocab,
@@ -326,22 +388,25 @@ class ProgressApp:
             locked=False,
             allow_manage=False,
             window_title=config.ui("Luyện từ lỗi", "Practice mistakes"),
-            on_closed=self._on_practice_closed,
+            on_closed=on_closed,
         )
-
-    def _on_practice_closed(self):
-        self.practice_window = None
-        try:
-            if self.window.winfo_exists():
-                self.refresh()
-        except tk.TclError:
-            pass
 
     def _open_mistake_book(self):
         from mistake_book_app import MistakeBookApp
 
+        if not self._binding_still_current():
+            return
+        existing = self.mistake_book_window
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.lift()
+                    return
+            except tk.TclError:
+                pass
         win = tk.Toplevel(self.window)
         ui_common.own_toplevel(win, self.window)
+        self.mistake_book_window = win
         MistakeBookApp(win, language_code=self.language_code)
 
     def _change_language(self):
@@ -371,6 +436,8 @@ class ProgressApp:
 
     def _select_language(self, code: str, dialog: tk.Toplevel):
         dialog.destroy()
-        self.language_code = code
+        self._close_child_windows()
+        self.language_code = str(code or "").strip().lower()
+        self._bound_language = self.language_code
         config.set_language(code)
         self.refresh()

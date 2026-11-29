@@ -1,14 +1,16 @@
 """Read-only sentence-practice summary for Progress (Phase 19.6).
 
-Pure presentation over SentenceSkillRecord history. Does not open production
-AppData, does not create a database for an empty view, and does not duplicate
-the selection policy in the widget.
+Pure presentation over SentenceSkillRecord history. Reuses the Adaptive Study
+activation guard. Does not create a database for an empty view, does not run
+schema initialization on read, and does not duplicate the selection policy in
+the widget.
 """
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
-from typing import Optional, Sequence
+from typing import Sequence
 
 from sentence_skill_record import (
     EVIDENCE_PROVISIONAL_AI,
@@ -64,7 +66,6 @@ def build_sentence_practice_summary(
     study_language: str = "",
     content_version: str = "",
     status: str = "ok",
-    detail: str = "",
 ) -> SentencePracticeSummaryView:
     """Build a presentation model. Pass status=disabled|unavailable for soft empty."""
     import config
@@ -98,8 +99,7 @@ def build_sentence_practice_summary(
             subtitle=config.ui(
                 "Không đọc được lịch sử luyện câu.",
                 "Sentence practice history could not be read.",
-            )
-            + (f" {detail}" if detail else ""),
+            ),
             reviewed_correct_count=0,
             assisted_count=0,
             provisional_count=0,
@@ -179,41 +179,57 @@ def load_sentence_practice_summary_for_language(
     language_code: str,
     *,
     allow_open: bool = False,
+    guard=None,
 ) -> SentencePracticeSummaryView:
-    """Optionally open the isolated skill store when Adaptive Study is unlocked.
+    """Read existing sentence skill history when Adaptive Study integration allows it.
 
-    Does not create a database merely to render emptiness. When opening is not
-    allowed or the store is unavailable, returns an honest soft state.
+    Never creates directories or files. Never initializes schema on the read path.
+    Learner-facing unavailable copy never includes exception text or filesystem paths.
     """
-    import config
-
     code = str(language_code or "").strip().lower()
     if not allow_open:
         return build_sentence_practice_summary(status="disabled")
 
     try:
-        from adaptive_study import adaptive_unlocked_allowed, capture_identity, open_sentence_skill_store
+        from adaptive_study import (
+            adaptive_unlocked_allowed,
+            capture_identity,
+            open_sentence_skill_store,
+        )
         from sentence_content import load_pack
-        from sentence_skill_store import SentenceSkillStoreError, load_sentence_skill_history
+        from sentence_skill_store import (
+            resolve_sentence_skill_db_path,
+            load_sentence_skill_history,
+        )
     except Exception:
         return build_sentence_practice_summary(status="unavailable")
 
-    # Progress is read-only; ScreenGuard may be unlocked FreeHome — allow when
-    # adaptive env is present even without a guard instance.
-    try:
-        import os
-
-        if str(os.environ.get("LG_ADAPTIVE_STUDY") or "").strip() != "1":
-            return build_sentence_practice_summary(status="disabled")
-        if not str(os.environ.get("LG_DATA_DIR") or "").strip():
-            return build_sentence_practice_summary(status="disabled")
-    except Exception:
+    # Reuse the accepted adaptive integration activation guard (frozen + opt-in +
+    # isolated data root + unlocked ScreenGuard when a guard is provided).
+    if not adaptive_unlocked_allowed(guard):
         return build_sentence_practice_summary(status="disabled")
 
     store = None
     try:
         identity = capture_identity(code, account_generation=0)
-        store = open_sentence_skill_store(identity)
+        if not identity.still_current():
+            return build_sentence_practice_summary(status="unavailable")
+        if str(identity.language_code or "") != code:
+            return build_sentence_practice_summary(status="unavailable")
+
+        db_path = resolve_sentence_skill_db_path(
+            identity.data_root,
+            signed_in=identity.signed_in,
+            user_id=identity.user_id,
+            study_language=identity.language_code,
+        )
+        if not os.path.isfile(db_path):
+            return build_sentence_practice_summary(status="empty")
+
+        store = open_sentence_skill_store(identity, readonly=True)
+        if not identity.still_current():
+            return build_sentence_practice_summary(status="unavailable")
+
         history = load_sentence_skill_history(store, code)
         if not history:
             return build_sentence_practice_summary(status="empty")
@@ -231,11 +247,8 @@ def load_sentence_practice_summary_for_language(
             content_version=content_version,
             status="ok",
         )
-    except Exception as error:
-        return build_sentence_practice_summary(
-            status="unavailable",
-            detail=str(error or ""),
-        )
+    except Exception:
+        return build_sentence_practice_summary(status="unavailable")
     finally:
         if store is not None:
             try:
