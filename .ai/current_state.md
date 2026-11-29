@@ -4,7 +4,11 @@
 
 ## Latest verified coordination checkpoint — 2026-11-29
 
-**Current priority:** **Production Integration and Release Candidate preparation** — pending a separate Architect brief.
+**Current priority:** **Phase 20.1 closeout → Phase 20.2 production readiness.** Owner trial accepted (`APP_20D1_OWNER_TRIAL_ACCEPTED_CLOSEOUT_REQUIRED`). Closeout safety corrections on `phase20.1/integrated-local-candidate` @ `f7f397a6ec8b58fd489b2bfbb87e00f29970ae5f`. Tag `APP_20D1_CLOSED_INTEGRATED_LOCAL_CANDIDATE`. Notes: [PHASE-20.1-integrated-local-candidate.md](plans/PHASE-20.1-integrated-local-candidate.md). Artifacts: `D:\EnglishApp\.local\20d1-candidate\`.
+
+**EXE revisions:** Owner-reviewed `2e5593de131900aa970fc28df3857f1aeed0a3fe`; closeout safety rebuild `f7f397a6ec8b58fd489b2bfbb87e00f29970ae5f`. Proposed **v1.6.0** remains not a public release.
+
+**AI Memory:** external read-only MCP pilot accepted (`APP_AI_MEMORY_CURSOR_CONNECTION_VERIFIED`). Does **not** authorize installing AI Memory inside LangStudyGuard.
 
 **Phase 19.6 Library, Progress and Settings is closed.** Tag `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS`. Merge PR [#42](https://github.com/nguyenthaibinh19/EnglishApp/pull/42) at `e3a63867b6e13069aad85c9b4abee2d1a723c4c0`. Merged, unreleased development functionality. Notes: [PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md). Evidence: `D:\EnglishApp\.local\19d6-preview\`. Not in the installed v1.5.0 download.
 
@@ -22,7 +26,7 @@
 
 **Public release:** v1.5.0 remains the installed download, built from `154bf03c6856667cf1322cfe4e6f31996e05e09f`. Release checkpoint **978 passed, 24 skipped, 0 failed**. Phase 19.2B–19.6 work is source-merged and is not in that download.
 
-**Next review action:** Wait for the Production Integration / RC Architect brief. Do not expose Adaptive Study or Sentence Practice on the installed Study button. Do not rebuild the EXE without a release brief.
+**Next review action:** Product Owner explores the Phase 20.1 local candidate EXE; Architect reviews the branch before merge. Installed v1.5.0 Study button and ordinary production route stay unchanged. Do not publish a public release or replace the production EXE from this phase.
 
 **18B.9 PAUSED, NOT CLOSED.** 18B.10A remains **AUDIT ACCEPTED, IMPLEMENTATION DEFERRED**. 18B.10B–E remain **NOT AUTHORIZED**. Google Drive remains **NOT CONFIGURED**. `C-APP-AI-001` v0.2.0 is accepted. `LocalAIProvider` is **NOT AUTHORIZED**. The website is not deployed.
 

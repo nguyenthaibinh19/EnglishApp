@@ -1,10 +1,13 @@
 """Wire Adaptive Vocabulary into the unlocked Home / StudyMaster path.
 
-Development integration only. Frozen installs keep the legacy quiz. Locked
-ScreenGuard sessions keep VocabQuizApp. Practice rows stay in
-practice_records.db and never write SRS or the sync outbox.
+Development and Phase 20.1 local-candidate integration. Ordinary frozen
+production installs keep the legacy quiz. Locked ScreenGuard sessions keep
+VocabQuizApp. Practice rows stay in practice_records.db and never write SRS
+or the sync outbox.
 
 Activation requires LG_ADAPTIVE_STUDY=1 and a validated isolated LG_DATA_DIR.
+Frozen Adaptive Study is allowed only for an explicit local candidate
+(``local_candidate`` markers + authorized ``20d1-candidate`` data root).
 Source runs without that opt-in stay on the classic Study route.
 
 Target reconciliation: DailyStudyPlan.planned_vocab_count is the same N the
@@ -79,13 +82,23 @@ def adaptive_data_root_allowed(data_root: str = None) -> tuple[bool, str]:
 
 
 def adaptive_integration_enabled() -> bool:
-    """True only with explicit opt-in, isolated data root, and non-frozen runtime."""
-    if config.is_frozen():
-        return False
+    """True with explicit opt-in and isolated data root.
+
+    Source runs: opt-in + isolated LG_DATA_DIR.
+    Frozen runs: only the Phase 20.1 local-candidate exception
+    (``local_candidate.adaptive_study_authorized_for_frozen``). Ordinary
+    production / staging / RC EXE builds stay False.
+    """
     if not adaptive_opt_in_enabled():
         return False
     ok, _detail = adaptive_data_root_allowed()
-    return ok
+    if not ok:
+        return False
+    if config.is_frozen():
+        from local_candidate import adaptive_study_authorized_for_frozen
+
+        return adaptive_study_authorized_for_frozen()
+    return True
 
 
 def adaptive_unlocked_allowed(guard) -> bool:

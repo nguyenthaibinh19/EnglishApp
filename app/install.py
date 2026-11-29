@@ -266,7 +266,20 @@ def prepare() -> bool:
         seed_vocab()
         return True
 
+    try:
+        from local_candidate import is_local_candidate
+
+        if is_local_candidate(frozen=True):
+            # Phase 20.1 local candidate: run in place only.
+            seed_vocab()
+            return True
+    except Exception:
+        pass
+
     identity = config.environment_identity()
+    if getattr(identity, "local_candidate", False):
+        seed_vocab()
+        return True
     if identity.runtime_environment != "production":
         # Isolated side-by-side use — do not copy into install_dir or Startup.
         seed_vocab()

@@ -22,6 +22,16 @@ def maybe_start_account_sync(
     """
     import app_environment
 
+    # Runtime guest boundary — not launcher-only.
+    try:
+        from local_candidate import guest_boundary_active
+
+        if guest_boundary_active():
+            stop_active()
+            return None
+    except Exception:
+        pass
+
     token = config.account_token()
     if not token:
         stop_active()
@@ -30,6 +40,9 @@ def maybe_start_account_sync(
     if not base_url:
         return None
     identity = app_environment.get_identity()
+    if getattr(identity, "local_candidate", False):
+        stop_active()
+        return None
     if not identity.network_writes_allowed:
         stop_active()
         return None

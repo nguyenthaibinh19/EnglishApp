@@ -97,14 +97,23 @@ def _pick_asset(release: dict) -> tuple:
 
 
 def updates_allowed() -> bool:
-    """RC smoke must never trigger the production auto-updater replace flow."""
+    """RC smoke / local candidate must never trigger the production auto-updater."""
     import app_environment
 
     identity = config.environment_identity()
     if getattr(identity, "rc_smoke", False):
         return False
+    if getattr(identity, "local_candidate", False):
+        return False
     if app_environment.is_release_candidate_smoke(frozen=config.is_frozen()):
         return False
+    try:
+        from local_candidate import is_local_candidate
+
+        if is_local_candidate(frozen=config.is_frozen()):
+            return False
+    except Exception:
+        pass
     return True
 
 
