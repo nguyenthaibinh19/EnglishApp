@@ -1155,8 +1155,9 @@ class StudyMasterApp:
     ):
         """Optional sentence practice. Never required for StudySession vocabulary completion."""
         from adaptive_study import adaptive_unlocked_allowed, capture_identity
+        from sentence_ai_route import prepare_sentence_grade_service
         from sentence_practice import SentencePracticeSession
-        from sentence_practice_app import SentencePracticeApp, build_demo_grade_service
+        from sentence_practice_app import SentencePracticeApp
 
         if account_generation is not None and int(
             getattr(self, "_account_generation", 0) or 0
@@ -1171,8 +1172,6 @@ class StudyMasterApp:
                 ),
             )
             return
-        # Ordinary path: no Fake AI. Simulated AI only when explicitly opted in.
-        from local_candidate import sentence_simulated_ai_enabled
         code = config.active_code() if code is None else code
         code = str(code or "").strip().lower()
         if (
@@ -1257,12 +1256,9 @@ class StudyMasterApp:
             )
 
         self._suspend_for_activity()
-        if sentence_simulated_ai_enabled():
-            grade_service = build_demo_grade_service("accept_valid")
-        else:
-            # Reviewed local answers still grade locally. Unlisted open writing
-            # receives honest ungraded feedback (no FakeSentenceGradeProvider).
-            grade_service = None
+        # Phase 20.2: route via sentence_ai_route (no live AI in this phase).
+        grade_decision = prepare_sentence_grade_service()
+        grade_service = grade_decision.grade_service
         if after_vocab:
             self._resume_after_sentence = (code, generation)
             self._sentence_resume_done = False

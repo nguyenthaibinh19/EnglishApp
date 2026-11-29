@@ -4,8 +4,8 @@ Directional plan — **not** a rigid release commitment. Update when phases comp
 
 ## Latest operational checkpoint — 2026-11-29
 
-- **Phase 20.1 Integrated Local Product Candidate Owner trial accepted; closeout safety applied.** Tag `APP_20D1_CLOSED_INTEGRATED_LOCAL_CANDIDATE`. Closeout head `f7f397a6ec8b58fd489b2bfbb87e00f29970ae5f`. Notes: [PHASE-20.1-integrated-local-candidate.md](plans/PHASE-20.1-integrated-local-candidate.md).
-- **Phase 20.2 Production Readiness** is the next implementation branch after 20.1 merge — genuine AI route prep, production-capable persistence policies, locked-study readiness, upgrade/rollback fixtures. No public release in 20.2.
+- **Phase 20.1 closed and merged.** Tag `APP_20D1_CLOSED_INTEGRATED_LOCAL_CANDIDATE`. PR [#43](https://github.com/nguyenthaibinh19/EnglishApp/pull/43) merge `d8b4df32f44c9656555cd7a104cf1118ceff5f9d`. Notes: [PHASE-20.1-integrated-local-candidate.md](plans/PHASE-20.1-integrated-local-candidate.md).
+- **Phase 20.2 Production Readiness is on review branch** `phase20.2/production-readiness`. Tag `APP_20D2_PRODUCTION_READINESS_READY_FOR_REVIEW`. Notes: [PHASE-20.2-production-readiness.md](plans/PHASE-20.2-production-readiness.md). Synthetic fixtures only; no public release; no live AppData activation.
 - **Phase 19.6 Library, Progress and Settings is closed and merged, and it is unreleased.** Tag `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS`. PR [#42](https://github.com/nguyenthaibinh19/EnglishApp/pull/42), merge `e3a63867b6e13069aad85c9b4abee2d1a723c4c0`. Notes: [PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md). Not in v1.5.0.
 - **Next product priority after 20.1 Owner/Architect review:** Phase 20.2 production readiness — pending a separate Architect brief.
 - **Phase 19.5A Progressive Sentence Practice is closed and merged, and it is unreleased.** Tag `APP_19D5A_CLOSED_SENTENCE_PRACTICE`. PR [#40](https://github.com/nguyenthaibinh19/EnglishApp/pull/40), merge `5812be03feb507e4656c78e5c157f80f12f42a96`. Notes: [PHASE-19.5A-sentence-practice.md](plans/PHASE-19.5A-sentence-practice.md). Dutch A1 author-curated / pending expert validation. Not in v1.5.0.

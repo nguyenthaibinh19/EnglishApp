@@ -1,12 +1,13 @@
 # Phase 20.1 — Integrated Local Product Candidate (v1.6.0 proposed)
 
-**Tag:** `APP_20D1_CLOSED_INTEGRATED_LOCAL_CANDIDATE` (closeout)  
+**Tag:** `APP_20D1_CLOSED_INTEGRATED_LOCAL_CANDIDATE`  
 **Prior review tag:** `APP_20D1_INTEGRATED_LOCAL_CANDIDATE_READY_FOR_OWNER_REVIEW`  
 **Owner trial:** `APP_20D1_OWNER_TRIAL_ACCEPTED_CLOSEOUT_REQUIRED`  
 **Branch:** `phase20.1/integrated-local-candidate`  
 **Baseline main:** `df846c6d0622e5a758660503ba0136e018f19b56`  
+**Merge:** PR [#43](https://github.com/nguyenthaibinh19/EnglishApp/pull/43) @ `d8b4df32f44c9656555cd7a104cf1118ceff5f9d`  
 **Architect prior:** `APP_19D6_ARCHITECT_ACCEPTED_CLOSED`  
-**Status:** Owner trial accepted; closeout safety corrections applied. **Not** a public release.
+**Status:** Closed and merged. **Not** a public release.
 
 ## Objective
 

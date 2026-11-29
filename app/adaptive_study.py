@@ -82,13 +82,34 @@ def adaptive_data_root_allowed(data_root: str = None) -> tuple[bool, str]:
 
 
 def adaptive_integration_enabled() -> bool:
-    """True with explicit opt-in and isolated data root.
+    """True when Adaptive Study is authorized for this runtime mode.
 
-    Source runs: opt-in + isolated LG_DATA_DIR.
-    Frozen runs: only the Phase 20.1 local-candidate exception
-    (``local_candidate.adaptive_study_authorized_for_frozen``). Ordinary
-    production / staging / RC EXE builds stay False.
+    - Development preview: ``LG_ADAPTIVE_STUDY`` + isolated LG_DATA_DIR (source).
+    - Local candidate: Phase 20.1 verified candidate gates (frozen).
+    - Production-ready (Phase 20.2): ``LG_PRODUCTION_ADAPTIVE_READY`` +
+      synthetic ``20d2-readiness`` fixtures only — never live production AppData.
+    Local-candidate markers never authorize production AppData.
     """
+    try:
+        from learning_runtime import (
+            LearningRuntimeMode,
+            production_capable_adaptive_enabled,
+            resolve_learning_runtime_mode,
+        )
+
+        mode = resolve_learning_runtime_mode()
+        if mode == LearningRuntimeMode.PRODUCTION_READY:
+            return production_capable_adaptive_enabled()
+        if mode == LearningRuntimeMode.LOCAL_CANDIDATE:
+            from local_candidate import adaptive_study_authorized_for_frozen
+
+            if config.is_frozen():
+                return adaptive_study_authorized_for_frozen()
+            return adaptive_opt_in_enabled() and adaptive_data_root_allowed()[0]
+        if mode == LearningRuntimeMode.DEVELOPMENT_PREVIEW:
+            return True
+    except Exception:
+        pass
     if not adaptive_opt_in_enabled():
         return False
     ok, _detail = adaptive_data_root_allowed()
@@ -102,15 +123,39 @@ def adaptive_integration_enabled() -> bool:
 
 
 def adaptive_unlocked_allowed(guard) -> bool:
-    """Adaptive Vocabulary never opens under an active ScreenGuard lock."""
+    """Adaptive Vocabulary under an unlocked (or readiness-locked) guard."""
     if not adaptive_integration_enabled():
         return False
     if guard is None:
         return True
     locks = getattr(guard, "locks_the_user", None)
-    if callable(locks) and locks():
+    locking = callable(locks) and locks()
+    if not locking:
+        return True
+    # Phase 20.2: locked adaptive only under explicit readiness fixtures.
+    try:
+        from learning_runtime import locked_adaptive_readiness_enabled
+
+        return locked_adaptive_readiness_enabled()
+    except Exception:
         return False
-    return True
+
+
+def adaptive_locked_route_ready(guard) -> bool:
+    """True when locked Adaptive may replace legacy quiz in readiness tests."""
+    if not adaptive_integration_enabled():
+        return False
+    try:
+        from learning_runtime import locked_adaptive_readiness_enabled
+
+        if not locked_adaptive_readiness_enabled():
+            return False
+    except Exception:
+        return False
+    if guard is None:
+        return False
+    locks = getattr(guard, "locks_the_user", None)
+    return bool(callable(locks) and locks())
 
 
 @dataclass(frozen=True)

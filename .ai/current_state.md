@@ -4,11 +4,11 @@
 
 ## Latest verified coordination checkpoint — 2026-11-29
 
-**Current priority:** **Phase 20.1 closeout → Phase 20.2 production readiness.** Owner trial accepted (`APP_20D1_OWNER_TRIAL_ACCEPTED_CLOSEOUT_REQUIRED`). Closeout safety corrections on `phase20.1/integrated-local-candidate` @ `f7f397a6ec8b58fd489b2bfbb87e00f29970ae5f`. Tag `APP_20D1_CLOSED_INTEGRATED_LOCAL_CANDIDATE`. Notes: [PHASE-20.1-integrated-local-candidate.md](plans/PHASE-20.1-integrated-local-candidate.md). Artifacts: `D:\EnglishApp\.local\20d1-candidate\`.
+**Current priority:** **Phase 20.2 Production Readiness** on `phase20.2/production-readiness`. Tag `APP_20D2_PRODUCTION_READINESS_READY_FOR_REVIEW`. Notes: [PHASE-20.2-production-readiness.md](plans/PHASE-20.2-production-readiness.md). Fixtures: `D:\EnglishApp\.local\20d2-readiness\`. **Do not merge** before Architect review. No live production AppData activation. No live AI calls.
 
-**EXE revisions:** Owner-reviewed `2e5593de131900aa970fc28df3857f1aeed0a3fe`; closeout safety rebuild `f7f397a6ec8b58fd489b2bfbb87e00f29970ae5f`. Proposed **v1.6.0** remains not a public release.
+**Phase 20.1 is closed.** Tag `APP_20D1_CLOSED_INTEGRATED_LOCAL_CANDIDATE`. PR [#43](https://github.com/nguyenthaibinh19/EnglishApp/pull/43) merge `d8b4df32f44c9656555cd7a104cf1118ceff5f9d`. Owner-reviewed EXE `2e5593d`; closeout safety EXE `f7f397a`. Artifacts: `D:\EnglishApp\.local\20d1-candidate\`.
 
-**AI Memory:** external read-only MCP pilot accepted (`APP_AI_MEMORY_CURSOR_CONNECTION_VERIFIED`). Does **not** authorize installing AI Memory inside LangStudyGuard.
+**AI Memory:** external read-only MCP pilot accepted (`APP_AI_MEMORY_CURSOR_CONNECTION_VERIFIED`). Does **not** authorize installing AI Memory inside LangStudyGuard, capture hooks, or permission changes.
 
 **Phase 19.6 Library, Progress and Settings is closed.** Tag `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS`. Merge PR [#42](https://github.com/nguyenthaibinh19/EnglishApp/pull/42) at `e3a63867b6e13069aad85c9b4abee2d1a723c4c0`. Merged, unreleased development functionality. Notes: [PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md). Evidence: `D:\EnglishApp\.local\19d6-preview\`. Not in the installed v1.5.0 download.
 
