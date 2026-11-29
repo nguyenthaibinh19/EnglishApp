@@ -94,6 +94,20 @@ def data_dir() -> str:
             raise app_environment.EnvironmentIdentityError(
                 "RC smoke requires LG_DATA_DIR to point at an isolated test data root."
             )
+        # Phase 20.3A authorized RC roots live under 20d3-release (never production AppData).
+        from learning_runtime import (
+            AUTHORIZED_RELEASE_SEGMENT,
+            network_refused_for_20d3_trial,
+            validate_release_rc_data_root,
+        )
+
+        if network_refused_for_20d3_trial() or AUTHORIZED_RELEASE_SEGMENT.lower() in os.path.normcase(
+            explicit
+        ):
+            ok, detail = validate_release_rc_data_root(explicit)
+            if not ok:
+                raise app_environment.EnvironmentIdentityError(detail)
+            return app_environment.assert_data_root_allowed(detail, identity=identity)
         return app_environment.assert_data_root_allowed(explicit, identity=identity)
     if explicit:
         return app_environment.assert_data_root_allowed(explicit, identity=identity)

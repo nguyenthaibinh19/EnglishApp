@@ -71,39 +71,15 @@ def refuse_sentence_skill_data_root(
     appdata: Optional[str] = None,
     localappdata: Optional[str] = None,
 ) -> Optional[str]:
-    """Refuse empty roots and protected directories for every runtime identity."""
-    raw = str(path or "").strip()
-    if not raw:
-        return "sentence skill store needs an explicit directory"
-    candidate = normalize_fs_path(raw)
-    if not candidate:
-        return "sentence skill store needs an explicit directory"
-    prod_data = production_data_dir(appdata=appdata)
-    prod_install = production_install_dir(localappdata=localappdata)
-    if paths_overlap(candidate, prod_data):
-        return f"sentence skill store refused production AppData: {prod_data}"
-    if paths_overlap(candidate, prod_install):
-        return f"sentence skill store refused production install dir: {prod_install}"
-    app_root = appdata if appdata is not None else (os.environ.get("APPDATA") or os.path.expanduser("~"))
-    local_root = (
-        localappdata
-        if localappdata is not None
-        else (os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or os.path.expanduser("~"))
+    """Refuse empty roots and protected directories unless genuine production AppData."""
+    from practice_store import refuse_practice_data_root
+
+    problem = refuse_practice_data_root(
+        path, appdata=appdata, localappdata=localappdata
     )
-    rc_root = os.path.join(app_root, RC_DATA_FOLDER)
-    recovery_root = os.path.join(local_root, RECOVERY_FOLDER)
-    if paths_overlap(candidate, rc_root):
-        return "sentence skill store refused the protected RC AppData directory"
-    if paths_overlap(candidate, recovery_root):
-        return "sentence skill store refused the recovery directory"
-    base = os.path.basename(candidate.rstrip("\\/"))
-    if os.path.normcase(base) == os.path.normcase(RC_DATA_FOLDER):
-        return "sentence skill store refused the protected RC folder name"
-    if os.path.normcase(base) == os.path.normcase(RECOVERY_FOLDER):
-        return "sentence skill store refused the recovery folder name"
-    if os.path.normcase(base) == os.path.normcase(DATA_FOLDER[ENV_PRODUCTION]):
-        return f"sentence skill store refused production folder name {base!r}"
-    return None
+    if not problem:
+        return None
+    return problem.replace("practice store", "sentence skill store")
 
 
 def _resolved_under_root(path: str, root: str) -> bool:

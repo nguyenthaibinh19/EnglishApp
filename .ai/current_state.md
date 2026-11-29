@@ -4,11 +4,13 @@
 
 ## Latest verified coordination checkpoint — 2026-11-29
 
-**Current priority:** **Phase 20.2 closed** — tag `APP_20D2_CLOSED_INTEGRATED_RC`. Notes: [PHASE-20.2-production-readiness.md](plans/PHASE-20.2-production-readiness.md). Next: [PHASE-20.3-production-activation-checklist.md](plans/PHASE-20.3-production-activation-checklist.md) (checklist only; no live activation). Isolated RC artifacts: `D:\EnglishApp\.local\20d2-readiness\rc\`. No live production AppData activation. No live AI calls. No public release from this phase.
+**Current priority:** **Phase 20.3A production-capable RC ready for review** — tag target `APP_20D3A_PRODUCTION_RC_READY_FOR_REVIEW`. Branch `phase20.3/production-activation` (do not merge until Architect acceptance). Verified main baseline `f971e9c4d0b22a763875d539eacec9db855ae17e`. Proposed product version **v1.6.0** (not a public release). RC artifacts: `D:\EnglishApp\.local\20d3-release\` (network-refused trial launcher `tools/launch_20d3_network_refused_rc.bat`). Checklist: [PHASE-20.3-production-activation-checklist.md](plans/PHASE-20.3-production-activation-checklist.md).
 
-**Phase 20.1 is closed and Architect-accepted.** Tags `APP_20D1_CLOSED_INTEGRATED_LOCAL_CANDIDATE` / `APP_20D1_ARCHITECT_ACCEPTED_CLOSED`. PR [#43](https://github.com/nguyenthaibinh19/EnglishApp/pull/43) merge `d8b4df32f44c9656555cd7a104cf1118ceff5f9d`. Owner-reviewed EXE `2e5593d`; closeout safety EXE `f7f397a`. Artifacts: `D:\EnglishApp\.local\20d1-candidate\` (preserved; not overwritten by 20.2).
+**Phase 20.2 is closed** — tag `APP_20D2_CLOSED_INTEGRATED_RC` / Architect `APP_20D2_ARCHITECT_ACCEPTED_CLOSED`. Notes: [PHASE-20.2-production-readiness.md](plans/PHASE-20.2-production-readiness.md). Isolated 20d2 RC preserved under `D:\EnglishApp\.local\20d2-readiness\rc\` (not reused by 20.3).
 
-**AI Memory:** external read-only MCP pilot accepted (`APP_AI_MEMORY_CURSOR_CONNECTION_VERIFIED`). Does **not** authorize installing AI Memory inside LangStudyGuard, capture hooks, or permission changes. Memory tip may lag live Git — verify revisions on disk.
+**Phase 20.1 is closed and Architect-accepted.** Tags `APP_20D1_CLOSED_INTEGRATED_LOCAL_CANDIDATE` / `APP_20D1_ARCHITECT_ACCEPTED_CLOSED`. PR [#43](https://github.com/nguyenthaibinh19/EnglishApp/pull/43) merge `d8b4df32f44c9656555cd7a104cf1118ceff5f9d`. Owner-reviewed EXE `2e5593d`; closeout safety EXE `f7f397a`. Artifacts: `D:\EnglishApp\.local\20d1-candidate\` (preserved).
+
+**AI Memory:** external read-only MCP pilot accepted (`APP_AI_MEMORY_CURSOR_CONNECTION_VERIFIED`). Memory-first onboarding preferred via MCP briefing + targeted reads; Git/ADRs remain canonical. Does **not** authorize installing AI Memory inside LangStudyGuard, capture hooks, write promotion, or permission changes. Evaluation log: [AI_MEMORY_EVALUATION.md](agent_playbook/AI_MEMORY_EVALUATION.md). Memory tip may lag live Git — verify revisions on disk.
 
 **Phase 19.6 Library, Progress and Settings is closed.** Tag `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS`. Merge PR [#42](https://github.com/nguyenthaibinh19/EnglishApp/pull/42) at `e3a63867b6e13069aad85c9b4abee2d1a723c4c0`. Merged, unreleased development functionality. Notes: [PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md). Evidence: `D:\EnglishApp\.local\19d6-preview\`. Not in the installed v1.5.0 download.
 
@@ -26,7 +28,7 @@
 
 **Public release:** v1.5.0 remains the installed download, built from `154bf03c6856667cf1322cfe4e6f31996e05e09f`. Release checkpoint **978 passed, 24 skipped, 0 failed**. Phase 19.2B–19.6 work is source-merged and is not in that download.
 
-**Next review action:** Follow Phase 20.3 activation checklist only after a new Architect brief. Installed v1.5.0 Study button stays legacy locked quiz. Do not publish a public release, replace the production EXE, activate production AppData adaptive, or enable live AI without that brief.
+**Next review action:** Architect review of Phase 20.3A RC (no merge from this task). Remaining Owner authorizations: live production-connected RC smoke, real-data upgrade/rollback on controlled machines, public release / installed EXE / Startup. Installed v1.5.0 Study button stays legacy locked quiz until accepted production activation. Do not publish a public release, replace the production EXE, or enable live AI without explicit Owner authorization.
 
 **18B.9 PAUSED, NOT CLOSED.** 18B.10A remains **AUDIT ACCEPTED, IMPLEMENTATION DEFERRED**. 18B.10B–E remain **NOT AUTHORIZED**. Google Drive remains **NOT CONFIGURED**. `C-APP-AI-001` v0.2.0 is accepted. `LocalAIProvider` is **NOT AUTHORIZED**. The website is not deployed.
 

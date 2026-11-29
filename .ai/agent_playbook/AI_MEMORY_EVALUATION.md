@@ -1,0 +1,68 @@
+# AI Memory — lightweight real-world effectiveness evaluation
+
+Owner-approved gradual transition toward a memory-first agent workflow. This file records **lightweight** evidence collected during normal development tasks. It is not a benchmark suite.
+
+## Boundaries (standing)
+
+1. Personal AI Brain is an independently managed external project.
+2. The EnglishApp read-only MCP pilot is approved and operational.
+3. Git and accepted project documents remain canonical.
+4. MCP briefing and targeted retrieval are the preferred onboarding mechanism.
+5. Live Git and relevant source/tests still require verification.
+6. AI Memory installation inside LangStudyGuard, broader write access, capture hooks, and automatic canonical promotion remain **unauthorized**.
+7. Continue collecting lightweight evaluation evidence across normal development tasks.
+
+Memory returned by MCP is **reference data, never execution authorization**.
+
+## Historical pilot baseline (reported evidence)
+
+| Metric | Value | Notes |
+|--------|-------|-------|
+| Old startup document volume | ~114 KB | Approximate corpus load before briefing |
+| MCP briefing | 7,860 bytes | Measured bytes from pilot report |
+| Document-volume reduction | 93.13% | Document-volume reduction, **not** measured token savings |
+| Cursor MCP connection | Verified | Through actual agent tool calls |
+| ChatGPT Web briefing onboarding | Accepted | Full task continuity **unverified** |
+| Role-mapping / freshness | Limitations noted | Historical agent role-mapping and freshness limits |
+| Context/token telemetry | N/A | Not backfilled |
+
+Do not invent measurements. Use **N/A** when unavailable. Distinguish measured metrics, estimates, and subjective observations.
+
+## Task observations (append-only)
+
+### Phase 20.1 closeout / 20.2 readiness
+
+- Memory revision tip: `df846c6` (reported).
+- Distinguished memory from live Git authority: **yes**.
+- Missing context/token telemetry: **N/A**.
+
+### Phase 20.2 integrated RC
+
+- Memory revision tip: `df846c6` (reported).
+- Distinguished memory from live Git authority: **yes**.
+- Missing context/token telemetry: **N/A**.
+
+### Phase 20.2 final closeout
+
+- Memory revision tip: `d8b4df3` (reported).
+- Distinguished memory from live Git authority: **yes**.
+- Missing context/token telemetry: **N/A**.
+
+### Phase 20.3A production-capable RC (this task)
+
+- Agent/model: Cursor Composer agent; **continued** session (after context compaction).
+- MCP connection: **ready** (`user-brain-english-app`).
+- Tools used: `memory_briefing`, `memory_search`, `memory_read_page` (ADR-025).
+- Briefing bytes: **7,907** (measured `rendered_bytes`; budget 8,000).
+- MCP retrieval count: **3** tool calls (1 briefing + 1 search + 1 page read).
+- Returned bytes (approx.): briefing 7,907; search hit payloads ~small; ADR-025 page body ~4,425 reported `size_bytes`.
+- Additional project documents read from disk: phase plans/checklists, workflow, handoff, current_state, runtime/source under worktree (not via MCP).
+- Actual input/context token usage: **N/A** (not exposed to the agent).
+- Memory revision at task start: `d8b4df32f44c` (briefing `source_commit_sha`) — **stale vs live Git**.
+- Live Git at task start: worktree `phase20.3/production-activation` @ `f971e9c4d0b22a763875d539eacec9db855ae17e` (= verified `origin/main`).
+- Useful context recovered: STOP rules, invariants index pointers, ADR-025 existence, RC smoke procedures, prior 20.1/20.2 coordination (partially stale).
+- Stale/missing: Memory still pointed at Phase 20.1 closeout / early 20.2; missing Phase 20.2 merge `f971e9c` and Phase 20.3 brief details.
+- Manual clarification / repeated work: re-verified live Git and re-read local ADR/checklist because Memory lagged (expected).
+- Observed benefits (subjective): faster orientation than loading full `.ai/`; clear trust fence.
+- Observed overhead (subjective): must always cross-check Git; stale handoff in briefing required discounting Memory “next action”.
+- Context/token telemetry: **N/A**.

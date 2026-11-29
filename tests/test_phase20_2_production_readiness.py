@@ -197,8 +197,13 @@ def test_injected_ai_route_and_transport_mapping(monkeypatch, tmp_path):
         map_contract_grade_payload({"is_correct_usage": "yes", "score": 0.9})
     with pytest.raises(AIError):
         map_contract_grade_payload({"is_correct_usage": True, "score": "0.9"})
-    with pytest.raises(AIError):
-        map_contract_grade_payload({"is_correct_usage": True, "score": 0.1})
+    # Low score + correct usage is allowed by C-APP-AI-001 (no invented thresholds).
+    low_ok = map_contract_grade_payload({"is_correct_usage": True, "score": 0.1})
+    assert low_ok.score == 0.1
+    with pytest.raises(AIError, match="finite"):
+        map_contract_grade_payload({"is_correct_usage": True, "score": float("nan")})
+    with pytest.raises(AIError, match="finite"):
+        map_contract_grade_payload({"is_correct_usage": False, "score": float("inf")})
     with pytest.raises(AIError):
         map_contract_grade_payload(
             {"is_correct_usage": True, "score": 0.9, "feedback_vi": 12}

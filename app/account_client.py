@@ -18,17 +18,11 @@ class SessionExpired(AccountError):
 def _post(path: str, payload: dict, token: str = "", timeout: float = None) -> dict:
     import app_environment
 
-    # Phase 20.1/20.2 guest boundaries: candidate and isolated RC never reach account/AI.
+    # Phase 20.1–20.3 trial boundaries: candidate / isolated RC / 20d3 network-refused.
     try:
-        from local_candidate import refuse_candidate_network_access
+        from learning_runtime import refuse_trial_network_access
 
-        refuse_candidate_network_access(action=f"account request {path}")
-    except RuntimeError as error:
-        raise AccountError(str(error)) from error
-    try:
-        from learning_runtime import refuse_isolated_rc_network_access
-
-        refuse_isolated_rc_network_access(action=f"account request {path}")
+        refuse_trial_network_access(action=f"account request {path}")
     except RuntimeError as error:
         raise AccountError(str(error)) from error
 

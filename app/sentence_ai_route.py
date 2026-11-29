@@ -51,6 +51,7 @@ def _productionish_learner_path() -> bool:
         pass
     mode = resolve_learning_runtime_mode()
     return mode in (
+        LearningRuntimeMode.PRODUCTION,
         LearningRuntimeMode.LEGACY_LOCKED,
         LearningRuntimeMode.PRODUCTION_RC,
     )
@@ -153,7 +154,9 @@ def prepare_sentence_grade_service(
 
 
 def map_contract_grade_payload(raw: Any) -> GradeResult:
-    """Strict C-APP-AI-001-shaped mapping. Rejects coerced / contradictory payloads."""
+    """Strict C-APP-AI-001-shaped mapping. Rejects coerced / non-finite payloads."""
+    import math
+
     if not isinstance(raw, dict):
         raise AIError("grade payload must be an object")
     if "is_correct_usage" not in raw:
@@ -167,13 +170,10 @@ def map_contract_grade_payload(raw: Any) -> GradeResult:
     if isinstance(score, bool) or not isinstance(score, (int, float)):
         raise AIError("score must be a number")
     score_f = float(score)
+    if not math.isfinite(score_f):
+        raise AIError("score must be a finite number")
     if score_f < 0.0 or score_f > 1.0:
         raise AIError("score must be between 0 and 1 inclusive")
-    # Reject contradictory correctness vs score signals.
-    if usage and score_f < 0.5:
-        raise AIError("contradictory grade payload: correct usage with low score")
-    if (not usage) and score_f > 0.85:
-        raise AIError("contradictory grade payload: incorrect usage with high score")
     for name in ("feedback_vi", "corrected_sentence", "suggested_sentence"):
         if name in raw and raw[name] is not None and not isinstance(raw[name], str):
             raise AIError(f"{name} must be a string when present")
