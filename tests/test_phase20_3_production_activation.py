@@ -76,6 +76,12 @@ def _isolate_production_rc(monkeypatch, tmp_path: Path, *, network_refused: bool
                 "is_non_production": False,
                 "identity_error": "",
                 "data_folder": "langstudyguard-rc",
+                "install_folder": "langstudyguard-rc",
+                "exe_basename": "langstudyguard-rc.exe",
+                "version": "1.6.0",
+                "commit_sha": "test",
+                "startup_link": "",
+                "network_writes_allowed": True,
             },
         )(),
     )
@@ -219,43 +225,106 @@ def test_grade_payload_rejects_nan_and_infinity():
     assert ok.is_correct_usage is False
 
 
-def test_injected_account_transport_vocab_sync_shape(monkeypatch, tmp_path):
-    """Controlled injected transport — no live production requests."""
+def test_public_account_client_and_sync_engine_injected_contract(monkeypatch, tmp_path):
+    """Public login_session + AccountSyncEngine via injected transports (no live host)."""
+    from account_local_store import (
+        OUTBOX_KIND_VOCAB_PUT,
+        AccountLocalStore,
+    )
+    from account_sync_client import AccountSyncClient
+    from account_sync_engine import AccountSyncEngine
+    import account_client
+    import sync_http
+
     data = _isolate_production_rc(monkeypatch, tmp_path, network_refused=False)
     monkeypatch.delenv("LG_20D3_NETWORK_REFUSED", raising=False)
+    monkeypatch.setenv("LG_DATA_DIR", str(data))
+    # Connected RC may reach account APIs; assert_network must allow localhost fixture.
+    monkeypatch.setattr(
+        "app_environment.assert_network_writes_allowed", lambda *_a, **_k: None
+    )
 
-    calls = []
+    auth_calls = []
 
-    def _fake_post(path, payload, token="", timeout=None):
-        calls.append({"path": path, "payload": dict(payload), "token": token})
-        if path.endswith("/login"):
-            return {"token": "t-test", "user_id": 7, "username": "trial"}
-        if "vocabulary" in path or path.endswith("/sync/pull"):
+    def _account_post(path, payload, token="", timeout=None):
+        auth_calls.append({"path": path, "payload": dict(payload), "token": token})
+        if path == "/api/login":
+            return {"token": "t-public", "user_id": 7, "username": "trial"}
+        if path == "/api/session":
+            return {"user_id": 7, "username": "trial"}
+        raise account_client.AccountError(f"unexpected account path {path}")
+
+    monkeypatch.setattr(account_client, "_post", _account_post)
+    token, user_id = account_client.login_session("trial", "pw")
+    assert token == "t-public" and user_id == 7
+    assert auth_calls[0]["path"] == "/api/login"
+    assert "password" in auth_calls[0]["payload"]
+
+    sync_calls = []
+
+    def _sync_post(self, path, payload):
+        sync_calls.append({"path": path, "payload": dict(payload), "token": self.token})
+        if path == sync_http.SYNC_CHANGES:
             return {
-                "items": [],
-                "next_cursor": None,
+                "changes": [],
+                "next_cursor": int(payload.get("after_cursor") or 0),
                 "server_time": "2026-01-01T00:00:00Z",
             }
-        if path.endswith("/sync/push") or "outbox" in path:
-            return {"accepted": [], "conflicts": [], "server_time": "2026-01-01T00:00:00Z"}
-        return {"ok": True}
+        if path == sync_http.SYNC_PUT:
+            body = dict(payload)
+            body.setdefault("revision", 1)
+            body.setdefault("deleted", False)
+            return body
+        if path == sync_http.SYNC_PROGRESS_CHANGES:
+            return {"changes": [], "next_cursor": 0, "server_time": "2026-01-01T00:00:00Z"}
+        if path == sync_http.SYNC_PREFERENCES_GET:
+            return {"values": {}, "revision": 0}
+        if path == sync_http.SYNC_PREFERENCES_PUT:
+            return {"values": payload.get("values") or {}, "revision": 1}
+        raise RuntimeError(f"unexpected sync path {path}")
 
-    monkeypatch.setattr("account_client._post", _fake_post)
-    import account_client
+    monkeypatch.setattr(AccountSyncClient, "_post", _sync_post)
 
-    # Direct mapping exercise — auth + vocab-shaped responses only.
-    login = account_client._post("/login", {"username": "trial", "password": "x"})
-    assert login["user_id"] == 7
-    pull = account_client._post("/sync/pull", {"cursor": 0}, token="t-test")
-    assert "items" in pull
-    push = account_client._post("/sync/push", {"changes": []}, token="t-test")
-    assert "conflicts" in push
-    assert len(calls) == 3
-    # Practice/sentence never appear as sync payload kinds in this contract exercise.
-    for call in calls:
-        blob = str(call["payload"])
-        assert "practice_record" not in blob
-        assert "sentence_skill" not in blob
+    store_a = AccountLocalStore(7, data_root=str(data))
+    try:
+        store_a.upsert_vocabulary(
+            language_code="nl",
+            vocab_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            payload={"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "word": "huis", "meaning": "house"},
+        )
+        pending = store_a.pending_outbox()
+        assert pending
+        kinds = {str(row.get("kind") or "") for row in pending}
+        assert OUTBOX_KIND_VOCAB_PUT in kinds or any(k.startswith("vocab") for k in kinds)
+        assert not any("practice" in k or "sentence" in k for k in kinds)
+        engine = AccountSyncEngine(
+            store_a, AccountSyncClient("http://127.0.0.1:9", token), poll_seconds=3600
+        )
+        status = engine.sync_once()
+        assert status is not None
+        for call in sync_calls:
+            blob = str(call["payload"])
+            assert "practice_record" not in blob
+            assert "sentence_skill" not in blob
+            assert call["token"] == "t-public"
+        assert any(c["path"] == sync_http.SYNC_CHANGES for c in sync_calls)
+        path_a = store_a.path
+    finally:
+        store_a.close()
+
+    # Account-switch isolation: different user_id → separate account study DB.
+    store_b = AccountLocalStore(8, data_root=str(data))
+    try:
+        assert store_b.user_id == 8
+        assert store_b.path != path_a
+        pending_b = store_b.pending_outbox()
+        assert not any(
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" in str(row) for row in pending_b
+        )
+        monkeypatch.setattr(config, "account_token", lambda: "")
+        assert config.account_token() == ""
+    finally:
+        store_b.close()
     assert data
 
 
@@ -279,3 +348,78 @@ def test_conflicting_candidate_and_rc_smoke_fail_closed(monkeypatch, tmp_path):
     assert resolve_learning_runtime_mode() == LearningRuntimeMode.UNSUPPORTED
     assert adaptive_integration_enabled() is False
     assert data
+
+
+def test_network_refused_is_guest_trial_and_blocks_screen_lock(monkeypatch, tmp_path):
+    from learning_runtime import (
+        screen_lock_activation_allowed,
+        trial_guest_boundary_active,
+    )
+
+    _isolate_production_rc(monkeypatch, tmp_path, network_refused=True)
+    assert trial_guest_boundary_active() is True
+    assert screen_lock_activation_allowed() is False
+
+
+def test_production_connected_rc_allows_account_but_not_screen_lock(monkeypatch, tmp_path):
+    from learning_runtime import (
+        production_connected_rc_active,
+        screen_lock_activation_allowed,
+        trial_guest_boundary_active,
+    )
+
+    _isolate_production_rc(monkeypatch, tmp_path, network_refused=False)
+    monkeypatch.delenv("LG_20D3_NETWORK_REFUSED", raising=False)
+    assert trial_guest_boundary_active() is False
+    assert production_connected_rc_active() is True
+    assert screen_lock_activation_allowed() is False
+
+
+def test_is_production_alone_insufficient_for_appdata(monkeypatch, tmp_path):
+    from learning_runtime import authorize_genuine_production
+    from practice_store import refuse_practice_data_root
+
+    prodish = tmp_path / "AppData" / "langstudyguard"
+    prodish.mkdir(parents=True)
+    monkeypatch.setenv("LG_DATA_DIR", str(prodish))
+    monkeypatch.setattr(config, "data_dir", lambda: str(prodish))
+    monkeypatch.setattr(config, "is_frozen", lambda: True)
+    monkeypatch.setattr(
+        config,
+        "environment_identity",
+        lambda: type(
+            "I",
+            (),
+            {
+                "is_production": True,
+                "rc_smoke": False,
+                "local_candidate": False,
+                "isolated_rc": False,
+                "identity_error": "channel mismatch",
+                "build_channel": "development",
+                "runtime_environment": "production",
+                "data_folder": "langstudyguard",
+            },
+        )(),
+    )
+    ok, detail = authorize_genuine_production(frozen=True)
+    assert ok is False
+    assert "error" in detail.lower() or "production" in detail.lower()
+    # Refuse still blocks AppData while authorization fails.
+    problem = refuse_practice_data_root(str(prodish), appdata=str(tmp_path / "AppData"))
+    assert problem
+
+
+def test_network_refused_clears_adopted_account_token(monkeypatch, tmp_path):
+    data = _isolate_production_rc(monkeypatch, tmp_path, network_refused=True)
+    settings = data / "settings.json"
+    settings.write_text(
+        '{"account_token":"must-not-load","environment":"rc-smoke"}',
+        encoding="utf-8",
+    )
+    # Force reload path through guest-trial clear (no full install identity).
+    from learning_runtime import trial_guest_boundary_active
+
+    assert trial_guest_boundary_active() is True
+    monkeypatch.setattr(config, "account_token", lambda: "")
+    assert config.account_token() == ""

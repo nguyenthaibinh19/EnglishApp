@@ -94,3 +94,14 @@ Do not invent measurements. Use **N/A** when unavailable. Distinguish measured m
 - This closeout: documentation-only (Cloud Sync observation vs verification vs authorization; archive provenance/stub_map; workflow AI Memory wording; recovery boundary pointers).
 - Briefing bytes / token telemetry: **N/A** (MCP not re-invoked).
 - Live Git: review branch on lifecycle closeout after `6419c89…`; RC identity remains `3c116b2497ccb7f61d31dc05852dd12250bfebbf`.
+
+### Phase 20.3A corrected production RC
+
+- Agent/model: Cursor Composer agent; **continued** session.
+- MCP `memory_briefing`: **failed again** — exact error `Invalid tool arguments: 'advisory_reference' is not a valid AuthorityTier` (no retry loop; disk fallback).
+- Briefing bytes: **N/A**. Retrieval count successful: **0**. Token telemetry: **N/A**.
+- Disk reads: `main.py` startup, `learning_runtime`, `practice_store`, `config`, account sync modules, HOT docs, Phase 20.3 checklist.
+- Memory tip freshness: **N/A** (briefing unavailable). Live Git start: `1e9faf3…` on `phase20.3/production-activation`; main `f971e9c…`.
+- Useful: prior lifecycle closeout + Architect tags on disk. Stale/missing: MCP AuthorityTier still broken.
+- Benefits (subjective): lifecycle HOT docs enough without MCP. Overhead: must record MCP failure without debugging Brain.
+- Brain engine/permissions: **unchanged**.

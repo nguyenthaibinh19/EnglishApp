@@ -278,17 +278,85 @@ def resolve_learning_runtime_mode(*, frozen: Optional[bool] = None) -> LearningR
             pass
         return LearningRuntimeMode.UNSUPPORTED
 
-    # Genuine installed production application (verified production identity).
-    try:
-        identity = config.environment_identity()
-        if frozen and identity.is_production:
-            if PRODUCTION_ADAPTIVE_PRODUCT_ENABLED:
-                return LearningRuntimeMode.PRODUCTION
-            return LearningRuntimeMode.LEGACY_LOCKED
-    except Exception:
-        pass
+    # Genuine installed production — never via synthetic readiness / trial markers.
+    ok_prod, _detail = authorize_genuine_production(frozen=frozen)
+    if ok_prod:
+        if PRODUCTION_ADAPTIVE_PRODUCT_ENABLED:
+            return LearningRuntimeMode.PRODUCTION
+        return LearningRuntimeMode.LEGACY_LOCKED
 
     return LearningRuntimeMode.UNSUPPORTED
+
+
+def authorize_genuine_production(*, frozen: Optional[bool] = None) -> tuple[bool, str]:
+    """Verified frozen production install — not RC, candidate, or synthetic readiness.
+
+    ``identity.is_production`` alone is insufficient: also require no identity
+    error, frozen process, production build channel, and no trial markers.
+    """
+    import config
+
+    if frozen is None:
+        frozen = config.is_frozen()
+    if not frozen:
+        return False, "genuine production requires a frozen build"
+    if isolated_rc_markers_present(frozen=frozen):
+        return False, "isolated RC markers refuse genuine production privileges"
+    if _env_flag(ENV_PRODUCTION_ADAPTIVE) or _env_flag(ENV_20D3_NETWORK_REFUSED):
+        return False, "synthetic/trial activation markers refuse genuine production privileges"
+    try:
+        from local_candidate import candidate_markers_present
+
+        if candidate_markers_present(frozen=frozen):
+            return False, "local-candidate markers refuse genuine production privileges"
+    except Exception:
+        pass
+    try:
+        identity = config.environment_identity()
+    except Exception as error:
+        return False, f"production identity unavailable: {error}"
+    if str(getattr(identity, "identity_error", "") or "").strip():
+        return False, f"production identity error: {identity.identity_error}"
+    if getattr(identity, "rc_smoke", False):
+        return False, "production RC smoke is not installed production"
+    if getattr(identity, "local_candidate", False) or getattr(identity, "isolated_rc", False):
+        return False, "trial identity refuses genuine production privileges"
+    if not getattr(identity, "is_production", False):
+        return False, "identity is not verified production"
+    channel = str(getattr(identity, "build_channel", "") or "").strip().lower()
+    runtime = str(getattr(identity, "runtime_environment", "") or "").strip().lower()
+    if channel != "production" or runtime != "production":
+        return False, (
+            f"production requires build_channel=production and "
+            f"runtime_environment=production (got {channel!r}/{runtime!r})"
+        )
+    return True, "verified frozen production identity"
+
+
+def production_connected_rc_active() -> bool:
+    """ADR-025 production-connected RC (account allowed) — not network-refused trial."""
+    if network_refused_for_20d3_trial():
+        return False
+    try:
+        import config
+
+        identity = config.environment_identity()
+        return bool(getattr(identity, "rc_smoke", False))
+    except Exception:
+        return False
+
+
+def screen_lock_activation_allowed() -> bool:
+    """Actual ScreenGuard lock / emergency enrollment for locking.
+
+    Forbidden for local-candidate, isolated 20d2, network-refused 20d3, and
+    production-connected RC smoke. Ordinary installed production may lock.
+    """
+    if trial_guest_boundary_active():
+        return False
+    if production_connected_rc_active():
+        return False
+    return True
 
 
 def production_adaptive_enabled() -> bool:

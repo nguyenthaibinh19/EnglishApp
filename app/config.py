@@ -675,12 +675,22 @@ def reload():
         or str(os.getenv("ACCOUNT_SERVER_URL") or "").strip()
         or "http://127.0.0.1:8765"
     )
-    # Trial guest boundary: never adopt a stored account session.
-    if getattr(identity, "local_candidate", False) or getattr(identity, "isolated_rc", False):
-        ACCOUNT_TOKEN = ""
-        return
+    # Guest trial boundary: never adopt a stored account session.
+    # Covers local-candidate, isolated 20d2, and network-refused 20d3.
+    try:
+        from learning_runtime import trial_guest_boundary_active
+
+        if trial_guest_boundary_active():
+            ACCOUNT_TOKEN = ""
+            return
+    except Exception:
+        if getattr(identity, "local_candidate", False) or getattr(
+            identity, "isolated_rc", False
+        ):
+            ACCOUNT_TOKEN = ""
+            return
     token = str(settings.get("account_token") or "").strip()
-    # Staging/dev must never adopt a production (or other-env) session token.
+    # Staging/dev / RC must never adopt an incompatible session token.
     if token and not app_environment.settings_token_compatible(settings, identity):
         token = ""
     ACCOUNT_TOKEN = token

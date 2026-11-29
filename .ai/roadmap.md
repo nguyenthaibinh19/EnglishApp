@@ -6,8 +6,8 @@ Directional plan — **not** a rigid release commitment. HOT compact view (~8–
 
 | Priority | Status | Notes |
 |----------|--------|-------|
-| **Phase 20.3A production RC** | Pending review | Branch `phase20.3/production-activation`; proposed v1.6.0; **not** released. [Checklist](plans/PHASE-20.3-production-activation-checklist.md) |
-| Knowledge lifecycle V1 | **Accepted** (minor closeout) | `APP_KNOWLEDGE_LIFECYCLE_V1_ACCEPTED_WITH_MINOR_CORRECTIONS` @ reviewed `6419c89acc2e402da042655d90c64e4c0d32aa58` |
+| **Phase 20.3A production RC** | Corrected RC for review | `APP_20D3A_CORRECTED_PRODUCTION_RC_READY_FOR_REVIEW`; proposed v1.6.0; **not** released. [Checklist](plans/PHASE-20.3-production-activation-checklist.md) |
+| Knowledge lifecycle V1 | **Architect-accepted closed** | `APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED` |
 | Phase 20.2 integrated RC | CLOSED | `APP_20D2_CLOSED_INTEGRATED_RC` @ main `f971e9c4d0b22a763875d539eacec9db855ae17e` |
 | Phase 20.1 local candidate | CLOSED / Architect-accepted | PR #43 `d8b4df32f44c9656555cd7a104cf1118ceff5f9d` |
 | Public product | **v1.5.0** | Installed download; Study button = legacy locked quiz until production activation accepted |

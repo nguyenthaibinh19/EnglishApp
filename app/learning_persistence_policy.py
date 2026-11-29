@@ -118,6 +118,11 @@ def evaluate_practice_persistence(
         return _decision(False, f"practice persistence identity check failed: {error}")
 
     if mode == LearningRuntimeMode.PRODUCTION:
+        from learning_runtime import authorize_genuine_production
+
+        ok_prod, prod_detail = authorize_genuine_production()
+        if not ok_prod:
+            return _decision(False, prod_detail)
         if not getattr(identity, "is_production", False):
             return _decision(False, "production persistence requires verified production identity")
         return _decision(True, "genuine production identity AppData persistence", resolved_root=root)

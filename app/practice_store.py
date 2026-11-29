@@ -62,19 +62,14 @@ class PracticeStoreError(RuntimeError):
 
 
 def _genuine_production_identity_allows_appdata() -> bool:
-    """True only for verified installed production (not RC / candidate / isolated)."""
+    """True only for verified frozen production (not RC / candidate / synthetic)."""
     try:
-        import config
+        from learning_runtime import authorize_genuine_production
 
-        identity = config.environment_identity()
+        ok, _detail = authorize_genuine_production()
+        return bool(ok)
     except Exception:
         return False
-    return bool(
-        getattr(identity, "is_production", False)
-        and not getattr(identity, "rc_smoke", False)
-        and not getattr(identity, "local_candidate", False)
-        and not getattr(identity, "isolated_rc", False)
-    )
 
 
 def refuse_practice_data_root(
