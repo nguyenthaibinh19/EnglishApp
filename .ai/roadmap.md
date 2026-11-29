@@ -4,7 +4,7 @@ Directional plan — **not** a rigid release commitment. Update when phases comp
 
 ## Latest operational checkpoint — 2026-11-29
 
-- **Phase 19.6 Library, Progress and Settings is closed and merged, and it is unreleased.** Tag `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS`. Notes: [PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md). Not in v1.5.0.
+- **Phase 19.6 Library, Progress and Settings is closed and merged, and it is unreleased.** Tag `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS`. PR [#42](https://github.com/nguyenthaibinh19/EnglishApp/pull/42), merge `e3a63867b6e13069aad85c9b4abee2d1a723c4c0`. Notes: [PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md). Not in v1.5.0.
 - **Next product priority:** Production Integration and Release Candidate preparation — pending a separate Architect brief.
 - **Phase 19.5A Progressive Sentence Practice is closed and merged, and it is unreleased.** Tag `APP_19D5A_CLOSED_SENTENCE_PRACTICE`. PR [#40](https://github.com/nguyenthaibinh19/EnglishApp/pull/40), merge `5812be03feb507e4656c78e5c157f80f12f42a96`. Notes: [PHASE-19.5A-sentence-practice.md](plans/PHASE-19.5A-sentence-practice.md). Dutch A1 author-curated / pending expert validation. Not in v1.5.0.
 - **Phase 19.5B Structured AI Feedback and Sentence Skill is closed and merged, and it is unreleased.** Tag `APP_19D5B_CLOSED_STRUCTURED_FEEDBACK_SENTENCE_SKILL`. PR [#41](https://github.com/nguyenthaibinh19/EnglishApp/pull/41), merge `98cf2191a9ebbb0d6f513c14cbaedf898fefdd48`. Notes: [PHASE-19.5B-structured-feedback-sentence-skill.md](plans/PHASE-19.5B-structured-feedback-sentence-skill.md). ADR-027 Accepted. Not in v1.5.0.

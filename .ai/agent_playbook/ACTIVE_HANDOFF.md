@@ -5,7 +5,7 @@ Rolling coordination checkpoint. Product position is [current_state.md](../curre
 ## 1. Checkpoint metadata
 
 - Written: 2026-11-29.
-- Tag: `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS`. Phase 19.6 Library, Progress and Settings is closed. Merged, unreleased development functionality.
+- Tag: `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS`. Phase 19.6 Library, Progress and Settings is closed. Merge PR [#42](https://github.com/nguyenthaibinh19/EnglishApp/pull/42) at `e3a63867b6e13069aad85c9b4abee2d1a723c4c0`. Merged, unreleased development functionality.
 - Prior closed: `APP_19D5B_CLOSED_STRUCTURED_FEEDBACK_SENTENCE_SKILL` / Phase 19.5B merge PR [#41](https://github.com/nguyenthaibinh19/EnglishApp/pull/41) at `98cf2191a9ebbb0d6f513c14cbaedf898fefdd48`.
 - Public release remains v1.5.0. Phase 19 UI/audio/adaptive/practice/19.5/19.6 are not in that download.
 - 18C.1–18C.3B remain CLOSED. 18B.10A **AUDIT ACCEPTED, IMPLEMENTATION DEFERRED.** 18B.9 **PAUSED.** Staging **NOT STARTED.**

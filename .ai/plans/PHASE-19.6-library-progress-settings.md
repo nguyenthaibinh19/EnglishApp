@@ -4,6 +4,7 @@
 **Architect decisions:** `APP_19D5B_ARCHITECT_ACCEPTED_CLOSED` → foundation accepted; `APP_19D6_FOUNDATION_ACCEPTED_CLOSEOUT_CORRECTIONS_REQUIRED` → closeout corrections applied  
 **Baseline:** `5c2b05694e599630288fdd9aacf87e127b21497b`  
 **Review checkpoint:** `0c6fa15d80a0fdbfd55cee9bfede85dba8119b33`  
+**Merge PR:** [#42](https://github.com/nguyenthaibinh19/EnglishApp/pull/42) at `e3a63867b6e13069aad85c9b4abee2d1a723c4c0`  
 **Branch:** `phase19.6/library-progress-settings`
 
 ## Implemented
