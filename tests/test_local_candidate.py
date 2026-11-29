@@ -68,6 +68,8 @@ def _isolate_candidate(monkeypatch, tmp_path: Path, *, adaptive: bool = True):
     else:
         monkeypatch.delenv("LG_ADAPTIVE_STUDY", raising=False)
     monkeypatch.delenv("LG_SENTENCE_SIMULATED_AI", raising=False)
+    monkeypatch.delenv("LG_20D2_ISOLATED_RC", raising=False)
+    monkeypatch.delenv("LG_PRODUCTION_ADAPTIVE_READY", raising=False)
     monkeypatch.setattr(config, "SETTINGS_FILE", str(settings))
     monkeypatch.setattr(config, "data_dir", lambda: str(data))
     monkeypatch.setattr(config, "LOCK_SCREEN", False)
