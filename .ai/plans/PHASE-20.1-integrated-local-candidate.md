@@ -1,10 +1,12 @@
 # Phase 20.1 — Integrated Local Product Candidate (v1.6.0 proposed)
 
-**Tag:** `APP_20D1_INTEGRATED_LOCAL_CANDIDATE_READY_FOR_OWNER_REVIEW`  
+**Tag:** `APP_20D1_CLOSED_INTEGRATED_LOCAL_CANDIDATE` (closeout)  
+**Prior review tag:** `APP_20D1_INTEGRATED_LOCAL_CANDIDATE_READY_FOR_OWNER_REVIEW`  
+**Owner trial:** `APP_20D1_OWNER_TRIAL_ACCEPTED_CLOSEOUT_REQUIRED`  
 **Branch:** `phase20.1/integrated-local-candidate`  
 **Baseline main:** `df846c6d0622e5a758660503ba0136e018f19b56`  
 **Architect prior:** `APP_19D6_ARCHITECT_ACCEPTED_CLOSED`  
-**Status:** Ready for Product Owner review. **Not** authorized for public release. **Do not merge** before Architect review.
+**Status:** Owner trial accepted; closeout safety corrections applied. **Not** a public release.
 
 ## Objective
 
@@ -12,17 +14,18 @@ Stop expanding the Phase 19 feature set. Deliver one identifiable Windows local-
 
 ## Activation (fail-closed)
 
-| Marker | Meaning |
-|--------|---------|
-| EXE basename `langstudyguard-local-candidate*` | Frozen candidate identity |
-| `LG_LOCAL_CANDIDATE=1` | Explicit env marker |
-| `--local-candidate` | CLI marker |
-| `LG_ADAPTIVE_STUDY=1` | Adaptive / practice / sentence opt-in (unchanged) |
+Markers are **claims only**. Privileges require all of: claim + verified `development` build manifest (frozen) + valid `20d1-candidate` data root.
+
+| Gate | Meaning |
+|------|---------|
+| EXE basename / `LG_LOCAL_CANDIDATE=1` / `--local-candidate` | Explicit candidate claim |
+| Embedded `build_manifest.json` `channel=development` | Independently verified frozen identity |
 | `LG_DATA_DIR` under `…\20d1-candidate\…` | Authorized isolated synthetic root |
+| `LG_ADAPTIVE_STUDY=1` | Adaptive / practice / sentence opt-in |
 
-Ordinary `langstudyguard.exe` without these markers keeps the frozen Adaptive hard-block. Missing or invalid isolation refuses start / refuses Adaptive. Module: `app/local_candidate.py`.
+A production or mismatched frozen build cannot gain candidate privileges through filename, CLI, or environment markers. Isolation is validated before settings/credentials/learning stores open. Account auth, Cloud Sync, and live AI are refused at the runtime/service boundary. Simulated sentence grading requires an authorized synthetic context and never runs on a production learner path.
 
-**Frozen-runtime restrictions preserved:** production AppData, install dir, RC AppData, recovery dirs, production auto-updater, Startup registration, ScreenGuard lock activation, and production backend credentials are not opened by this candidate.
+**Frozen-runtime restrictions preserved:** production AppData, install dir, RC AppData, recovery dirs, production auto-updater, Startup registration, ScreenGuard lock activation, and production backend credentials are not opened by this candidate. Installed-app emergency/Startup/updater behavior is unchanged.
 
 ## Integrated behaviour
 
@@ -37,14 +40,19 @@ Ordinary `langstudyguard.exe` without these markers keeps the frozen Adaptive ha
 
 - Channel: `development` (staging packaging mechanics reused; local-only output).
 - Proposed version: `1.6.0` (manifest). Public release remains v1.5.0.
-- Built from commit: `2e5593de131900aa970fc28df3857f1aeed0a3fe`
-- Output root: `D:\EnglishApp\.local\20d1-candidate\`
+- **Owner-reviewed EXE revision (pre-closeout):** embedded commit `2e5593de131900aa970fc28df3857f1aeed0a3fe`
+- **Closeout safety EXE revision:** rebuilt from the closeout commit (see evidence / build_manifest after rebuild)
+- Output root: `D:\EnglishApp\.local\20d1-candidate\` (Owner trial data preserved)
 - EXE: `D:\EnglishApp\.local\20d1-candidate\dist\langstudyguard-local-candidate.exe`
 - Launcher: `D:\EnglishApp\.local\20d1-candidate\Launch-Local-Candidate.bat`
 - Synthetic data: `D:\EnglishApp\.local\20d1-candidate\data\`
 - Evidence: `D:\EnglishApp\.local\20d1-candidate\product-smoke-evidence.json`
 
 Build: `build_local_candidate_exe.bat` + `LangStudyGuardLocalCandidate.spec`.
+
+## Closeout tests
+
+Focused activation / isolation / guest-boundary suite: **38 passed** (`test_local_candidate` + adaptive integration + RC smoke isolation).
 
 ## Owner launch (one click)
 

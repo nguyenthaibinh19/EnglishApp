@@ -277,6 +277,10 @@ def _write_settings(payload: dict):
 def save_account(username: str, token: str, user_id: int = None):
     """Nhớ phiên đăng nhập. Không lưu API key trên máy người học."""
     identity = environment_identity()
+    if getattr(identity, "local_candidate", False):
+        raise app_environment.EnvironmentIdentityError(
+            "Local candidate refuses account authentication (guest synthetic trial only)."
+        )
     if not identity.network_writes_allowed and identity.identity_error:
         raise app_environment.EnvironmentIdentityError(identity.identity_error)
     payload = _read_settings()
@@ -585,6 +589,19 @@ def reload():
     if not is_frozen():
         load_dotenv()
 
+    # Candidate markers with invalid isolation must fail before settings open.
+    try:
+        from local_candidate import candidate_isolation_error
+
+        isolation = candidate_isolation_error()
+        if isolation:
+            _DATA_ROOT_ERROR = isolation
+            ACCOUNT_TOKEN = ""
+            OPENAI_API_KEY = ""
+            return
+    except Exception:
+        pass
+
     if identity.rc_smoke or getattr(identity, "local_candidate", False):
         try:
             data_dir()
@@ -595,7 +612,7 @@ def reload():
     _DATA_ROOT_ERROR = ""
 
     settings = _read_settings()
-    if is_frozen():
+    if is_frozen() or getattr(identity, "local_candidate", False):
         OPENAI_API_KEY = ""
     else:
         OPENAI_API_KEY = str(
@@ -613,6 +630,10 @@ def reload():
         or str(os.getenv("ACCOUNT_SERVER_URL") or "").strip()
         or "http://127.0.0.1:8765"
     )
+    # Local candidate guest boundary: never adopt a stored account session.
+    if getattr(identity, "local_candidate", False):
+        ACCOUNT_TOKEN = ""
+        return
     token = str(settings.get("account_token") or "").strip()
     # Staging/dev must never adopt a production (or other-env) session token.
     if token and not app_environment.settings_token_compatible(settings, identity):

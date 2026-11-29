@@ -352,11 +352,32 @@ def resolve_identity(
 
     local_cand = False
     try:
-        from local_candidate import is_local_candidate as _is_local_candidate
+        from local_candidate import (
+            authorize_local_candidate,
+            candidate_markers_present,
+        )
 
-        local_cand = bool(_is_local_candidate(frozen=frozen))
-    except Exception:
-        local_cand = False
+        if candidate_markers_present(frozen=frozen):
+            authorized, auth_detail = authorize_local_candidate(frozen=frozen)
+            if authorized:
+                local_cand = True
+            elif not error:
+                # Markers claimed but channel/data-root checks failed — fail closed.
+                error = auth_detail
+                writes_ok = False
+    except Exception as auth_error:
+        try:
+            from local_candidate import candidate_markers_present as _markers
+
+            if _markers(frozen=frozen) and not error:
+                error = f"local candidate authorization failed: {auth_error}"
+                writes_ok = False
+        except Exception:
+            pass
+
+    # Authorized local candidate never talks to account/AI backends.
+    if local_cand:
+        writes_ok = False
 
     return EnvironmentIdentity(
         build_channel=build_channel or "unknown",
@@ -370,7 +391,7 @@ def resolve_identity(
         network_writes_allowed=writes_ok,
         identity_error=error,
         rc_smoke=bool(rc_active and not error),
-        local_candidate=bool(local_cand and not error),
+        local_candidate=bool(local_cand),
     )
 
 

@@ -2176,12 +2176,12 @@ def main():
     if not stay:
         return
 
-    if config.is_frozen() and config.account_token():
+    candidate_run = is_local_candidate()
+    if config.is_frozen() and config.account_token() and not candidate_run:
         import account_client
         account_client.session_still_valid()
 
     root = tk.Tk()
-    candidate_run = is_local_candidate()
     if config.is_frozen() and not config.is_ready():
         # Phase 20.1 local candidate: guest synthetic trial — no real account login.
         if not candidate_run:

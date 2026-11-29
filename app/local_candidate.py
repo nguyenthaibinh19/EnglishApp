@@ -1,21 +1,24 @@
 """Phase 20.1 isolated local product candidate activation.
 
-Narrow, fail-closed exception to the frozen-runtime Adaptive Study lock.
-Identity markers (any one, before settings load):
+Fail-closed exception to the frozen-runtime Adaptive Study lock.
+
+Markers alone are **claims**, not privileges:
 
 - EXE basename starts with ``langstudyguard-local-candidate``
 - CLI flag ``--local-candidate``
 - Environment ``LG_LOCAL_CANDIDATE=1``
 
-Authorized data root must:
+Privileges require **all** of:
 
-- Be supplied via ``LG_DATA_DIR``
-- Contain the path segment ``20d1-candidate``
-- Pass production / RC / recovery refusal checks
+1. An explicit candidate claim (marker)
+2. Independently verified build identity: frozen builds must embed
+   ``channel=development`` in ``build_manifest.json``
+3. Valid isolated ``LG_DATA_DIR`` under path segment ``20d1-candidate``
+4. Production / RC / recovery refusal checks
 
-Missing or invalid isolation refuses Adaptive Study and refuses to open
-writable settings under a production path. Ordinary ``langstudyguard.exe``
-without these markers is unchanged.
+A production or mismatched frozen build must not gain candidate privileges
+through filename, CLI, or environment markers. Missing or invalid isolation
+fails closed before settings, credentials, or learning stores open.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ CANDIDATE_EXE_PREFIX = "langstudyguard-local-candidate"
 MARKER_ENV = "LG_LOCAL_CANDIDATE"
 CLI_FLAG = "--local-candidate"
 AUTHORIZED_ROOT_SEGMENT = "20d1-candidate"
+REQUIRED_FROZEN_CHANNEL = "development"
 
 
 def _env_flag(name: str) -> bool:
@@ -35,8 +39,8 @@ def _env_flag(name: str) -> bool:
     return raw in ("1", "true", "yes", "y", "on")
 
 
-def is_local_candidate(*, frozen: Optional[bool] = None) -> bool:
-    """True when this process is an explicit local-candidate run."""
+def candidate_markers_present(*, frozen: Optional[bool] = None) -> bool:
+    """True when the process *claims* to be a local candidate (not yet authorized)."""
     if CLI_FLAG in sys.argv:
         return True
     if _env_flag(MARKER_ENV):
@@ -83,38 +87,121 @@ def validate_candidate_data_root(path: str = None) -> tuple[bool, str]:
             return False, problem
     except Exception as error:
         return False, str(error)
-    try:
-        from app_environment import assert_data_root_allowed
-
-        assert_data_root_allowed(resolved)
-    except Exception as error:
-        return False, str(error)
+    # Do not call assert_data_root_allowed here — it resolves identity and would
+    # recurse when authorization runs inside resolve_identity(). data_dir() still
+    # enforces identity-aware root checks after identity is cached.
     return True, resolved
 
 
+def _verified_frozen_development_channel() -> tuple[bool, str]:
+    """Independently load the embedded build manifest; require development."""
+    try:
+        from app_environment import ENV_DEVELOPMENT, load_build_manifest
+
+        manifest = load_build_manifest()
+    except Exception as error:
+        return False, f"local candidate refused: cannot read build manifest ({error})"
+    if manifest is None:
+        return False, "local candidate refused: missing build manifest"
+    channel = str(getattr(manifest, "channel", "") or "").strip().lower()
+    if channel != ENV_DEVELOPMENT:
+        shown = channel if channel else "missing"
+        return False, (
+            "local candidate refused: frozen build channel must be "
+            f"{REQUIRED_FROZEN_CHANNEL!r} (got {shown!r})"
+        )
+    return True, channel
+
+
+def authorize_local_candidate(*, frozen: Optional[bool] = None) -> tuple[bool, str]:
+    """Full privilege gate. Markers alone never authorize a mismatched build."""
+    if frozen is None:
+        frozen = bool(getattr(sys, "frozen", False))
+    if not candidate_markers_present(frozen=frozen):
+        return False, "local candidate markers absent"
+    if frozen:
+        ok_channel, channel_detail = _verified_frozen_development_channel()
+        if not ok_channel:
+            return False, channel_detail
+    ok_root, root_detail = validate_candidate_data_root()
+    if not ok_root:
+        return False, root_detail
+    return True, root_detail
+
+
+def is_local_candidate(*, frozen: Optional[bool] = None) -> bool:
+    """True only for a fully authorized local candidate (not marker-only)."""
+    ok, _detail = authorize_local_candidate(frozen=frozen)
+    return ok
+
+
 def candidate_isolation_error() -> str:
-    """Non-empty when candidate markers are present but isolation is invalid."""
-    if not is_local_candidate():
+    """Non-empty when candidate markers are claimed but authorization fails."""
+    if not candidate_markers_present():
         return ""
-    ok, detail = validate_candidate_data_root()
+    ok, detail = authorize_local_candidate()
     if ok:
         return ""
     return detail
 
 
 def adaptive_study_authorized_for_frozen() -> bool:
-    """Frozen Adaptive Study only when this is a valid local candidate."""
-    if not is_local_candidate(frozen=True):
-        return False
+    """Frozen Adaptive Study only for a fully authorized local candidate."""
     if not _env_flag("LG_ADAPTIVE_STUDY"):
         return False
-    ok, _detail = validate_candidate_data_root()
+    ok, _detail = authorize_local_candidate(frozen=True)
     return ok
 
 
+def guest_boundary_active() -> bool:
+    """True when the local-candidate guest/service boundary must apply."""
+    return is_local_candidate()
+
+
+def refuse_candidate_network_access(action: str = "network") -> None:
+    """Runtime guest boundary: no account auth, Cloud Sync, or live AI."""
+    if not guest_boundary_active():
+        return
+    raise RuntimeError(
+        f"Local candidate refuses {action}: guest synthetic trial only "
+        "(no account authentication, Cloud Sync, or live AI)."
+    )
+
+
 def sentence_simulated_ai_enabled() -> bool:
-    """Explicit synthetic test mode only — never the ordinary candidate path."""
-    return _env_flag("LG_SENTENCE_SIMULATED_AI")
+    """Simulated grading only in an authorized synthetic test context.
+
+    Never on a production build channel or ordinary production learner path.
+    """
+    if not _env_flag("LG_SENTENCE_SIMULATED_AI"):
+        return False
+    try:
+        from app_environment import ENV_PRODUCTION, get_identity
+
+        identity = get_identity()
+        if identity.is_production or identity.build_channel == ENV_PRODUCTION:
+            return False
+        if getattr(identity, "rc_smoke", False):
+            return False
+    except Exception:
+        return False
+    # Authorized local candidate with explicit synthetic flag.
+    if is_local_candidate():
+        return True
+    # Non-frozen isolated lab/test only (never frozen production/staging EXE).
+    if bool(getattr(sys, "frozen", False)):
+        return False
+    explicit = (os.environ.get("LG_DATA_DIR") or "").strip()
+    if not explicit:
+        return False
+    try:
+        from practice_store import refuse_practice_data_root
+
+        if refuse_practice_data_root(explicit):
+            return False
+    except Exception:
+        return False
+    return True
 
 
 def production_ai_integration_requirements() -> tuple[str, ...]:

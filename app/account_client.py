@@ -18,6 +18,14 @@ class SessionExpired(AccountError):
 def _post(path: str, payload: dict, token: str = "", timeout: float = None) -> dict:
     import app_environment
 
+    # Phase 20.1 guest boundary: authorized local candidate never reaches account/AI.
+    try:
+        from local_candidate import refuse_candidate_network_access
+
+        refuse_candidate_network_access(action=f"account request {path}")
+    except RuntimeError as error:
+        raise AccountError(str(error)) from error
+
     base = config.ACCOUNT_SERVER_URL.rstrip("/")
     # Authenticated calls fail closed on identity / production-host misuse.
     # Login without a token still validates the backend host for non-production.
