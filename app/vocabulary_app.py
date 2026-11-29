@@ -7,6 +7,7 @@ from tkinter import messagebox, ttk
 
 import config
 import ui_common
+import ui_foundation
 from progress import Progress
 from text_utils import entry_word, normalize
 from vocabulary_model import entry_alternatives, entry_example, entry_meaning
@@ -22,7 +23,7 @@ from vocabulary_library import (
     build_vocabulary_detail,
     due_status_label,
     filter_vocabulary_items,
-    format_list_subtitle,
+    learning_state_label,
     load_vocabulary_library,
     mastery_rate_label,
 )
@@ -85,14 +86,15 @@ class VocabularyLibraryApp:
 
         self.window.title(
             f"{config.APP_NAME} — "
-            + config.ui("Kho từ", "Vocabulary")
+            + config.ui("Từ", "Words")
             + f" · {config.language_name(self.language_code)}"
         )
         ui_common.apply_theme(window)
+        ui_foundation.paint_root(window)
         try:
             self.window.geometry("640x560")
             self.window.minsize(520, 420)
-            self.window.configure(bg=ui_common.COLOR_BG)
+            self.window.configure(bg=ui_foundation.COLOR_BG)
         except tk.TclError:
             pass
 
@@ -104,8 +106,8 @@ class VocabularyLibraryApp:
         ttk.Label(
             header,
             text=config.ui(
-                f"Kho từ — {config.language_name(self.language_code)}",
-                f"Vocabulary — {config.language_name(self.language_code)}",
+                f"Từ — {config.language_name(self.language_code)}",
+                f"Words — {config.language_name(self.language_code)}",
             ),
             style="Page.TLabel",
         ).pack(side=tk.LEFT)
@@ -121,14 +123,21 @@ class VocabularyLibraryApp:
 
         tools = ttk.Frame(root)
         tools.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(tools, text=config.ui("Tìm:", "Search:")).pack(side=tk.LEFT)
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *_: self._apply_filters())
-        search = ttk.Entry(tools, textvariable=self.search_var, font=ui_common.FONT_BODY)
-        search.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
+        search = ttk.Entry(
+            tools,
+            textvariable=self.search_var,
+            font=ui_common.FONT_BODY,
+        )
+        search.pack(side=tk.TOP, fill=tk.X, pady=(0, 6))
+        search.insert(0, "")
+        self._search_entry = search
+        filter_row = ttk.Frame(tools)
+        filter_row.pack(fill=tk.X)
         self.filter_var = tk.StringVar()
         filter_box = ttk.Combobox(
-            tools,
+            filter_row,
             textvariable=self.filter_var,
             state="readonly",
             width=18,
@@ -139,7 +148,19 @@ class VocabularyLibraryApp:
 
         list_frame = ttk.Frame(root)
         list_frame.pack(fill=tk.BOTH, expand=True)
-        self.listbox = tk.Listbox(list_frame, font=ui_common.FONT_BODY, activestyle="none")
+        self.listbox = tk.Listbox(
+            list_frame,
+            font=ui_common.FONT_BODY,
+            activestyle="none",
+            bg=ui_foundation.COLOR_CARD,
+            fg=ui_foundation.COLOR_TEXT,
+            selectbackground=ui_foundation.COLOR_SOFT_GREEN,
+            selectforeground=ui_foundation.COLOR_TEXT,
+            highlightthickness=1,
+            highlightbackground=ui_foundation.COLOR_BORDER,
+            relief=tk.FLAT,
+            borderwidth=0,
+        )
         scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.listbox.yview)
         self.listbox.configure(yscrollcommand=scroll.set)
         self.listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -161,8 +182,13 @@ class VocabularyLibraryApp:
         ).pack(side=tk.LEFT)
         ttk.Button(
             footer,
-            text=config.ui("Nghe từ", "Hear the word"),
+            text=config.ui("Nghe", "Hear"),
             command=self._hear_selected,
+        ).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(
+            footer,
+            text=config.ui("Nghe chậm", "Slow"),
+            command=self._hear_selected_slow,
         ).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(
             footer, text=config.ui("Đóng", "Close"), command=self.window.destroy
@@ -177,9 +203,10 @@ class VocabularyLibraryApp:
             self.window.after(120, self._add_word_dialog)
 
     def _localize_filter_box(self, box: ttk.Combobox):
+        # FILTER_* keys unchanged; learner copy uses "To review" for due.
         labels = {
             FILTER_ALL: config.ui("Tất cả", "All"),
-            FILTER_DUE: config.ui("Đến hạn", "Due"),
+            FILTER_DUE: config.ui("Cần ôn", "To review"),
             FILTER_NEW: config.ui("Mới", "New"),
             FILTER_ATTENTION: config.ui("Cần chú ý", "Needs attention"),
         }
@@ -214,10 +241,14 @@ class VocabularyLibraryApp:
         )
         self.listbox.delete(0, tk.END)
         for item in self.visible:
-            subtitle = format_list_subtitle(item)
-            self.listbox.insert(
-                tk.END, f"{item.word}  —  {item.prompt}    ({subtitle})"
-            )
+            state = learning_state_label(item)
+            meaning = item.prompt
+            if len(meaning) > 48:
+                meaning = meaning[:45] + "…"
+            word = item.word
+            if len(word) > 28:
+                word = word[:25] + "…"
+            self.listbox.insert(tk.END, f"{word}  —  {meaning}    · {state}")
         total = len(self.items)
         shown = len(self.visible)
         self.count_label.config(
@@ -229,15 +260,15 @@ class VocabularyLibraryApp:
         if total == 0:
             self.empty_label.config(
                 text=config.ui(
-                    "Kho từ đang trống. Hãy thêm từ đầu tiên.",
-                    "This vocabulary list is empty. Add your first word.",
+                    "Chưa có từ nào. Nhấn Thêm từ để bắt đầu.",
+                    "No words yet. Tap Add word to begin.",
                 )
             )
             self.empty_label.pack(anchor="w", pady=(8, 0))
         elif shown == 0:
             self.empty_label.config(
                 text=config.ui(
-                    "Không có từ khớp bộ lọc / tìm kiếm.",
+                    "Không có từ khớp tìm kiếm hoặc bộ lọc này.",
                     "No words match this search or filter.",
                 )
             )
@@ -261,6 +292,14 @@ class VocabularyLibraryApp:
             pass
 
     def _hear_selected(self):
+        self._hear_selected_at_rate(None)
+
+    def _hear_selected_slow(self):
+        from listening_windows_tts import SLOW_RATE
+
+        self._hear_selected_at_rate(SLOW_RATE)
+
+    def _hear_selected_at_rate(self, rate):
         item = self._selected_item()
         if item is None:
             self._audio_feedback(config.ui("Hãy chọn một từ.", "Select a word first."))
@@ -272,6 +311,7 @@ class VocabularyLibraryApp:
         language = self.language_code
         identity = (item.store_index, item.word)
         playing = config.ui("Đang phát…", "Playing…")
+        speak_rate = NORMAL_RATE if rate is None else rate
 
         def scope() -> bool:
             current = self._selected_item()
@@ -298,7 +338,7 @@ class VocabularyLibraryApp:
             self.window,
             text=item.word,
             language_code=language,
-            rate=NORMAL_RATE,
+            rate=speak_rate,
             voice_name=voice_prefs.selected_voice_name(language) or None,
             scope=scope,
             on_error=show_error,
@@ -365,23 +405,26 @@ class VocabularyLibraryApp:
         )
         dialog.resizable(False, False)
         dialog.transient(self.window)
+        try:
+            dialog.configure(bg=ui_foundation.COLOR_BG)
+        except tk.TclError:
+            pass
         frame = ttk.Frame(dialog, padding=16)
         frame.pack()
 
+        # Preserve existing optional values even when More details stays collapsed.
         vars_map = {
             "word": tk.StringVar(value=entry_word(entry) if entry else ""),
             "meaning": tk.StringVar(value=entry_meaning(entry) if entry else ""),
             "alt": tk.StringVar(value=" | ".join(entry_alternatives(entry) if entry else [])),
             "example": tk.StringVar(value=entry_example(entry) if entry else ""),
         }
-        labels = [
-            ("word", config.ui("Từ:", "Word:")),
-            ("meaning", config.ui("Nghĩa:", "Meaning:")),
-            ("alt", config.ui("Cách viết khác (|):", "Other spellings (|):")),
-            ("example", config.ui("Câu ví dụ:", "Example:")),
+        primary = [
+            ("word", config.ui("Từ", "Word")),
+            ("meaning", config.ui("Nghĩa", "Meaning")),
         ]
         entries = {}
-        for row, (key, label) in enumerate(labels):
+        for row, (key, label) in enumerate(primary):
             ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
             ent = ttk.Entry(
                 frame, textvariable=vars_map[key], width=36, font=ui_common.FONT_BODY
@@ -389,14 +432,55 @@ class VocabularyLibraryApp:
             ent.grid(row=row, column=1, sticky="ew", pady=4, padx=(8, 0))
             entries[key] = ent
 
+        more_toggle = ttk.Button(
+            frame,
+            text=config.ui("Thêm chi tiết ▸", "More details ▸"),
+            style="Small.TButton",
+        )
+        more_toggle.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        more_frame = ttk.Frame(frame)
+        more_visible = {"open": False}
+        optional = [
+            ("alt", config.ui("Cách viết khác (|)", "Other spellings (|)")),
+            ("example", config.ui("Câu ví dụ", "Example sentence")),
+        ]
+        for row, (key, label) in enumerate(optional):
+            ttk.Label(more_frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
+            ent = ttk.Entry(
+                more_frame, textvariable=vars_map[key], width=36, font=ui_common.FONT_BODY
+            )
+            ent.grid(row=row, column=1, sticky="ew", pady=4, padx=(8, 0))
+            entries[key] = ent
+
+        def toggle_more():
+            if more_visible["open"]:
+                more_frame.grid_forget()
+                more_toggle.config(
+                    text=config.ui("Thêm chi tiết ▸", "More details ▸")
+                )
+                more_visible["open"] = False
+            else:
+                more_frame.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+                more_toggle.config(
+                    text=config.ui("Ẩn chi tiết ▾", "Hide details ▾")
+                )
+                more_visible["open"] = True
+
+        more_toggle.configure(command=toggle_more)
+        if mode != "add" and (
+            vars_map["alt"].get().strip() or vars_map["example"].get().strip()
+        ):
+            toggle_more()
+
         status = ttk.Label(frame, text="", style="Muted.TLabel")
-        status.grid(row=len(labels), column=0, columnspan=2, sticky="w", pady=(4, 0))
+        status.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         def save():
             word = vars_map["word"].get().strip()
             meaning = vars_map["meaning"].get().strip()
             alt = [a.strip() for a in vars_map["alt"].get().split("|") if a.strip()]
             example = vars_map["example"].get().strip()
+            # Always pass through existing optional fields — collapse must not wipe them.
             extra = {"alternatives": alt, "example": example}
             if not word or not meaning:
                 status.config(
@@ -422,7 +506,7 @@ class VocabularyLibraryApp:
                 self.on_saved()
 
         buttons = ttk.Frame(frame)
-        buttons.grid(row=len(labels) + 1, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        buttons.grid(row=5, column=0, columnspan=2, sticky="e", pady=(12, 0))
         ttk.Button(
             buttons,
             text=config.ui("Lưu", "Save"),
@@ -462,22 +546,23 @@ class WordDetailApp:
 
         self.window.title(f"{config.APP_NAME} — {detail.word}")
         ui_common.apply_theme(window)
+        ui_foundation.paint_root(window)
         try:
             self.window.geometry("520x560")
             self.window.minsize(420, 400)
-            self.window.configure(bg=ui_common.COLOR_BG)
+            self.window.configure(bg=ui_foundation.COLOR_BG)
         except tk.TclError:
             pass
 
         self._build_body()
 
-    def _speak(self, text: str):
+    def _speak(self, text: str, *, slow: bool = False):
         spoken = str(text or "").strip()
         if not spoken:
             return
         from speech_player import play_async
         import voice_prefs
-        from listening_windows_tts import NORMAL_RATE
+        from listening_windows_tts import NORMAL_RATE, SLOW_RATE
 
         language = self.language_code
         detail_word = self.detail.word
@@ -489,7 +574,7 @@ class WordDetailApp:
             self.window,
             text=spoken,
             language_code=language,
-            rate=NORMAL_RATE,
+            rate=SLOW_RATE if slow else NORMAL_RATE,
             voice_name=voice_prefs.selected_voice_name(language) or None,
             scope=scope,
             on_error=lambda error: self._audio_note(str(error)),
@@ -522,9 +607,14 @@ class WordDetailApp:
         audio_row.pack(anchor="w", pady=(6, 0))
         ttk.Button(
             audio_row,
-            text=config.ui("Nghe từ", "Hear the word"),
+            text=config.ui("Nghe", "Hear"),
             command=lambda: self._speak(detail.word),
         ).pack(side=tk.LEFT)
+        ttk.Button(
+            audio_row,
+            text=config.ui("Nghe chậm", "Slow"),
+            command=lambda: self._speak(detail.word, slow=True),
+        ).pack(side=tk.LEFT, padx=(8, 0))
         example_text = ""
         detail_examples = getattr(detail, "examples", ()) or ()
         if detail_examples:

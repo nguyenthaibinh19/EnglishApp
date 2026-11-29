@@ -257,7 +257,7 @@ def test_study_surfaces_request_the_saved_voice():
 
     sources = [
         inspect.getsource(ListeningApp._play),
-        inspect.getsource(VocabularyLibraryApp._hear_selected),
+        inspect.getsource(VocabularyLibraryApp._hear_selected_at_rate),
         inspect.getsource(WordDetailApp._speak),
         inspect.getsource(VocabQuizApp._hear_answer),
     ]

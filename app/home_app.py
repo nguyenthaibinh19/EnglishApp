@@ -110,11 +110,15 @@ class FreeHome:
         self._reading_var = None
         self._listening_var = None
         self._settings_sync_label = None
+        self._settings_vocab_conflict_btn = None
+        self._settings_prefs_conflict_btn = None
+        self._settings_guest_import_btn = None
         self._vocab_conflict_window = None
         self._prefs_conflict_window = None
         self._refreshing_visible_account = False
         self._sync_detail_text = ""
         self._in_plan_refresh = False
+        self._library_app = None
 
         shell = ctk.CTkFrame(root, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
         shell.pack(fill=tk.BOTH, expand=True)
@@ -571,6 +575,36 @@ class FreeHome:
         except tk.TclError:
             pass
 
+    def _open_conflict_counts(self) -> tuple[int, bool]:
+        """Return (open vocab conflicts, prefs conflict present). Guest → (0, False)."""
+        try:
+            from study_data import active_account_store, is_signed_in
+
+            if not is_signed_in():
+                return 0, False
+            store = active_account_store()
+            if store is None:
+                return 0, False
+            vocab_n = len(store.list_open_vocab_conflicts() or [])
+            prefs = store.get_preferences() or {}
+            prefs_conflict = bool(prefs.get("_prefs_conflict_remote_values"))
+            return vocab_n, prefs_conflict
+        except Exception:
+            return 0, False
+
+    def _guest_import_eligible(self) -> bool:
+        """True when signed in and guest vocab exists for the active language."""
+        try:
+            from study_data import is_signed_in
+            from legacy_import_app import preview_guest_vocabulary
+
+            if not is_signed_in():
+                return False
+            preview = preview_guest_vocabulary(config.active_code())
+            return int(preview.get("entry_count") or 0) > 0
+        except Exception:
+            return False
+
     def _sync_settings_controls(self) -> None:
         dialog = getattr(self, "_settings_dialog", None)
         if dialog is None:
@@ -590,6 +624,34 @@ class FreeHome:
         if label is not None:
             try:
                 label.config(text=self._sync_detail_text)
+            except tk.TclError:
+                pass
+        vocab_n, prefs_conflict = self._open_conflict_counts()
+        vocab_btn = getattr(self, "_settings_vocab_conflict_btn", None)
+        prefs_btn = getattr(self, "_settings_prefs_conflict_btn", None)
+        guest_btn = getattr(self, "_settings_guest_import_btn", None)
+        if vocab_btn is not None:
+            try:
+                if vocab_n > 0:
+                    vocab_btn.pack(anchor="w", pady=(4, 0))
+                else:
+                    vocab_btn.pack_forget()
+            except tk.TclError:
+                pass
+        if prefs_btn is not None:
+            try:
+                if prefs_conflict:
+                    prefs_btn.pack(anchor="w", pady=(4, 0))
+                else:
+                    prefs_btn.pack_forget()
+            except tk.TclError:
+                pass
+        if guest_btn is not None:
+            try:
+                if self._guest_import_eligible():
+                    guest_btn.pack(anchor="w", pady=(4, 0))
+                else:
+                    guest_btn.pack_forget()
             except tk.TclError:
                 pass
     def _open_tracked_dialog(self, attr: str, opener):
@@ -624,21 +686,29 @@ class FreeHome:
     # ---------- actions ----------
 
     def _close_account_bound_windows(self):
-        """Dispose Vocabulary / Progress / Mistake Book before exposing a new session."""
+        """Dispose Vocabulary / Progress / Mistake Book / Settings before a new session."""
         import account_session
 
+        settings = getattr(self, "_settings_dialog", None)
         account_session.close_account_bound_windows(
             self.bank_window,
             self.mistake_window,
             self.progress_window,
             self._vocab_conflict_window,
             self._prefs_conflict_window,
+            settings,
         )
         self.bank_window = None
         self.mistake_window = None
         self.progress_window = None
         self._vocab_conflict_window = None
         self._prefs_conflict_window = None
+        self._settings_dialog = None
+        self._settings_account_panel = None
+        self._settings_vocab_conflict_btn = None
+        self._settings_prefs_conflict_btn = None
+        self._settings_guest_import_btn = None
+        self._library_app = None
 
     def _on_account_session_changed(self):
         """Rebind dashboard after login/logout/switch — no Guest auto-import."""
@@ -743,16 +813,92 @@ class FreeHome:
                 pass
         dialog = tk.Toplevel(self.root)
         self._settings_dialog = dialog
-        dialog.title(config.ui("Cài đặt học", "Study settings"))
+        dialog.title(config.ui("Cài đặt", "Settings"))
         dialog.transient(self.root)
-        dialog.resizable(False, False)
-        frame = tk.Frame(dialog, bg=ui_foundation.COLOR_BG, padx=16, pady=16)
-        frame.pack(fill=tk.BOTH, expand=True)
+        dialog.resizable(True, True)
+        try:
+            dialog.geometry("520x640")
+            dialog.minsize(440, 520)
+            dialog.configure(bg=ui_foundation.COLOR_BG)
+        except tk.TclError:
+            pass
+
+        shell = tk.Frame(dialog, bg=ui_foundation.COLOR_BG, padx=16, pady=16)
+        shell.pack(fill=tk.BOTH, expand=True)
         ui_foundation.label(
-            frame,
-            config.ui("Phần tùy chọn", "Optional parts"),
+            shell,
+            config.ui("Cài đặt", "Settings"),
             font=ui_foundation.FONT_CARD_TITLE,
-        ).pack(anchor="w", pady=(0, 8))
+        ).pack(anchor="w", pady=(0, 12))
+
+        scroll = ui_common.ScrollableFrame(shell)
+        scroll.pack(fill=tk.BOTH, expand=True)
+        frame = scroll.body
+        try:
+            frame.configure(bg=ui_foundation.COLOR_BG)
+        except tk.TclError:
+            pass
+
+        def section(title: str):
+            card = ui_foundation.card(frame)
+            card.pack(fill=tk.X, pady=(0, 12))
+            inner = tk.Frame(card, bg=ui_foundation.COLOR_CARD, padx=14, pady=12)
+            inner.pack(fill=tk.X)
+            ui_foundation.label(
+                inner, title, font=ui_foundation.FONT_BUTTON, bg=ui_foundation.COLOR_CARD
+            ).pack(anchor="w", pady=(0, 8))
+            return inner
+
+        # --- Study ---
+        study = section(config.ui("Học", "Study"))
+        ui_foundation.label(
+            study,
+            config.ui("Ngôn ngữ đang học", "Study language"),
+            font=ui_foundation.FONT_SMALL,
+            bg=ui_foundation.COLOR_CARD,
+        ).pack(anchor="w")
+        study_codes = config.study_codes()
+        study_names = [config.language_name(c) for c in study_codes]
+        study_var = tk.StringVar(value=config.language_name(config.active_code()))
+        study_box = ttk.Combobox(
+            study, textvariable=study_var, values=study_names, state="readonly", width=28
+        )
+        study_box.pack(anchor="w", pady=(2, 8))
+
+        def on_study_change(_event=None):
+            name = study_var.get()
+            for code, label in zip(study_codes, study_names):
+                if label == name:
+                    config.set_language(code)
+                    self.refresh()
+                    break
+
+        study_box.bind("<<ComboboxSelected>>", on_study_change)
+
+        ui_foundation.label(
+            study,
+            config.ui("Ngôn ngữ giao diện", "Native / UI language"),
+            font=ui_foundation.FONT_SMALL,
+            bg=ui_foundation.COLOR_CARD,
+        ).pack(anchor="w")
+        native_var = tk.StringVar(
+            value="English" if config.native_code() == "en" else "Tiếng Việt"
+        )
+        native_box = ttk.Combobox(
+            study,
+            textvariable=native_var,
+            values=("Tiếng Việt", "English"),
+            state="readonly",
+            width=28,
+        )
+        native_box.pack(anchor="w", pady=(2, 8))
+
+        def on_native_change(_event=None):
+            config.set_native("en" if native_var.get() == "English" else "vi")
+            self.refresh()
+
+        native_box.bind("<<ComboboxSelected>>", on_native_change)
+
         reading_var = tk.BooleanVar(value=config.activity_enabled("reading"))
         listening_var = tk.BooleanVar(value=config.activity_enabled("listening"))
         self._reading_var = reading_var
@@ -767,61 +913,114 @@ class FreeHome:
             self.refresh()
 
         tk.Checkbutton(
-            frame,
+            study,
             text=config.ui("Đọc", "Reading"),
             variable=reading_var,
             command=on_reading_toggle,
-            bg=ui_foundation.COLOR_BG,
+            bg=ui_foundation.COLOR_CARD,
             fg=ui_foundation.COLOR_TEXT,
-            activebackground=ui_foundation.COLOR_BG,
+            activebackground=ui_foundation.COLOR_CARD,
             selectcolor=ui_foundation.COLOR_SOFT_GREEN,
             font=ui_foundation.FONT_BODY,
         ).pack(anchor="w")
         tk.Checkbutton(
-            frame,
+            study,
             text=config.ui("Nghe", "Listening"),
             variable=listening_var,
             command=on_listening_toggle,
-            bg=ui_foundation.COLOR_BG,
+            bg=ui_foundation.COLOR_CARD,
             fg=ui_foundation.COLOR_TEXT,
-            activebackground=ui_foundation.COLOR_BG,
+            activebackground=ui_foundation.COLOR_CARD,
             selectcolor=ui_foundation.COLOR_SOFT_GREEN,
             font=ui_foundation.FONT_BODY,
-        ).pack(anchor="w", pady=(4, 8))
+        ).pack(anchor="w", pady=(4, 4))
+        lock_note = config.ui(
+            "Khóa màn hình học do cấu hình thiết bị (LOCK_SCREEN). "
+            "Cài đặt này không đổi hành vi khóa.",
+            "Study lock is controlled by device configuration (LOCK_SCREEN). "
+            "These settings do not change lock behavior.",
+        )
+        ui_foundation.label(
+            study,
+            lock_note,
+            font=ui_foundation.FONT_SMALL,
+            bg=ui_foundation.COLOR_CARD,
+        ).pack(anchor="w", pady=(6, 0))
+
+        # --- Account and Cloud Sync ---
+        account = section(config.ui("Tài khoản và đồng bộ", "Account and Cloud Sync"))
         self._settings_sync_label = ui_foundation.label(
-            frame, self._sync_detail_text, font=ui_foundation.FONT_SMALL
+            account, self._sync_detail_text, font=ui_foundation.FONT_SMALL, bg=ui_foundation.COLOR_CARD
         )
         self._settings_sync_label.pack(anchor="w", pady=(0, 8))
+        ui_foundation.label(
+            account,
+            config.ui(
+                "PracticeRecord và SentenceSkillRecord chưa đồng bộ đám mây — chỉ lưu trên thiết bị.",
+                "PracticeRecord and SentenceSkillRecord are not cloud-synced — device-local only.",
+            ),
+            font=ui_foundation.FONT_SMALL,
+            bg=ui_foundation.COLOR_CARD,
+        ).pack(anchor="w", pady=(0, 8))
         from account_panel import AccountPanel
 
         dialog_panel = AccountPanel(
-            frame,
+            account,
             on_session_changed=self._on_account_session_changed,
             allow_logout=True,
         )
         self._settings_account_panel = dialog_panel
         dialog_panel.pack(fill=tk.X, pady=(0, 8))
-        ui_foundation.quiet_button(
-            frame,
-            config.ui("Giọng đọc", "Voices"),
-            lambda: self._open_voice_settings(dialog),
-        ).pack(anchor="w", pady=(4, 0))
-        ui_foundation.quiet_button(
-            frame,
-            config.ui("Mã thoát khẩn cấp", "Emergency code"),
-            lambda: self._emergency_code(dialog),
-        ).pack(anchor="w", pady=(4, 0))
-        ui_foundation.quiet_button(
-            frame,
+        self._settings_vocab_conflict_btn = ui_foundation.quiet_button(
+            account,
             config.ui("Xung đột đồng bộ", "Sync conflicts"),
             self._open_vocab_conflicts,
-        ).pack(anchor="w", pady=(8, 0))
-        ui_foundation.quiet_button(
-            frame,
+        )
+        self._settings_prefs_conflict_btn = ui_foundation.quiet_button(
+            account,
             config.ui("Xung đột tùy chọn", "Preference conflict"),
             self._open_prefs_conflicts,
-        ).pack(anchor="w", pady=(4, 0))
+        )
+        self._settings_guest_import_btn = ui_foundation.quiet_button(
+            account,
+            config.ui("Nhập dữ liệu khách", "Import guest data"),
+            self._open_guest_import,
+        )
         self._sync_settings_controls()
+
+        # --- Voice ---
+        voice = section(config.ui("Giọng đọc", "Voice"))
+        ui_foundation.label(
+            voice,
+            config.ui(
+                "Giọng đọc lưu trên thiết bị. Không dùng dịch vụ nói trên đám mây.",
+                "Voices are stored on this device. No cloud speech provider.",
+            ),
+            font=ui_foundation.FONT_SMALL,
+            bg=ui_foundation.COLOR_CARD,
+        ).pack(anchor="w", pady=(0, 8))
+        ui_foundation.quiet_button(
+            voice,
+            config.ui("Mở cài đặt giọng", "Open voice settings"),
+            lambda: self._open_voice_settings(dialog),
+        ).pack(anchor="w")
+
+        # --- Emergency (visually separate) ---
+        emergency = section(config.ui("Khẩn cấp", "Emergency"))
+        ui_foundation.label(
+            emergency,
+            config.ui(
+                "Thoát khẩn cấp khi khóa màn hình đang bật. Không hiện mã trong tiêu đề cửa sổ.",
+                "Emergency unlock when study lock is active. Codes are never shown in window titles.",
+            ),
+            font=ui_foundation.FONT_SMALL,
+            bg=ui_foundation.COLOR_CARD,
+        ).pack(anchor="w", pady=(0, 8))
+        ui_foundation.quiet_button(
+            emergency,
+            config.ui("Mã thoát khẩn cấp", "Emergency code"),
+            lambda: self._emergency_code(dialog),
+        ).pack(anchor="w")
 
         def close():
             self._settings_dialog = None
@@ -829,11 +1028,23 @@ class FreeHome:
             self._reading_var = None
             self._listening_var = None
             self._settings_sync_label = None
+            self._settings_vocab_conflict_btn = None
+            self._settings_prefs_conflict_btn = None
+            self._settings_guest_import_btn = None
             dialog.destroy()
 
         dialog.protocol("WM_DELETE_WINDOW", close)
-        ui_foundation.quiet_button(frame, config.ui("Đóng", "Close"), close).pack(
+        ui_foundation.quiet_button(shell, config.ui("Đóng", "Close"), close).pack(
             anchor="e", pady=(12, 0)
+        )
+
+    def _open_guest_import(self):
+        from legacy_import_app import open_legacy_import
+
+        open_legacy_import(
+            self.root,
+            language_code=config.active_code(),
+            on_done=lambda _result: self.refresh(),
         )
 
     def _emergency_code(self, parent):
@@ -936,17 +1147,27 @@ class FreeHome:
     def _open_bank(self, code, focus_add: bool = False):
         from vocabulary_app import VocabularyLibraryApp
 
+        code = str(code or "").strip().lower()
         config.set_language(code)
         self.refresh()
-        if self.bank_window is not None and self.bank_window.winfo_exists():
-            self.bank_window.lift()
-            app = getattr(self, "_library_app", None)
-            if focus_add and app is not None:
-                try:
-                    app.open_add_dialog()
-                except tk.TclError:
-                    pass
-            return
+        existing = self.bank_window
+        app = getattr(self, "_library_app", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    bound = str(getattr(app, "language_code", "") or "").strip().lower()
+                    if bound and bound == code and app is not None:
+                        existing.lift()
+                        if focus_add:
+                            try:
+                                app.open_add_dialog()
+                            except tk.TclError:
+                                pass
+                        return
+                    # Different study language — never lift or edit the previous library.
+                    existing.destroy()
+            except tk.TclError:
+                pass
         self.bank_window = tk.Toplevel(self.root)
         ui_common.own_toplevel(self.bank_window, self.root)
         self._library_app = VocabularyLibraryApp(
