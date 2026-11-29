@@ -29,9 +29,9 @@
 ## Current task / review checkpoint
 
 - **Verified main:** `f971e9c4d0b22a763875d539eacec9db855ae17e`.
-- **Branch:** `phase20.3/production-activation`.
-- **Prior RC source:** `3c116b2497ccb7f61d31dc05852dd12250bfebbf` (preserved EXE when rebuilt).
-- **Corrected RC:** `.local\20d3-release\dist\langstudyguard-rc.exe` — launcher `tools/launch_20d3_network_refused_rc.bat` (**not** live connected smoke).
+- **Review SHA:** `508e862b6992c64280d4254ddec5d14b1a616964` on `phase20.3/production-activation`.
+- **Corrected RC:** `.local\20d3-release\dist\langstudyguard-rc.exe` (SHA-256 `45722c0b…`) from review SHA; launcher `tools/launch_20d3_network_refused_rc.bat` (**not** live connected smoke).
+- **Prior RC preserved:** `langstudyguard-rc-from-3c116b2.exe` (`3c116b2…`).
 - **Evidence plan:** [PHASE-20.3-production-activation-checklist.md](plans/PHASE-20.3-production-activation-checklist.md).
 - **Coordination:** [ACTIVE_HANDOFF.md](agent_playbook/ACTIVE_HANDOFF.md).
 

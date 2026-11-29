@@ -97,11 +97,11 @@ Do not invent measurements. Use **N/A** when unavailable. Distinguish measured m
 
 ### Phase 20.3A corrected production RC
 
-- Agent/model: Cursor Composer agent; **continued** session.
-- MCP `memory_briefing`: **failed again** — exact error `Invalid tool arguments: 'advisory_reference' is not a valid AuthorityTier` (no retry loop; disk fallback).
-- Briefing bytes: **N/A**. Retrieval count successful: **0**. Token telemetry: **N/A**.
-- Disk reads: `main.py` startup, `learning_runtime`, `practice_store`, `config`, account sync modules, HOT docs, Phase 20.3 checklist.
-- Memory tip freshness: **N/A** (briefing unavailable). Live Git start: `1e9faf3…` on `phase20.3/production-activation`; main `f971e9c…`.
-- Useful: prior lifecycle closeout + Architect tags on disk. Stale/missing: MCP AuthorityTier still broken.
-- Benefits (subjective): lifecycle HOT docs enough without MCP. Overhead: must record MCP failure without debugging Brain.
+- Agent/model: Cursor Composer agent; **continued** session (post-compaction resume through rebuild/push).
+- MCP: `memory_briefing` and `memory_search` both failed — exact error `Invalid tool arguments: 'advisory_reference' is not a valid AuthorityTier` (recorded; no Brain debug; disk fallback).
+- Briefing bytes: **N/A**. Successful MCP retrievals: **0**. Failed MCP calls this observation window: **2** (briefing + search). Token telemetry: **N/A**.
+- Disk reads: runtime/persistence/account sources, HOT docs, Phase 20.3 checklist, smoke evidence JSON.
+- Memory tip freshness: **N/A**. Live Git handback: review `508e862b6992…`; main `f971e9c…`; corrected RC built from review SHA.
+- Useful: Architect tags + lifecycle HOT on disk. Stale/missing: MCP AuthorityTier still broken across tools.
+- Benefits (subjective): disk lifecycle docs sufficient for correction pass. Overhead: cannot use Memory-first onboarding.
 - Brain engine/permissions: **unchanged**.

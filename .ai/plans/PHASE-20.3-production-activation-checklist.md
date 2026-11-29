@@ -6,7 +6,13 @@ Architect: production foundation accepted with corrections required (`APP_20D3A_
 
 Verified main baseline: `f971e9c4d0b22a763875d539eacec9db855ae17e`. Branch: `phase20.3/production-activation`.
 
-Prior RC source identity (superseded binary): `3c116b2497ccb7f61d31dc05852dd12250bfebbf` — preserved as `dist\langstudyguard-rc-from-3c116b2.exe` under `.local\20d3-release\` when rebuilt.
+**Review SHA (corrected source):** `508e862b6992c64280d4254ddec5d14b1a616964`.
+
+**Corrected RC:** `.local\20d3-release\dist\langstudyguard-rc.exe` — build_manifest commit `508e862b6992…`, SHA-256 `45722c0b24f158a5c4ee0d8d48a7d11de3ec25f16d9b66e013684f0f9d3f96fe`. Launcher: `tools/launch_20d3_network_refused_rc.bat`. Smoke: `network-refused-smoke-evidence.json` (`protected_unchanged: true`).
+
+Prior RC source identity (superseded binary): `3c116b2497ccb7f61d31dc05852dd12250bfebbf` — preserved as `dist\langstudyguard-rc-from-3c116b2.exe` (SHA-256 `62bd9ae896216d4f905ec2a6fb41b7f422cc89b7019291291081e1bbbf0d4034`).
+
+**Focused tests:** 27 passed (`test_phase20_3_production_activation.py` 14 + `test_phase20_2_production_readiness.py` 13). Frozen GUI Adaptive/Sentence: **manual_owner** (not claimed automated).
 
 ## 1. Genuine production runtime and persistence
 
