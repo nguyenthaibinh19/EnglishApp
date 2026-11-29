@@ -2181,43 +2181,48 @@ def main():
         account_client.session_still_valid()
 
     root = tk.Tk()
+    candidate_run = is_local_candidate()
     if config.is_frozen() and not config.is_ready():
-        if not setup_wizard.run(root):
-            root.destroy()
-            return
+        # Phase 20.1 local candidate: guest synthetic trial — no real account login.
+        if not candidate_run:
+            if not setup_wizard.run(root):
+                root.destroy()
+                return
 
     if not config.language_setup_done():
         if not language_setup.run(root):
             root.destroy()
             return
 
-    if config.is_frozen():
+    if config.is_frozen() and not candidate_run:
         import emergency_enroll
 
         emergency_enroll.offer(root)
 
     # Account learning sync worker (ADR-022). Guest stays on local files only.
-    try:
-        import atexit
+    # Local candidate never starts account sync (no production credentials).
+    if not candidate_run:
+        try:
+            import atexit
 
-        from account_sync_bootstrap import maybe_start_account_sync
-        from account_sync_engine import stop_active
+            from account_sync_bootstrap import maybe_start_account_sync
+            from account_sync_engine import stop_active
 
-        maybe_start_account_sync()
-        atexit.register(stop_active)
-    except Exception:
-        pass
+            maybe_start_account_sync()
+            atexit.register(stop_active)
+        except Exception:
+            pass
 
     import emergency_credential
 
-    if emergency_credential.screen_lock_enabled():
+    if emergency_credential.screen_lock_enabled() and not candidate_run:
         StudyMasterApp(root)
     else:
         FreeHome(root)
     if config.is_frozen():
         import updater
 
-        # RC smoke never schedules the production auto-updater.
+        # RC smoke / local candidate never schedule the production auto-updater.
         if updater.updates_allowed():
             # Chờ desktop ổn định rồi mới hỏi cập nhật — tránh tranh focus lúc login.
             delay = 3500 if emergency_credential.screen_lock_enabled() else 800

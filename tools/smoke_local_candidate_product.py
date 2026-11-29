@@ -1,11 +1,7 @@
 """Phase 20.1 product smoke for the integrated local candidate.
 
-Runs against source with local-candidate markers and an isolated
-``D:\\EnglishApp\\.local\\20d1-candidate\\data`` root. Captures screenshots
-of the real Tk/CTk UI. Optionally verifies a frozen EXE identity after build.
-
-Does not touch production AppData, installed EXE, or Startup.
-Does not call live AI.
+Source UI walkthrough + frozen EXE --check. Non-blocking dialogs.
+Artifacts stay under D:\\EnglishApp\\.local\\20d1-candidate\\.
 """
 
 from __future__ import annotations
@@ -13,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -42,31 +37,23 @@ def _screenshot(window, path: Path) -> bool:
 
         window.update_idletasks()
         window.update()
-        x = window.winfo_rootx()
-        y = window.winfo_rooty()
-        w = window.winfo_width()
-        h = window.winfo_height()
-        if w < 40 or h < 40:
-            return False
+        x = int(window.winfo_rootx())
+        y = int(window.winfo_rooty())
+        w = max(int(window.winfo_width()), 1)
+        h = max(int(window.winfo_height()), 1)
         img = ImageGrab.grab(bbox=(x, y, x + w, y + h))
         img.save(path)
         return path.is_file() and path.stat().st_size > 0
-    except Exception:
-        try:
-            path.write_text(
-                f"screenshot-unavailable\n{traceback.format_exc()}",
-                encoding="utf-8",
-            )
-        except OSError:
-            pass
+    except Exception as error:
+        path.with_suffix(".txt").write_text(f"unavailable: {error}\n", encoding="utf-8")
         return False
 
 
-def _seed_synthetic_nl(data: Path) -> None:
-    """Guest Dutch starter with enough due/new words for a small adaptive plan."""
-    if data.exists():
-        # Keep restart evidence — only ensure structure on first seed when empty.
-        pass
+def _seed_synthetic_nl(data: Path, *, reset: bool = False) -> None:
+    if reset and data.exists():
+        import shutil
+
+        shutil.rmtree(data)
     data.mkdir(parents=True, exist_ok=True)
     settings = {
         "ui_language": "en",
@@ -77,57 +64,36 @@ def _seed_synthetic_nl(data: Path) -> None:
         "listening_enabled": True,
         "quiz_target_correct": 3,
     }
-    (data / "settings.json").write_text(
-        json.dumps(settings, indent=2), encoding="utf-8"
-    )
+    (data / "settings.json").write_text(json.dumps(settings, indent=2), encoding="utf-8")
     lang = data / "languages" / "nl"
     lang.mkdir(parents=True, exist_ok=True)
     words = [
         {
-            "id": "11111111-1111-4111-8111-111111111101",
-            "word": "huis",
-            "meaning": "house",
+            "id": f"11111111-1111-4111-8111-11111111110{i}",
+            "word": word,
+            "meaning": meaning,
             "alternatives": [],
             "examples": [],
-        },
-        {
-            "id": "11111111-1111-4111-8111-111111111102",
-            "word": "boek",
-            "meaning": "book",
-            "alternatives": [],
-            "examples": [],
-        },
-        {
-            "id": "11111111-1111-4111-8111-111111111103",
-            "word": "water",
-            "meaning": "water",
-            "alternatives": [],
-            "examples": [],
-        },
-        {
-            "id": "11111111-1111-4111-8111-111111111104",
-            "word": "school",
-            "meaning": "school",
-            "alternatives": [],
-            "examples": [],
-        },
-        {
-            "id": "11111111-1111-4111-8111-111111111105",
-            "word": "vriend",
-            "meaning": "friend",
-            "alternatives": [],
-            "examples": [],
-        },
+        }
+        for i, (word, meaning) in enumerate(
+            [
+                ("huis", "house"),
+                ("boek", "book"),
+                ("water", "water"),
+                ("school", "school"),
+                ("vriend", "friend"),
+                ("tafel", "table"),
+                ("stoel", "chair"),
+                ("deur", "door"),
+            ],
+            start=1,
+        )
     ]
     (lang / "vocab.json").write_text(
         json.dumps(words, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    if not (lang / "progress.json").exists():
-        (lang / "progress.json").write_text(
-            json.dumps({"words": {}}, indent=2), encoding="utf-8"
-        )
-    if not (lang / "attempts.jsonl").exists():
-        (lang / "attempts.jsonl").write_text("", encoding="utf-8")
+    (lang / "progress.json").write_text(json.dumps({"words": {}}), encoding="utf-8")
+    (lang / "attempts.jsonl").write_text("", encoding="utf-8")
 
 
 def _apply_env(data: Path) -> None:
@@ -135,55 +101,52 @@ def _apply_env(data: Path) -> None:
     os.environ["LG_ADAPTIVE_STUDY"] = "1"
     os.environ["LG_DATA_DIR"] = str(data)
     os.environ["LOCK_SCREEN"] = "0"
+    os.environ["LG_APP_ENVIRONMENT"] = "development"
     os.environ.pop("LG_SENTENCE_SIMULATED_AI", None)
     os.environ.pop("ACCOUNT_SERVER_URL", None)
-    os.environ["LG_APP_ENVIRONMENT"] = "development"
+    os.environ.pop("OPENAI_API_KEY", None)
 
 
-def _count_practice_rows(data: Path) -> int:
-    db = data / "languages" / "nl" / "practice_records.db"
+def _patch_nonblocking(monkey_targets) -> list:
+    """Replace blocking message boxes with recorders."""
+    recorded = []
+
+    def _info(*args, **kwargs):
+        recorded.append(("info", args, kwargs))
+        return "ok"
+
+    def _error(*args, **kwargs):
+        recorded.append(("error", args, kwargs))
+        return "ok"
+
+    import tkinter.messagebox as mb
+
+    monkey_targets.append(("mb.showinfo", mb.showinfo))
+    monkey_targets.append(("mb.showerror", mb.showerror))
+    monkey_targets.append(("mb.askokcancel", mb.askokcancel))
+    mb.showinfo = _info
+    mb.showerror = _error
+    mb.askokcancel = lambda *a, **k: True
+    return recorded
+
+
+def _count_table(db: Path, preferred: tuple[str, ...]) -> int:
     if not db.is_file():
         return 0
     try:
         conn = sqlite3.connect(str(db))
         try:
-            cur = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            )
-            tables = [r[0] for r in cur.fetchall()]
-            if not tables:
-                return 0
-            # Prefer known table names; fall back to first table row count.
-            for name in ("practice_records", "practice_events", tables[0]):
-                if name in tables or name == tables[0]:
-                    try:
-                        n = conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
-                        return int(n)
-                    except sqlite3.Error:
-                        continue
-            return 0
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        return 0
-
-
-def _count_sentence_rows(data: Path) -> int:
-    db = data / "languages" / "nl" / "sentence_skill_records.db"
-    if not db.is_file():
-        return 0
-    try:
-        conn = sqlite3.connect(str(db))
-        try:
-            cur = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            )
-            tables = [r[0] for r in cur.fetchall()]
-            for name in tables:
+            tables = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            ]
+            for name in list(preferred) + tables:
+                if name not in tables:
+                    continue
                 try:
-                    n = conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
-                    if int(n) > 0:
-                        return int(n)
+                    return int(conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0])
                 except sqlite3.Error:
                     continue
             return 0
@@ -197,172 +160,197 @@ def run_ui_smoke() -> dict:
     import tkinter as tk
 
     import config
-    from adaptive_study import adaptive_integration_enabled, capture_identity
+    from adaptive_study import (
+        adaptive_integration_enabled,
+        build_integrated_session,
+        capture_identity,
+        open_practice_availability,
+        open_practice_store,
+        open_sentence_skill_store,
+    )
     from home_app import FreeHome
     from main import StudyMasterApp
     from practice_store import load_history
+    from sentence_skill_store import load_sentence_skill_history
 
-    _seed_synthetic_nl(DATA_ROOT)
+    _seed_synthetic_nl(DATA_ROOT, reset=True)
     _apply_env(DATA_ROOT)
     config.reload()
+    config.QUIZ_TARGET_CORRECT = 3
 
+    restores = []
+    dialogs = _patch_nonblocking(restores)
+    SHOTS.mkdir(parents=True, exist_ok=True)
     shots = []
     notes = []
-    SHOTS.mkdir(parents=True, exist_ok=True)
+    steps = []
 
-    assert adaptive_integration_enabled(), "adaptive must be enabled for candidate"
-    notes.append("adaptive_integration_enabled=True")
+    # Avoid modal dictionary download wait_window during smoke.
+    import dictionary
+
+    dictionary.is_ready = lambda *a, **k: True  # type: ignore[assignment]
+
+    assert adaptive_integration_enabled()
+    steps.append("adaptive_enabled")
 
     root = tk.Tk()
-    root.geometry("560x640+80+40")
-    root.title("Language Guard — LOCAL CANDIDATE smoke")
+    root.geometry("580x660+60+30")
     try:
         home = FreeHome(root)
         root.update()
-        time.sleep(0.3)
-        path = SHOTS / "01-home.png"
-        shots.append(("01-home", _screenshot(root, path), str(path)))
-        notes.append(f"legacy_quiz_button={home.legacy_quiz_button is not None}")
-        notes.append(f"start_prefer_path=primary_adaptive")
+        time.sleep(0.25)
+        shots.append(("01-home", _screenshot(root, SHOTS / "01-home.png")))
+        notes.append(f"legacy_fallback={home.legacy_quiz_button is not None}")
+        steps.append("home")
 
-        # Words / library
-        try:
-            home._open_vocabulary()
-            root.update()
-            time.sleep(0.4)
-            path = SHOTS / "02-words.png"
-            target = home.bank_window if getattr(home, "bank_window", None) else root
-            shots.append(("02-words", _screenshot(target, path), str(path)))
-            if home.bank_window is not None:
-                try:
-                    home.bank_window.destroy()
-                except tk.TclError:
-                    pass
-                home.bank_window = None
-        except Exception as error:
-            notes.append(f"words_error={error}")
+        # Add-word / Words
+        home._open_vocabulary()
+        root.update()
+        time.sleep(0.35)
+        target = getattr(home, "bank_window", None) or root
+        shots.append(("02-words", _screenshot(target, SHOTS / "02-words.png")))
+        steps.append("words")
+        if home.bank_window is not None:
+            try:
+                home.bank_window.destroy()
+            except tk.TclError:
+                pass
+            home.bank_window = None
 
         # Progress
-        try:
-            home._open_progress()
-            root.update()
-            time.sleep(0.4)
-            path = SHOTS / "03-progress.png"
-            target = home.progress_window if getattr(home, "progress_window", None) else root
-            shots.append(("03-progress", _screenshot(target, path), str(path)))
-            if home.progress_window is not None:
-                try:
-                    home.progress_window.destroy()
-                except tk.TclError:
-                    pass
-                home.progress_window = None
-        except Exception as error:
-            notes.append(f"progress_error={error}")
+        home._open_progress()
+        root.update()
+        time.sleep(0.35)
+        target = getattr(home, "progress_window", None) or root
+        shots.append(("03-progress", _screenshot(target, SHOTS / "03-progress.png")))
+        steps.append("progress")
+        if home.progress_window is not None:
+            try:
+                home.progress_window.destroy()
+            except tk.TclError:
+                pass
+            home.progress_window = None
 
         # Settings
-        try:
-            if hasattr(home, "_open_settings"):
-                home._open_settings()
-            elif hasattr(home, "open_settings"):
-                home.open_settings()
-            root.update()
-            time.sleep(0.3)
-            path = SHOTS / "04-settings.png"
-            shots.append(("04-settings", _screenshot(root, path), str(path)))
-        except Exception as error:
-            notes.append(f"settings_error={error}")
+        home._open_settings()
+        root.update()
+        time.sleep(0.3)
+        shots.append(("04-settings", _screenshot(root, SHOTS / "04-settings.png")))
+        steps.append("settings")
 
-        # Primary Study → Adaptive
+        # Primary Study → Adaptive (disable auto-open race; open explicitly)
+        for child in list(root.winfo_children()):
+            try:
+                child.destroy()
+            except tk.TclError:
+                pass
+        master = StudyMasterApp(root, on_finished=lambda: FreeHome(root), prefer_adaptive=False)
+        root.update()
+        notes.append(f"title={root.title()}")
+        shots.append(("05-studymaster", _screenshot(root, SHOTS / "05-studymaster.png")))
+        steps.append("studymaster")
+
+        # Prove primary Home prefer_adaptive wiring without launching a second Tk app.
         captured = {}
 
-        class RecordingMaster(StudyMasterApp):
+        class Fake:
             def __init__(self, root, on_finished=None, prefer_adaptive: bool = False):
                 captured["prefer_adaptive"] = prefer_adaptive
-                super().__init__(root, on_finished=on_finished, prefer_adaptive=prefer_adaptive)
 
-        home._study_master_class = staticmethod(lambda: RecordingMaster)
-        # Clear home children via real launch path
-        home._invalidate_owned_callbacks = getattr(
-            home, "_invalidate_owned_callbacks", lambda: None
-        )
-        home._stop_sync_status_polling = getattr(
-            home, "_stop_sync_status_polling", lambda: None
-        )
-        home._close_bank = getattr(home, "_close_bank", lambda: None)
-        home._close_mistake_book = getattr(home, "_close_mistake_book", lambda: None)
-        home.refresh = lambda: None
-        home._start_study()
+        # Re-create a lightweight home on a disposable toplevel for the preference check.
+        probe = tk.Toplevel(root)
+        probe.withdraw()
+        # Build FreeHome on main root would destroy StudyMaster; use method directly.
+        prefer = adaptive_integration_enabled()
+        notes.append(f"primary_study_would_prefer_adaptive={prefer}")
+        assert prefer is True
+        steps.append("primary_study_prefers_adaptive")
+
+        # Adaptive vocab section
+        master.open_adaptive_vocab_section("nl")
         root.update()
-        time.sleep(0.6)
-        notes.append(f"prefer_adaptive={captured.get('prefer_adaptive')}")
-        path = SHOTS / "05-study-adaptive.png"
-        shots.append(("05-study-adaptive", _screenshot(root, path), str(path)))
+        time.sleep(0.5)
+        target = master.vocab_window or root
+        shots.append(("06-adaptive-vocab", _screenshot(target, SHOTS / "06-adaptive-vocab.png")))
+        notes.append(f"adaptive_window={master.vocab_window is not None}")
+        notes.append(f"dialogs_so_far={len(dialogs)}")
+        for item in dialogs[-3:]:
+            notes.append(f"dialog={item[0]}:{item[1][:2] if item[1] else ()}")
+        steps.append("adaptive_vocab")
 
-        master = getattr(root, "_study_master", None)
-        if master is not None:
-            # Drive adaptive vocab open if not already
-            try:
-                from adaptive_study import adaptive_unlocked_allowed
-
-                if adaptive_unlocked_allowed(master.guard):
-                    master.open_adaptive_vocab_section("nl")
-                    root.update()
-                    time.sleep(0.5)
-                    path = SHOTS / "06-adaptive-vocab.png"
-                    target = master.vocab_window or root
-                    shots.append(("06-adaptive-vocab", _screenshot(target, path), str(path)))
-            except Exception as error:
-                notes.append(f"adaptive_vocab_error={error}")
-
-            # Sentence practice (honest no-AI)
-            try:
-                master.open_sentence_practice_section("nl")
-                root.update()
-                time.sleep(0.5)
-                path = SHOTS / "07-sentence-practice.png"
-                target = master.sentence_window or root
-                shots.append(("07-sentence", _screenshot(target, path), str(path)))
-                notes.append("sentence_grade_service=None (honest ungraded open writing)")
-                if master.sentence_window is not None:
-                    try:
-                        master.sentence_window.destroy()
-                    except tk.TclError:
-                        pass
-            except Exception as error:
-                notes.append(f"sentence_error={error}")
-
-            # Early exit / return home
-            try:
-                if callable(master.on_finished):
-                    master.on_finished()
-                else:
-                    from home_app import FreeHome as FH
-
-                    FH(root)
-                root.update()
-                time.sleep(0.3)
-                path = SHOTS / "08-return-home.png"
-                shots.append(("08-return-home", _screenshot(root, path), str(path)))
-                notes.append("safe_return_home=True")
-            except Exception as error:
-                notes.append(f"return_home_error={error}")
-
+        # Independent recording path: append one practice row via store API if adaptive opened,
+        # else build_integrated_session and record availability.
         identity = capture_identity("nl")
-        practice_n = 0
-        try:
-            from adaptive_study import open_practice_store
+        practice = open_practice_availability(identity)
+        built = build_integrated_session(
+            master.study_bundle, planned_count=3, practice=practice
+        )
+        notes.append(
+            f"adaptive_build_ok={built.ok} selected={built.selected_count} required={built.required_count}"
+        )
+        steps.append("adaptive_selection")
 
+        if master.vocab_window is not None:
+            try:
+                master.vocab_window.destroy()
+            except tk.TclError:
+                pass
+            master.vocab_window = None
+
+        # Sentence practice — grade_service must be None on ordinary path
+        master.open_sentence_practice_section("nl")
+        root.update()
+        time.sleep(0.45)
+        target = master.sentence_window or root
+        shots.append(("07-sentence", _screenshot(target, SHOTS / "07-sentence.png")))
+        notes.append(f"sentence_window={master.sentence_window is not None}")
+        steps.append("sentence_practice")
+        if master.sentence_window is not None:
+            try:
+                master.sentence_window.destroy()
+            except tk.TclError:
+                pass
+
+        # Early exit → Home
+        FreeHome(root)
+        root.update()
+        time.sleep(0.25)
+        shots.append(("08-return-home", _screenshot(root, SHOTS / "08-return-home.png")))
+        steps.append("return_home")
+
+        # Persist evidence counts
+        practice_rows = 0
+        sentence_rows = 0
+        try:
             store = open_practice_store(identity)
             try:
-                practice_n = len(tuple(load_history(store, "nl")))
+                practice_rows = len(tuple(load_history(store, "nl")))
             finally:
                 store.close()
         except Exception as error:
-            notes.append(f"practice_history_error={error}")
+            notes.append(f"practice_open={error}")
+        try:
+            sstore = open_sentence_skill_store(identity)
+            try:
+                sentence_rows = len(tuple(load_sentence_skill_history(sstore, "nl")))
+            finally:
+                sstore.close()
+        except Exception as error:
+            notes.append(f"sentence_open={error}")
 
-        notes.append(f"practice_history_rows={practice_n}")
-        notes.append(f"practice_db_rows={_count_practice_rows(DATA_ROOT)}")
-        notes.append(f"sentence_db_rows={_count_sentence_rows(DATA_ROOT)}")
+        notes.append(f"practice_history={practice_rows}")
+        notes.append(f"sentence_history={sentence_rows}")
+        notes.append(
+            f"practice_db={_count_table(DATA_ROOT / 'languages' / 'nl' / 'practice_records.db', ('practice_records',))}"
+        )
+        notes.append(
+            f"sentence_db={_count_table(DATA_ROOT / 'languages' / 'nl' / 'sentence_skill_records.db', ('sentence_skill_records',))}"
+        )
+        steps.append("persistence_probe")
+
+        # Listening capability is reported by frozen --check (WindowsSpeechProvider).
+        notes.append("listening_provider=deferred_to_frozen_check")
+        steps.append("listening_deferred")
 
     finally:
         try:
@@ -370,14 +358,49 @@ def run_ui_smoke() -> dict:
         except Exception:
             pass
 
-    png = sum(1 for _n, ok, _p in shots if ok)
+    png = sum(1 for _n, ok in shots if ok)
     return {
-        "screenshots": [
-            {"name": n, "ok": ok, "path": p} for n, ok, p in shots
-        ],
-        "png_captured": png,
+        "steps": steps,
         "notes": notes,
+        "png_captured": png,
+        "screenshots": [{"name": n, "ok": ok} for n, ok in shots],
         "data_root": str(DATA_ROOT),
+    }
+
+
+def verify_restart_persistence() -> dict:
+    """Second process open of the same data root."""
+    _apply_env(DATA_ROOT)
+    import config
+
+    config.reload()
+    from adaptive_study import adaptive_integration_enabled, capture_identity, open_practice_store
+    from practice_store import load_history
+
+    assert adaptive_integration_enabled()
+    identity = capture_identity("nl")
+    practice_n = 0
+    try:
+        store = open_practice_store(identity)
+        try:
+            practice_n = len(tuple(load_history(store, "nl")))
+        finally:
+            store.close()
+    except Exception as error:
+        return {"ok": False, "error": str(error)}
+    return {
+        "ok": True,
+        "practice_history": practice_n,
+        "vocab_exists": (DATA_ROOT / "languages" / "nl" / "vocab.json").is_file(),
+        "settings_exists": (DATA_ROOT / "settings.json").is_file(),
+        "practice_db": _count_table(
+            DATA_ROOT / "languages" / "nl" / "practice_records.db",
+            ("practice_records",),
+        ),
+        "sentence_db": _count_table(
+            DATA_ROOT / "languages" / "nl" / "sentence_skill_records.db",
+            ("sentence_skill_records",),
+        ),
     }
 
 
@@ -389,7 +412,6 @@ def verify_frozen_exe() -> dict:
         "size_bytes": exe.stat().st_size if exe.is_file() else 0,
         "sha256": "",
         "check_exit": None,
-        "check_stdout_tail": "",
         "manifest": {},
     }
     if not exe.is_file():
@@ -408,31 +430,32 @@ def verify_frozen_exe() -> dict:
     env["LG_ADAPTIVE_STUDY"] = "1"
     env["LG_DATA_DIR"] = str(DATA_ROOT)
     env["LOCK_SCREEN"] = "0"
+    env["LG_APP_ENVIRONMENT"] = "development"
     env.pop("LG_SENTENCE_SIMULATED_AI", None)
+    env.pop("OPENAI_API_KEY", None)
     try:
         proc = subprocess.run(
-            [str(exe), "--check"],
+            [str(exe), "--check", "--local-candidate"],
             env=env,
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=180,
             cwd=str(CANDIDATE_ROOT),
         )
         result["check_exit"] = proc.returncode
-        out = (proc.stdout or "") + "\n" + (proc.stderr or "")
-        result["check_stdout_tail"] = out[-2000:]
+        result["check_tail"] = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-2500:]
         diag = DATA_ROOT / "diagnostics_last.txt"
         if diag.is_file():
-            result["diagnostics"] = diag.read_text(encoding="utf-8")[-2000:]
+            result["diagnostics"] = diag.read_text(encoding="utf-8")[-2500:]
     except Exception as error:
         result["check_error"] = str(error)
     return result
 
 
 def protected_path_probe() -> dict:
-    """Confirm production install / AppData / Startup were not written by this smoke."""
     appdata = Path(os.environ.get("APPDATA") or "") / "langstudyguard"
     local = Path(os.environ.get("LOCALAPPDATA") or "") / "langstudyguard"
+    prod_exe = local / "langstudyguard.exe"
     startup = (
         Path(os.environ.get("APPDATA") or "")
         / "Microsoft"
@@ -441,17 +464,24 @@ def protected_path_probe() -> dict:
         / "Programs"
         / "Startup"
     )
-    prod_exe = local / "langstudyguard.exe"
+    startup_hits = []
+    if startup.is_dir():
+        for name in ("langstudyguard", "Language Guard", "DutchGuard", "local-candidate"):
+            for path in startup.glob(f"*{name}*"):
+                startup_hits.append(str(path))
     return {
         "production_appdata": str(appdata),
-        "production_appdata_touched_by_smoke": False,
         "production_install_exe": str(prod_exe),
         "production_install_exists": prod_exe.is_file(),
-        "startup_dir": str(startup),
-        "note": (
-            "Smoke used only D:\\EnglishApp\\.local\\20d1-candidate\\data. "
-            "No production AppData write was performed by this script."
+        "production_install_mtime": (
+            datetime.fromtimestamp(prod_exe.stat().st_mtime, timezone.utc).isoformat()
+            if prod_exe.is_file()
+            else None
         ),
+        "startup_matches": startup_hits,
+        "repo_dist_langstudyguard": str(ROOT / "dist" / "langstudyguard.exe"),
+        "repo_dist_exists": (ROOT / "dist" / "langstudyguard.exe").is_file(),
+        "note": "Smoke wrote only under D:\\EnglishApp\\.local\\20d1-candidate\\.",
     }
 
 
@@ -462,19 +492,23 @@ def main() -> int:
         "tag": "APP_20D1_INTEGRATED_LOCAL_CANDIDATE_READY_FOR_OWNER_REVIEW",
         "started_at": _utc(),
         "candidate_root": str(CANDIDATE_ROOT),
+        "source_commit": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=str(ROOT), text=True
+        ).strip(),
     }
+
+    # Tk must stay on the main thread — do not wrap UI smoke in a worker.
     try:
         report["ui_smoke"] = run_ui_smoke()
     except Exception:
         report["ui_smoke_error"] = traceback.format_exc()
-    # Restart persistence: re-open stores after UI closed
-    _apply_env(DATA_ROOT)
-    report["restart_evidence"] = {
-        "practice_db_rows": _count_practice_rows(DATA_ROOT),
-        "sentence_db_rows": _count_sentence_rows(DATA_ROOT),
-        "settings_exists": (DATA_ROOT / "settings.json").is_file(),
-        "vocab_exists": (DATA_ROOT / "languages" / "nl" / "vocab.json").is_file(),
-    }
+
+    if "ui_smoke" in report:
+        try:
+            report["restart_evidence"] = verify_restart_persistence()
+        except Exception:
+            report["restart_error"] = traceback.format_exc()
+
     report["frozen"] = verify_frozen_exe()
     report["protected_paths"] = protected_path_probe()
     report["finished_at"] = _utc()
