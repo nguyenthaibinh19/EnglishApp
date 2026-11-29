@@ -152,6 +152,40 @@ def prepare_sentence_grade_service(
     )
 
 
+def map_contract_grade_payload(raw: Any) -> GradeResult:
+    """Strict C-APP-AI-001-shaped mapping. Rejects coerced / contradictory payloads."""
+    if not isinstance(raw, dict):
+        raise AIError("grade payload must be an object")
+    if "is_correct_usage" not in raw:
+        raise AIError("grade payload missing is_correct_usage")
+    usage = raw.get("is_correct_usage")
+    if not isinstance(usage, bool):
+        raise AIError("is_correct_usage must be a boolean")
+    if "score" not in raw:
+        raise AIError("grade payload missing score")
+    score = raw.get("score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        raise AIError("score must be a number")
+    score_f = float(score)
+    if score_f < 0.0 or score_f > 1.0:
+        raise AIError("score must be between 0 and 1 inclusive")
+    # Reject contradictory correctness vs score signals.
+    if usage and score_f < 0.5:
+        raise AIError("contradictory grade payload: correct usage with low score")
+    if (not usage) and score_f > 0.85:
+        raise AIError("contradictory grade payload: incorrect usage with high score")
+    for name in ("feedback_vi", "corrected_sentence", "suggested_sentence"):
+        if name in raw and raw[name] is not None and not isinstance(raw[name], str):
+            raise AIError(f"{name} must be a string when present")
+    return GradeResult(
+        is_correct_usage=usage,
+        score=score_f,
+        feedback_vi=str(raw.get("feedback_vi") or ""),
+        corrected_sentence=str(raw.get("corrected_sentence") or ""),
+        suggested_sentence=str(raw.get("suggested_sentence") or ""),
+    )
+
+
 class _TransportBackedProvider:
     """Maps a grade_sentence-shaped dict transport into GradeResult (test seam)."""
 
@@ -164,15 +198,7 @@ class _TransportBackedProvider:
             sentence=str(getattr(request, "user_sentence", "") or ""),
             meaning=str(getattr(request, "meaning", "") or ""),
         )
-        if not isinstance(raw, dict):
-            raise AIError("injected transport returned a non-object grade payload")
-        return GradeResult(
-            is_correct_usage=bool(raw.get("is_correct_usage")),
-            score=float(raw.get("score") or 0.0),
-            feedback_vi=str(raw.get("feedback_vi") or ""),
-            corrected_sentence=str(raw.get("corrected_sentence") or ""),
-            suggested_sentence=str(raw.get("suggested_sentence") or ""),
-        )
+        return map_contract_grade_payload(raw)
 
     def generate_reading(self, request):
         raise AIError("reading not available on transport-backed grade provider")

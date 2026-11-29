@@ -94,6 +94,9 @@ def _isolate_readiness(monkeypatch, tmp_path: Path, *, locked: bool = False):
         monkeypatch.delenv("LG_LOCKED_ADAPTIVE_READY", raising=False)
     monkeypatch.setattr(config, "data_dir", lambda: str(data))
     monkeypatch.setattr(config, "is_frozen", lambda: False)
+    monkeypatch.setattr(config, "active_code", lambda: "nl")
+    monkeypatch.setattr(config, "account_token", lambda: "")
+    monkeypatch.setattr(config, "account_user_id", lambda: 0)
     monkeypatch.setattr(
         config,
         "environment_identity",
@@ -104,6 +107,7 @@ def _isolate_readiness(monkeypatch, tmp_path: Path, *, locked: bool = False):
                 "is_production": False,
                 "rc_smoke": False,
                 "local_candidate": False,
+                "isolated_rc": False,
                 "build_channel": "development",
                 "runtime_environment": "development",
             },
@@ -152,6 +156,9 @@ def test_local_candidate_marker_does_not_authorize_production_appdata(monkeypatc
 
 
 def test_injected_ai_route_and_transport_mapping(monkeypatch, tmp_path):
+    from ai.base import AIError
+    from sentence_ai_route import map_contract_grade_payload
+
     _isolate_readiness(monkeypatch, tmp_path)
     decision = prepare_sentence_grade_service(injected_provider=_FakeProvider())
     assert decision.mode == "genuine_injected"
@@ -185,6 +192,17 @@ def test_injected_ai_route_and_transport_mapping(monkeypatch, tmp_path):
         meaning="book",
     )
     assert mapped.feedback_vi == "provisional"
+
+    with pytest.raises(AIError):
+        map_contract_grade_payload({"is_correct_usage": "yes", "score": 0.9})
+    with pytest.raises(AIError):
+        map_contract_grade_payload({"is_correct_usage": True, "score": "0.9"})
+    with pytest.raises(AIError):
+        map_contract_grade_payload({"is_correct_usage": True, "score": 0.1})
+    with pytest.raises(AIError):
+        map_contract_grade_payload(
+            {"is_correct_usage": True, "score": 0.9, "feedback_vi": 12}
+        )
 
 
 def test_production_path_never_gets_fake_ai(monkeypatch, tmp_path):
@@ -397,3 +415,31 @@ def test_isolated_rc_refuses_network(monkeypatch, tmp_path):
         refuse_isolated_rc_network_access("account login")
     assert adaptive_integration_enabled() is True
     assert data
+
+
+def test_isolated_rc_markers_without_root_fail_closed(monkeypatch, tmp_path):
+    from learning_runtime import authorize_isolated_rc, isolated_rc_isolation_error
+
+    other = tmp_path / "not-readiness" / "data"
+    other.mkdir(parents=True)
+    monkeypatch.setenv("LG_20D2_ISOLATED_RC", "1")
+    monkeypatch.setenv("LG_DATA_DIR", str(other))
+    monkeypatch.delenv("LG_PRODUCTION_ADAPTIVE_READY", raising=False)
+    monkeypatch.setattr(config, "data_dir", lambda: str(other))
+    monkeypatch.setattr(config, "is_frozen", lambda: False)
+    ok, detail = authorize_isolated_rc(frozen=False)
+    assert ok is False
+    assert "20d2-readiness" in detail
+    assert isolated_rc_isolation_error()
+    assert resolve_learning_runtime_mode() == LearningRuntimeMode.UNSUPPORTED
+    assert adaptive_integration_enabled() is False
+
+
+def test_persistence_stale_language_refused(monkeypatch, tmp_path):
+    data = _isolate_readiness(monkeypatch, tmp_path)
+    monkeypatch.setattr(config, "active_code", lambda: "en")
+    decision = evaluate_practice_persistence(
+        str(data), language_code="nl", signed_in=False, user_id=0
+    )
+    assert decision.allowed is False
+    assert "language" in decision.reason.lower()

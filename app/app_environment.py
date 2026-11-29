@@ -98,6 +98,8 @@ class EnvironmentIdentity:
     rc_smoke: bool = False
     # Phase 20.1 local product candidate — independent of production EXE.
     local_candidate: bool = False
+    # Phase 20.2 isolated readiness RC — network-disabled; not production-connected RC smoke.
+    isolated_rc: bool = False
 
     @property
     def is_production(self) -> bool:
@@ -105,6 +107,7 @@ class EnvironmentIdentity:
             self.runtime_environment == ENV_PRODUCTION
             and not self.rc_smoke
             and not self.local_candidate
+            and not self.isolated_rc
         )
 
     @property
@@ -113,6 +116,7 @@ class EnvironmentIdentity:
             self.runtime_environment != ENV_PRODUCTION
             or self.rc_smoke
             or self.local_candidate
+            or self.isolated_rc
         )
 
     def display_title(self, app_name: str = "Language Guard") -> str:
@@ -120,6 +124,10 @@ class EnvironmentIdentity:
             ver = self.version if self.version and self.version != "unknown" else ""
             suffix = f" v{ver}" if ver else ""
             return f"{app_name} — LOCAL CANDIDATE{suffix}"
+        if self.isolated_rc:
+            ver = self.version if self.version and self.version != "unknown" else ""
+            suffix = f" v{ver}" if ver else ""
+            return f"{app_name} — ISOLATED RC{suffix}"
         if self.rc_smoke:
             return f"{app_name} — PRODUCTION BACKEND · RC TEST DATA"
         label = {
@@ -134,6 +142,8 @@ class EnvironmentIdentity:
             return f"ENVIRONMENT ERROR — {self.identity_error}"
         if self.local_candidate:
             return "LOCAL CANDIDATE — isolated synthetic data · not production"
+        if self.isolated_rc:
+            return "ISOLATED RC — network disabled · synthetic 20d2 data · not production"
         if self.rc_smoke:
             return "PRODUCTION BACKEND · RC TEST DATA"
         if self.runtime_environment == ENV_PRODUCTION:
@@ -375,8 +385,32 @@ def resolve_identity(
         except Exception:
             pass
 
-    # Authorized local candidate never talks to account/AI backends.
-    if local_cand:
+    isolated = False
+    try:
+        from learning_runtime import (
+            authorize_isolated_rc,
+            isolated_rc_markers_present,
+        )
+
+        if isolated_rc_markers_present(frozen=frozen):
+            authorized, auth_detail = authorize_isolated_rc(frozen=frozen)
+            if authorized:
+                isolated = True
+            elif not error:
+                error = auth_detail
+                writes_ok = False
+    except Exception as auth_error:
+        try:
+            from learning_runtime import isolated_rc_markers_present as _irc
+
+            if _irc(frozen=frozen) and not error:
+                error = f"isolated RC authorization failed: {auth_error}"
+                writes_ok = False
+        except Exception:
+            pass
+
+    # Authorized trial builds never talk to account/AI backends.
+    if local_cand or isolated:
         writes_ok = False
 
     return EnvironmentIdentity(
@@ -392,6 +426,7 @@ def resolve_identity(
         identity_error=error,
         rc_smoke=bool(rc_active and not error),
         local_candidate=bool(local_cand),
+        isolated_rc=bool(isolated),
     )
 
 

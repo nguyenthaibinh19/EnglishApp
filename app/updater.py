@@ -105,12 +105,21 @@ def updates_allowed() -> bool:
         return False
     if getattr(identity, "local_candidate", False):
         return False
+    if getattr(identity, "isolated_rc", False):
+        return False
     if app_environment.is_release_candidate_smoke(frozen=config.is_frozen()):
         return False
     try:
         from local_candidate import is_local_candidate
 
         if is_local_candidate(frozen=config.is_frozen()):
+            return False
+    except Exception:
+        pass
+    try:
+        from learning_runtime import is_isolated_rc
+
+        if is_isolated_rc(frozen=config.is_frozen()):
             return False
     except Exception:
         pass

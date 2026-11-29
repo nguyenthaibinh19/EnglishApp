@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 import config
+from languages import is_supported_language
 from learning_runtime import (
     LearningRuntimeMode,
     resolve_learning_runtime_mode,
@@ -56,52 +57,58 @@ def evaluate_practice_persistence(
     uid = int(user_id or 0)
     signed = bool(signed_in)
 
-    if not root:
+    def _decision(allowed: bool, reason: str, resolved_root: str = "") -> PersistenceDecision:
         return PersistenceDecision(
-            False,
+            allowed,
             mode.value,
-            "",
-            "practice persistence needs an explicit data root",
-            language_code=code,
-            user_id=uid,
-            signed_in=signed,
-            environment=env_label,
-        )
-    problem = refuse_practice_data_root(root)
-    if problem:
-        return PersistenceDecision(
-            False,
-            mode.value,
-            root,
-            problem,
+            resolved_root or root,
+            reason,
             language_code=code,
             user_id=uid,
             signed_in=signed,
             environment=env_label,
         )
 
+    if not root:
+        return _decision(False, "practice persistence needs an explicit data root")
+    problem = refuse_practice_data_root(root)
+    if problem:
+        return _decision(False, problem)
+
     if signed and uid <= 0:
-        return PersistenceDecision(
-            False,
-            mode.value,
-            root,
-            "signed-in practice persistence needs a positive account id",
-            language_code=code,
-            user_id=uid,
-            signed_in=signed,
-            environment=env_label,
-        )
+        return _decision(False, "signed-in practice persistence needs a positive account id")
     if (not signed) and uid != 0:
-        return PersistenceDecision(
-            False,
-            mode.value,
-            root,
-            "guest practice persistence must not carry an account id",
-            language_code=code,
-            user_id=uid,
-            signed_in=signed,
-            environment=env_label,
-        )
+        return _decision(False, "guest practice persistence must not carry an account id")
+    if code and not is_supported_language(code):
+        return _decision(False, f"unsupported study language for practice persistence: {code!r}")
+
+    # Reject stale account / language / data-root bindings against live config.
+    try:
+        active_root = os.path.abspath(config.data_dir())
+        if os.path.normcase(os.path.abspath(root)) != os.path.normcase(active_root):
+            return _decision(False, "captured data root does not match the active LG_DATA_DIR")
+        settings_uid = int(config.account_user_id() or 0)
+        live_signed = bool(config.account_token()) and settings_uid > 0
+        if signed and live_signed and settings_uid != uid:
+            return _decision(False, "captured account id does not match the active session")
+        if signed and not live_signed:
+            # Synthetic account fixture seam (no live token): settings user id must match.
+            readiness = mode in (
+                LearningRuntimeMode.PRODUCTION_READY,
+                LearningRuntimeMode.ISOLATED_RC,
+                LearningRuntimeMode.DEVELOPMENT_PREVIEW,
+                LearningRuntimeMode.LOCAL_CANDIDATE,
+            )
+            if not readiness or settings_uid != uid or uid <= 0:
+                return _decision(False, "captured account binding is stale for this process")
+        if (not signed) and live_signed:
+            return _decision(False, "captured account binding is stale for this process")
+        if code:
+            live_code = str(config.active_code() or "").strip().lower()
+            if live_code and live_code != code:
+                return _decision(False, "captured language does not match the active study language")
+    except Exception as error:
+        return _decision(False, f"practice persistence identity check failed: {error}")
 
     allowed_modes = {
         LearningRuntimeMode.LOCAL_CANDIDATE: "authorized local candidate isolation",
@@ -116,38 +123,14 @@ def evaluate_practice_persistence(
         ):
             ok, detail = synthetic_readiness_root_ok(root)
             if not ok:
-                return PersistenceDecision(
-                    False,
-                    mode.value,
-                    root,
-                    detail,
-                    language_code=code,
-                    user_id=uid,
-                    signed_in=signed,
-                    environment=env_label,
-                )
+                return _decision(False, detail)
             root = detail
-        return PersistenceDecision(
-            True,
-            mode.value,
-            root,
-            allowed_modes[mode],
-            language_code=code,
-            user_id=uid,
-            signed_in=signed,
-            environment=env_label,
-        )
+        return _decision(True, allowed_modes[mode], resolved_root=root)
 
-    return PersistenceDecision(
+    return _decision(
         False,
-        mode.value,
-        root,
         "practice persistence not authorized for this runtime mode "
         "(no live production AppData activation in Phase 20.2)",
-        language_code=code,
-        user_id=uid,
-        signed_in=signed,
-        environment=env_label,
     )
 
 

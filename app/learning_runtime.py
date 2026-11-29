@@ -1,8 +1,8 @@
 """Phase 20.2 learning runtime modes — fail-closed, mutually exclusive.
 
 Modes are separate authorization surfaces. Local-candidate markers never
-authorize production. Production-capable readiness never opens real
-production AppData in this phase; synthetic / isolated RC fixtures only.
+authorize production. Isolated 20d2 RC requires verified development channel
++ explicit ``20d2-readiness`` data root (markers alone are claims, not privileges).
 
 Conflicting markers → UNSUPPORTED (no fallback to another activation route).
 """
@@ -13,8 +13,6 @@ import os
 import sys
 from enum import Enum
 from typing import Optional
-
-import config
 
 
 class LearningRuntimeMode(str, Enum):
@@ -32,6 +30,8 @@ ISOLATED_RC_EXE_PREFIX = "langstudyguard-20d2-rc"
 ENV_PRODUCTION_ADAPTIVE = "LG_PRODUCTION_ADAPTIVE_READY"
 ENV_LOCKED_ADAPTIVE_READY = "LG_LOCKED_ADAPTIVE_READY"
 ENV_ISOLATED_RC = "LG_20D2_ISOLATED_RC"
+CLI_ISOLATED_RC = "--20d2-isolated-rc"
+REQUIRED_FROZEN_CHANNEL = "development"
 
 
 def _env_flag(name: str) -> bool:
@@ -46,9 +46,10 @@ def _path_has_segment(path: str, segment: str) -> bool:
 
 
 def isolated_rc_markers_present(*, frozen: Optional[bool] = None) -> bool:
-    if _env_flag(ENV_ISOLATED_RC):
+    """True when the process *claims* to be an isolated 20d2 RC (not yet authorized)."""
+    if CLI_ISOLATED_RC in sys.argv:
         return True
-    if "--20d2-isolated-rc" in sys.argv:
+    if _env_flag(ENV_ISOLATED_RC):
         return True
     if frozen is None:
         frozen = bool(getattr(sys, "frozen", False))
@@ -58,16 +59,24 @@ def isolated_rc_markers_present(*, frozen: Optional[bool] = None) -> bool:
     return name.startswith(ISOLATED_RC_EXE_PREFIX)
 
 
-def synthetic_readiness_root_ok(path: str = None) -> tuple[bool, str]:
-    """Accept only isolated readiness fixtures (never production AppData)."""
+def validate_isolated_rc_data_root(path: str = None) -> tuple[bool, str]:
+    """Validate LG_DATA_DIR without calling config.data_dir() (avoids identity recursion)."""
     explicit = (os.environ.get("LG_DATA_DIR") or "").strip()
     root = str(path if path is not None else explicit).strip()
-    if not root or not explicit:
-        return False, "Production-ready adaptive needs LG_DATA_DIR under 20d2-readiness."
+    if not root:
+        return False, (
+            "Isolated 20d2 RC requires LG_DATA_DIR under an isolated "
+            f"{AUTHORIZED_READINESS_SEGMENT} directory."
+        )
+    if not explicit and path is None:
+        return False, (
+            "Isolated 20d2 RC requires LG_DATA_DIR under an isolated "
+            f"{AUTHORIZED_READINESS_SEGMENT} directory."
+        )
     resolved = os.path.abspath(root)
     if not _path_has_segment(resolved, AUTHORIZED_READINESS_SEGMENT):
         return False, (
-            f"Production-ready adaptive data root must include "
+            f"Isolated 20d2 RC data root must include path segment "
             f"{AUTHORIZED_READINESS_SEGMENT!r}: {resolved}"
         )
     try:
@@ -78,13 +87,73 @@ def synthetic_readiness_root_ok(path: str = None) -> tuple[bool, str]:
             return False, problem
     except Exception as error:
         return False, str(error)
+    return True, resolved
+
+
+def _verified_frozen_development_channel() -> tuple[bool, str]:
     try:
+        from app_environment import ENV_DEVELOPMENT, load_build_manifest
+
+        manifest = load_build_manifest()
+    except Exception as error:
+        return False, f"isolated RC refused: cannot read build manifest ({error})"
+    if manifest is None:
+        return False, "isolated RC refused: missing build manifest"
+    channel = str(getattr(manifest, "channel", "") or "").strip().lower()
+    if channel != ENV_DEVELOPMENT:
+        shown = channel if channel else "missing"
+        return False, (
+            "isolated RC refused: frozen build channel must be "
+            f"{REQUIRED_FROZEN_CHANNEL!r} (got {shown!r})"
+        )
+    return True, channel
+
+
+def authorize_isolated_rc(*, frozen: Optional[bool] = None) -> tuple[bool, str]:
+    """Full privilege gate. Markers alone never authorize a mismatched build."""
+    if frozen is None:
+        frozen = bool(getattr(sys, "frozen", False))
+    if not isolated_rc_markers_present(frozen=frozen):
+        return False, "isolated RC markers absent"
+    if frozen:
+        ok_channel, channel_detail = _verified_frozen_development_channel()
+        if not ok_channel:
+            return False, channel_detail
+    ok_root, root_detail = validate_isolated_rc_data_root()
+    if not ok_root:
+        return False, root_detail
+    return True, root_detail
+
+
+def is_isolated_rc(*, frozen: Optional[bool] = None) -> bool:
+    ok, _detail = authorize_isolated_rc(frozen=frozen)
+    return ok
+
+
+def isolated_rc_isolation_error() -> str:
+    """Non-empty when isolated RC markers are claimed but authorization fails."""
+    if not isolated_rc_markers_present():
+        return ""
+    ok, detail = authorize_isolated_rc()
+    if ok:
+        return ""
+    return detail
+
+
+def synthetic_readiness_root_ok(path: str = None) -> tuple[bool, str]:
+    """Post-identity check: readiness segment + refuse + active data_dir match."""
+    ok, detail = validate_isolated_rc_data_root(path)
+    if not ok:
+        return False, detail
+    try:
+        import config
+
         active = os.path.abspath(config.data_dir())
     except Exception as error:
         return False, str(error)
-    if os.path.normcase(active) != os.path.normcase(resolved):
+    if os.path.normcase(active) != os.path.normcase(detail):
         return False, "LG_DATA_DIR must match the active data directory."
-    return True, resolved
+    return True, detail
 
 
 def _conflicting_activation_claims(*, frozen: bool) -> Optional[str]:
@@ -101,11 +170,9 @@ def _conflicting_activation_claims(*, frozen: bool) -> Optional[str]:
         claims.append("isolated_rc")
     if _env_flag(ENV_PRODUCTION_ADAPTIVE):
         claims.append("production_adaptive")
-    if _env_flag("LG_ADAPTIVE_STUDY") and not frozen:
-        # Development preview opt-in may coexist with production_adaptive under
-        # readiness roots; only conflict when also claiming candidate/isolated RC.
-        pass
     try:
+        import config
+
         identity = config.environment_identity()
         if getattr(identity, "rc_smoke", False):
             claims.append("production_rc_smoke")
@@ -129,6 +196,8 @@ def _conflicting_activation_claims(*, frozen: bool) -> Optional[str]:
 
 def resolve_learning_runtime_mode(*, frozen: Optional[bool] = None) -> LearningRuntimeMode:
     """Classify the current process. Fail closed to UNSUPPORTED on conflict."""
+    import config
+
     frozen = config.is_frozen() if frozen is None else bool(frozen)
 
     conflict = _conflicting_activation_claims(frozen=frozen)
@@ -143,7 +212,6 @@ def resolve_learning_runtime_mode(*, frozen: Optional[bool] = None) -> LearningR
             ok, _detail = authorize_local_candidate(frozen=frozen)
             if ok:
                 return LearningRuntimeMode.LOCAL_CANDIDATE
-            # Claimed but unauthorized → fail closed (no fallback).
             return LearningRuntimeMode.UNSUPPORTED
     except Exception:
         pass
@@ -158,7 +226,7 @@ def resolve_learning_runtime_mode(*, frozen: Optional[bool] = None) -> LearningR
 
     # 3) Isolated network-disabled readiness RC (20d2).
     if isolated_rc_markers_present(frozen=frozen):
-        ok, _detail = synthetic_readiness_root_ok()
+        ok, _detail = authorize_isolated_rc(frozen=frozen)
         if ok:
             return LearningRuntimeMode.ISOLATED_RC
         return LearningRuntimeMode.UNSUPPORTED
@@ -209,9 +277,21 @@ def locked_adaptive_readiness_enabled() -> bool:
     return production_capable_adaptive_enabled()
 
 
+def trial_guest_boundary_active() -> bool:
+    """Unified guest/service boundary for local candidate and isolated 20d2 RC."""
+    try:
+        from local_candidate import is_local_candidate
+
+        if is_local_candidate():
+            return True
+    except Exception:
+        pass
+    return is_isolated_rc()
+
+
 def refuse_isolated_rc_network_access(action: str = "network") -> None:
     """Isolated 20d2 RC refuses production network (account / sync / live AI)."""
-    if resolve_learning_runtime_mode() != LearningRuntimeMode.ISOLATED_RC:
+    if not is_isolated_rc():
         return
     raise RuntimeError(
         f"Isolated 20d2 RC refuses {action}: synthetic trial only "
@@ -219,11 +299,23 @@ def refuse_isolated_rc_network_access(action: str = "network") -> None:
     )
 
 
+def refuse_trial_network_access(action: str = "network") -> None:
+    """Refuse network for any authorized trial guest boundary."""
+    try:
+        from local_candidate import refuse_candidate_network_access
+
+        refuse_candidate_network_access(action=action)
+    except RuntimeError:
+        raise
+    refuse_isolated_rc_network_access(action=action)
+
+
 def remaining_production_activation_requirements() -> tuple[str, ...]:
     return (
-        "Architect + Owner acceptance to replace legacy locked VocabQuizApp on production Study.",
-        "Authorized production AppData write policy for PracticeRecord and SentenceSkillRecord.",
-        "Genuine live C-APP-AI-001 grade activation (contract extension decision for structured feedback).",
-        "Production-connected RC smoke with Owner-controlled credentials (distinct from isolated 20d2 RC).",
-        "No Startup / installed EXE replacement without an explicit public-release brief.",
+        "Genuine production runtime + Practice/Sentence AppData write policy (Phase 20.3).",
+        "Existing account-server compatibility under production identity.",
+        "Controlled production-connected RC smoke (distinct from isolated 20d2 RC).",
+        "Real upgrade authorization with backup/rollback on Owner-controlled data.",
+        "Final Owner acceptance and public release brief (no Startup/EXE replace until then).",
+        "Optional later: adaptive locked-study replacement; C-APP-AI-001 contract extension.",
     )

@@ -225,6 +225,8 @@ def open_practice_store(identity: AdaptiveStudyIdentity) -> PracticeStore:
     """Open the correct practice file for this account or guest language."""
     if not str(identity.data_root or "").strip():
         raise PracticeStoreError("practice store needs an explicit directory")
+    if (not identity.signed_in) and not str(identity.language_code or "").strip():
+        raise PracticeStoreError("guest practice store needs a supported study language")
     try:
         from learning_persistence_policy import assert_learning_persistence_allowed
 
@@ -235,6 +237,7 @@ def open_practice_store(identity: AdaptiveStudyIdentity) -> PracticeStore:
             signed_in=identity.signed_in,
         )
     except RuntimeError as error:
+        # Honest storage-unavailable path for callers via PracticeStoreError.
         raise PracticeStoreError(str(error)) from error
     if identity.signed_in:
         if identity.user_id <= 0:
