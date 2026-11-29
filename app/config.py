@@ -77,6 +77,18 @@ def data_dir() -> str:
         if not ok:
             raise app_environment.EnvironmentIdentityError(detail)
         return app_environment.assert_data_root_allowed(detail, identity=identity)
+    if getattr(identity, "isolated_rc", False):
+        from learning_runtime import validate_isolated_rc_data_root
+
+        if not explicit:
+            raise app_environment.EnvironmentIdentityError(
+                "Isolated 20d2 RC requires LG_DATA_DIR under an isolated "
+                "20d2-readiness directory."
+            )
+        ok, detail = validate_isolated_rc_data_root(explicit)
+        if not ok:
+            raise app_environment.EnvironmentIdentityError(detail)
+        return app_environment.assert_data_root_allowed(detail, identity=identity)
     if identity.rc_smoke:
         if not explicit:
             raise app_environment.EnvironmentIdentityError(
@@ -277,9 +289,9 @@ def _write_settings(payload: dict):
 def save_account(username: str, token: str, user_id: int = None):
     """Nhớ phiên đăng nhập. Không lưu API key trên máy người học."""
     identity = environment_identity()
-    if getattr(identity, "local_candidate", False):
+    if getattr(identity, "local_candidate", False) or getattr(identity, "isolated_rc", False):
         raise app_environment.EnvironmentIdentityError(
-            "Local candidate refuses account authentication (guest synthetic trial only)."
+            "Trial build refuses account authentication (guest synthetic trial only)."
         )
     if not identity.network_writes_allowed and identity.identity_error:
         raise app_environment.EnvironmentIdentityError(identity.identity_error)
@@ -589,7 +601,7 @@ def reload():
     if not is_frozen():
         load_dotenv()
 
-    # Candidate markers with invalid isolation must fail before settings open.
+    # Candidate / isolated-RC markers with invalid isolation must fail before settings open.
     try:
         from local_candidate import candidate_isolation_error
 
@@ -601,8 +613,23 @@ def reload():
             return
     except Exception:
         pass
+    try:
+        from learning_runtime import isolated_rc_isolation_error
 
-    if identity.rc_smoke or getattr(identity, "local_candidate", False):
+        isolation = isolated_rc_isolation_error()
+        if isolation:
+            _DATA_ROOT_ERROR = isolation
+            ACCOUNT_TOKEN = ""
+            OPENAI_API_KEY = ""
+            return
+    except Exception:
+        pass
+
+    if (
+        identity.rc_smoke
+        or getattr(identity, "local_candidate", False)
+        or getattr(identity, "isolated_rc", False)
+    ):
         try:
             data_dir()
         except app_environment.EnvironmentIdentityError as error:
@@ -612,7 +639,11 @@ def reload():
     _DATA_ROOT_ERROR = ""
 
     settings = _read_settings()
-    if is_frozen() or getattr(identity, "local_candidate", False):
+    if (
+        is_frozen()
+        or getattr(identity, "local_candidate", False)
+        or getattr(identity, "isolated_rc", False)
+    ):
         OPENAI_API_KEY = ""
     else:
         OPENAI_API_KEY = str(
@@ -630,8 +661,8 @@ def reload():
         or str(os.getenv("ACCOUNT_SERVER_URL") or "").strip()
         or "http://127.0.0.1:8765"
     )
-    # Local candidate guest boundary: never adopt a stored account session.
-    if getattr(identity, "local_candidate", False):
+    # Trial guest boundary: never adopt a stored account session.
+    if getattr(identity, "local_candidate", False) or getattr(identity, "isolated_rc", False):
         ACCOUNT_TOKEN = ""
         return
     token = str(settings.get("account_token") or "").strip()

@@ -275,9 +275,18 @@ def prepare() -> bool:
             return True
     except Exception:
         pass
+    try:
+        from learning_runtime import is_isolated_rc
+
+        if is_isolated_rc(frozen=True):
+            # Phase 20.2 isolated RC: run in place only — no install/Startup.
+            seed_vocab()
+            return True
+    except Exception:
+        pass
 
     identity = config.environment_identity()
-    if getattr(identity, "local_candidate", False):
+    if getattr(identity, "local_candidate", False) or getattr(identity, "isolated_rc", False):
         seed_vocab()
         return True
     if identity.runtime_environment != "production":

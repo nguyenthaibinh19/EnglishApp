@@ -1155,8 +1155,9 @@ class StudyMasterApp:
     ):
         """Optional sentence practice. Never required for StudySession vocabulary completion."""
         from adaptive_study import adaptive_unlocked_allowed, capture_identity
+        from sentence_ai_route import prepare_sentence_grade_service
         from sentence_practice import SentencePracticeSession
-        from sentence_practice_app import SentencePracticeApp, build_demo_grade_service
+        from sentence_practice_app import SentencePracticeApp
 
         if account_generation is not None and int(
             getattr(self, "_account_generation", 0) or 0
@@ -1171,8 +1172,6 @@ class StudyMasterApp:
                 ),
             )
             return
-        # Ordinary path: no Fake AI. Simulated AI only when explicitly opted in.
-        from local_candidate import sentence_simulated_ai_enabled
         code = config.active_code() if code is None else code
         code = str(code or "").strip().lower()
         if (
@@ -1257,12 +1256,9 @@ class StudyMasterApp:
             )
 
         self._suspend_for_activity()
-        if sentence_simulated_ai_enabled():
-            grade_service = build_demo_grade_service("accept_valid")
-        else:
-            # Reviewed local answers still grade locally. Unlisted open writing
-            # receives honest ungraded feedback (no FakeSentenceGradeProvider).
-            grade_service = None
+        # Phase 20.2: route via sentence_ai_route (no live AI in this phase).
+        grade_decision = prepare_sentence_grade_service()
+        grade_service = grade_decision.grade_service
         if after_vocab:
             self._resume_after_sentence = (code, generation)
             self._sentence_resume_done = False
@@ -2135,17 +2131,19 @@ def main():
     import sys
 
     from home_app import FreeHome
+    from learning_runtime import isolated_rc_isolation_error, is_isolated_rc
     from local_candidate import candidate_isolation_error, is_local_candidate
 
     problem = config.data_root_error()
     if problem:
         root = tk.Tk()
         root.withdraw()
-        label = (
-            "Local candidate stopped before opening data.\n"
-            if is_local_candidate()
-            else "RC smoke stopped before opening data.\n"
-        )
+        if is_local_candidate():
+            label = "Local candidate stopped before opening data.\n"
+        elif is_isolated_rc():
+            label = "Isolated RC stopped before opening data.\n"
+        else:
+            label = "RC smoke stopped before opening data.\n"
         messagebox.showerror(config.APP_NAME, label + problem)
         root.destroy()
         return
@@ -2157,6 +2155,17 @@ def main():
         messagebox.showerror(
             config.APP_NAME,
             "Local candidate stopped before opening data.\n" + candidate_problem,
+        )
+        root.destroy()
+        return
+
+    isolated_problem = isolated_rc_isolation_error()
+    if isolated_problem:
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror(
+            config.APP_NAME,
+            "Isolated RC stopped before opening data.\n" + isolated_problem,
         )
         root.destroy()
         return
@@ -2176,15 +2185,15 @@ def main():
     if not stay:
         return
 
-    candidate_run = is_local_candidate()
-    if config.is_frozen() and config.account_token() and not candidate_run:
+    trial_run = is_local_candidate() or is_isolated_rc()
+    if config.is_frozen() and config.account_token() and not trial_run:
         import account_client
         account_client.session_still_valid()
 
     root = tk.Tk()
     if config.is_frozen() and not config.is_ready():
-        # Phase 20.1 local candidate: guest synthetic trial — no real account login.
-        if not candidate_run:
+        # Trial builds: guest synthetic data — no real account login.
+        if not trial_run:
             if not setup_wizard.run(root):
                 root.destroy()
                 return
@@ -2194,14 +2203,14 @@ def main():
             root.destroy()
             return
 
-    if config.is_frozen() and not candidate_run:
+    if config.is_frozen() and not trial_run:
         import emergency_enroll
 
         emergency_enroll.offer(root)
 
     # Account learning sync worker (ADR-022). Guest stays on local files only.
-    # Local candidate never starts account sync (no production credentials).
-    if not candidate_run:
+    # Trial builds never start account sync (no production credentials).
+    if not trial_run:
         try:
             import atexit
 
@@ -2215,7 +2224,7 @@ def main():
 
     import emergency_credential
 
-    if emergency_credential.screen_lock_enabled() and not candidate_run:
+    if emergency_credential.screen_lock_enabled() and not trial_run:
         StudyMasterApp(root)
     else:
         FreeHome(root)

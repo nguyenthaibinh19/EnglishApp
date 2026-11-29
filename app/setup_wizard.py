@@ -20,6 +20,9 @@ def _env_banner(parent) -> None:
     elif getattr(identity, "local_candidate", False):
         text = "LOCAL CANDIDATE — guest synthetic data"
         color = ui_common.COLOR_WARN
+    elif getattr(identity, "isolated_rc", False):
+        text = "ISOLATED RC — network disabled · synthetic data"
+        color = ui_common.COLOR_WARN
     elif getattr(identity, "rc_smoke", False):
         # RC must not look like a fully activated production install.
         text = "PRODUCTION BACKEND · RC TEST DATA"

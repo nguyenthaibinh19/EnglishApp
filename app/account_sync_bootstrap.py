@@ -40,7 +40,7 @@ def maybe_start_account_sync(
     if not base_url:
         return None
     identity = app_environment.get_identity()
-    if getattr(identity, "local_candidate", False):
+    if getattr(identity, "local_candidate", False) or getattr(identity, "isolated_rc", False):
         stop_active()
         return None
     if not identity.network_writes_allowed:

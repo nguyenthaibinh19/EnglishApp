@@ -82,35 +82,70 @@ def adaptive_data_root_allowed(data_root: str = None) -> tuple[bool, str]:
 
 
 def adaptive_integration_enabled() -> bool:
-    """True with explicit opt-in and isolated data root.
+    """True when Adaptive Study is authorized for this runtime mode.
 
-    Source runs: opt-in + isolated LG_DATA_DIR.
-    Frozen runs: only the Phase 20.1 local-candidate exception
-    (``local_candidate.adaptive_study_authorized_for_frozen``). Ordinary
-    production / staging / RC EXE builds stay False.
+    Fail-closed: after ``resolve_learning_runtime_mode`` classifies the process,
+    do not fall back to another activation route on failure.
+    Local-candidate markers never authorize production AppData.
     """
-    if not adaptive_opt_in_enabled():
-        return False
-    ok, _detail = adaptive_data_root_allowed()
-    if not ok:
-        return False
-    if config.is_frozen():
+    from learning_runtime import (
+        LearningRuntimeMode,
+        production_capable_adaptive_enabled,
+        resolve_learning_runtime_mode,
+    )
+
+    mode = resolve_learning_runtime_mode()
+    if mode in (
+        LearningRuntimeMode.PRODUCTION_READY,
+        LearningRuntimeMode.ISOLATED_RC,
+    ):
+        return production_capable_adaptive_enabled()
+    if mode == LearningRuntimeMode.LOCAL_CANDIDATE:
         from local_candidate import adaptive_study_authorized_for_frozen
 
-        return adaptive_study_authorized_for_frozen()
-    return True
+        if config.is_frozen():
+            return adaptive_study_authorized_for_frozen()
+        return adaptive_opt_in_enabled() and adaptive_data_root_allowed()[0]
+    if mode == LearningRuntimeMode.DEVELOPMENT_PREVIEW:
+        return True
+    # PRODUCTION_RC / LEGACY_LOCKED / UNSUPPORTED → no adaptive activation.
+    return False
 
 
 def adaptive_unlocked_allowed(guard) -> bool:
-    """Adaptive Vocabulary never opens under an active ScreenGuard lock."""
+    """Adaptive Vocabulary under an unlocked (or readiness-locked) guard."""
     if not adaptive_integration_enabled():
         return False
     if guard is None:
         return True
     locks = getattr(guard, "locks_the_user", None)
-    if callable(locks) and locks():
+    locking = callable(locks) and locks()
+    if not locking:
+        return True
+    # Phase 20.2: locked adaptive only under explicit readiness fixtures.
+    try:
+        from learning_runtime import locked_adaptive_readiness_enabled
+
+        return locked_adaptive_readiness_enabled()
+    except Exception:
         return False
-    return True
+
+
+def adaptive_locked_route_ready(guard) -> bool:
+    """True when locked Adaptive may replace legacy quiz in readiness tests."""
+    if not adaptive_integration_enabled():
+        return False
+    try:
+        from learning_runtime import locked_adaptive_readiness_enabled
+
+        if not locked_adaptive_readiness_enabled():
+            return False
+    except Exception:
+        return False
+    if guard is None:
+        return False
+    locks = getattr(guard, "locks_the_user", None)
+    return bool(callable(locks) and locks())
 
 
 @dataclass(frozen=True)
@@ -190,6 +225,20 @@ def open_practice_store(identity: AdaptiveStudyIdentity) -> PracticeStore:
     """Open the correct practice file for this account or guest language."""
     if not str(identity.data_root or "").strip():
         raise PracticeStoreError("practice store needs an explicit directory")
+    if (not identity.signed_in) and not str(identity.language_code or "").strip():
+        raise PracticeStoreError("guest practice store needs a supported study language")
+    try:
+        from learning_persistence_policy import assert_learning_persistence_allowed
+
+        assert_learning_persistence_allowed(
+            identity.data_root,
+            language_code=identity.language_code,
+            user_id=identity.user_id,
+            signed_in=identity.signed_in,
+        )
+    except RuntimeError as error:
+        # Honest storage-unavailable path for callers via PracticeStoreError.
+        raise PracticeStoreError(str(error)) from error
     if identity.signed_in:
         if identity.user_id <= 0:
             raise PracticeStoreError("signed-in practice store needs an account id")
@@ -207,6 +256,17 @@ def open_sentence_skill_store(identity: AdaptiveStudyIdentity, *, readonly: bool
 
     if not str(identity.data_root or "").strip():
         raise SentenceSkillStoreError("sentence skill store needs an explicit directory")
+    try:
+        from learning_persistence_policy import assert_learning_persistence_allowed
+
+        assert_learning_persistence_allowed(
+            identity.data_root,
+            language_code=identity.language_code,
+            user_id=identity.user_id,
+            signed_in=identity.signed_in,
+        )
+    except RuntimeError as error:
+        raise SentenceSkillStoreError(str(error)) from error
     if identity.signed_in:
         if identity.user_id <= 0:
             raise SentenceSkillStoreError("signed-in sentence skill store needs an account id")

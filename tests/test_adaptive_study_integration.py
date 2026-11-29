@@ -80,6 +80,9 @@ def _isolate(monkeypatch, data: Path, *, adaptive: bool = True) -> None:
         monkeypatch.setenv("LG_ADAPTIVE_STUDY", "1")
     else:
         monkeypatch.delenv("LG_ADAPTIVE_STUDY", raising=False)
+    monkeypatch.delenv("LG_20D2_ISOLATED_RC", raising=False)
+    monkeypatch.delenv("LG_PRODUCTION_ADAPTIVE_READY", raising=False)
+    monkeypatch.delenv("LG_LOCAL_CANDIDATE", raising=False)
     monkeypatch.setenv("LOCK_SCREEN", "0")
     monkeypatch.setattr(config, "SETTINGS_FILE", str(settings))
     monkeypatch.setattr(config, "data_dir", lambda: str(data))

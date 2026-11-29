@@ -154,18 +154,30 @@ def adaptive_study_authorized_for_frozen() -> bool:
 
 
 def guest_boundary_active() -> bool:
-    """True when the local-candidate guest/service boundary must apply."""
-    return is_local_candidate()
+    """True when the local-candidate or isolated-RC guest/service boundary applies."""
+    if is_local_candidate():
+        return True
+    try:
+        from learning_runtime import is_isolated_rc
+
+        return is_isolated_rc()
+    except Exception:
+        return False
 
 
 def refuse_candidate_network_access(action: str = "network") -> None:
     """Runtime guest boundary: no account auth, Cloud Sync, or live AI."""
-    if not guest_boundary_active():
-        return
-    raise RuntimeError(
-        f"Local candidate refuses {action}: guest synthetic trial only "
-        "(no account authentication, Cloud Sync, or live AI)."
-    )
+    if is_local_candidate():
+        raise RuntimeError(
+            f"Local candidate refuses {action}: guest synthetic trial only "
+            "(no account authentication, Cloud Sync, or live AI)."
+        )
+    try:
+        from learning_runtime import refuse_isolated_rc_network_access
+
+        refuse_isolated_rc_network_access(action=action)
+    except RuntimeError:
+        raise
 
 
 def sentence_simulated_ai_enabled() -> bool:
