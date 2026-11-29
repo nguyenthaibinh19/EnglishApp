@@ -84,11 +84,12 @@ V1: **no tracked ZIP archives**. Prefer Markdown + Git pins.
 
 ## 6. AI Memory interoperability
 
-Machine-readable **index only** (no content duplication): [lifecycle_manifest.yaml](../lifecycle_manifest.yaml).
+Machine-readable **index only** (no content duplication):
 
-Proposed fields per entry: `path`, `tier`, `status`, `strategy`, `replacement` (optional), `archive_id` (optional), `notes` (optional short).
+- Document tiers/status: [lifecycle_manifest.yaml](../lifecycle_manifest.yaml) (`path`, `tier`, `status`, `strategy`, optional `notes`).
+- Stub → archive provenance: [archive/stub_map.yaml](../archive/stub_map.yaml) (`stub`, `archive`, `git_pathspec` with full source commit).
 
-**Coordinate with Antigravity** before depending on new Personal AI Brain parser behavior. Until lifecycle-aware retrieval exists in the Brain, **do not claim** MCP automatically excludes COLD archives.
+**Coordinate with Antigravity** before depending on new Personal AI Brain parser behavior. Until lifecycle-aware retrieval exists in the Brain, **do not claim** MCP automatically excludes COLD archives. The external read-only MCP pilot remains approved for briefing; product install of AI Memory remains unauthorized.
 
 Repository remains usable with MCP unavailable: agents follow the startup protocol below using disk files.
 

@@ -1,9 +1,14 @@
 # Archived — APP-48-VOCAB-SOURCE-AUDIT.md
 
-> **Lifecycle:** COLD / HISTORICAL (or completed evidence). Retrieval placement only; decision authority unchanged.
+> **Lifecycle:** COLD / HISTORICAL. Retrieval placement only; decision authority unchanged.
 
-This document moved to [../archive/completed-plans/APP-48-VOCAB-SOURCE-AUDIT.md](../archive/completed-plans/APP-48-VOCAB-SOURCE-AUDIT.md).
+| Field | Value |
+|-------|-------|
+| Original path | `.ai/plans/APP-48-VOCAB-SOURCE-AUDIT.md` |
+| Archive path | `.ai/archive/completed-plans/APP-48-VOCAB-SOURCE-AUDIT.md` |
+| Source revision (full) | `3c116b2497ccb7f61d31dc05852dd12250bfebbf` |
+| Git pathspec | `3c116b2497ccb7f61d31dc05852dd12250bfebbf:.ai/plans/APP-48-VOCAB-SOURCE-AUDIT.md` |
 
-See [archive INDEX](../archive/INDEX.md) and [NEGATIVE_KNOWLEDGE.md](../agent_playbook/NEGATIVE_KNOWLEDGE.md) for discoverability of FAIL/UNSAFE/deferred items.
+Body: [`../archive/completed-plans/APP-48-VOCAB-SOURCE-AUDIT.md`](../archive/completed-plans/APP-48-VOCAB-SOURCE-AUDIT.md)
 
-Pre-archive text also remains in Git history (e.g. 3c116b2:.ai/plans/APP-48-VOCAB-SOURCE-AUDIT.md).
+Catalog: [INDEX.md](../archive/INDEX.md) · machine map: [stub_map.yaml](../archive/stub_map.yaml) · [NEGATIVE_KNOWLEDGE.md](../agent_playbook/NEGATIVE_KNOWLEDGE.md)

@@ -1,6 +1,8 @@
 # AI agent collaboration workflow — Study English App / StudyGuard
 
-This is the canonical collaboration workflow. `.ai/procedures/AI_AGENT_WORKFLOW.md` points here. Product position stays in `.ai/current_state.md`, invariants, ADRs, and the roadmap. GitHub `.ai/` remains the approved project memory. The tools in [AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md](../plans/AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md) are proposed, not audited, and not authorized for installation.
+This is the canonical collaboration workflow. `.ai/procedures/AI_AGENT_WORKFLOW.md` points here. Product position stays in `.ai/current_state.md`, invariants, ADRs, and the roadmap. GitHub `.ai/` remains the approved project memory.
+
+**AI Memory distinction:** the **external** EnglishApp read-only Personal AI Brain MCP pilot is **approved** for briefing and targeted retrieval (verify live Git; Memory is never execution authorization). Installing AI Memory **inside** LangStudyGuard, Taste Skill, capture hooks, write promotion, and related toolchain installers in [AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md](../plans/AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md) remain **proposed / not audited / not authorized**.
 
 ## 1. Roles and decision authority
 
@@ -85,7 +87,7 @@ Never blur: prepared ≠ committed ≠ pushed ≠ installed ≠ enabled ≠ oper
 ## 7. Project-specific non-negotiables (verify against current invariants)
 
 - Windows desktop is local-first; production AI credentials remain server-side.
-- Production Cloud Sync stays OFF until an explicitly approved activation milestone; disabled Sync routes must not create `study_sync.db`.
+- Production Cloud Sync: last **reported** controlled-pilot observation was **ON** (2026-11-24) and was **not rechecked** (2026-11-27). That is historical observation, not a fresh verified status and not authorization for further activation. Do not enable timers or change `STUDY_SYNC_ENABLED` without an explicit Owner milestone; disabled Sync routes must not create `study_sync.db` when Sync is meant to stay inactive.
 - Accounts backup timer and `accounts.db` are protected from incidental Sync work.
 - Production Sync backups on the same VPS are **not** off-box recovery; 18B.9 is separate.
 - `setup.sh` is not the tool for a controlled narrow production deploy.

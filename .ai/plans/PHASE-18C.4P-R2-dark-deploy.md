@@ -1,9 +1,14 @@
 # Archived — PHASE-18C.4P-R2-dark-deploy.md
 
-> **Lifecycle:** COLD / HISTORICAL (or completed evidence). Retrieval placement only; decision authority unchanged.
+> **Lifecycle:** COLD / HISTORICAL. Retrieval placement only; decision authority unchanged.
 
-This document moved to [../archive/completed-plans/PHASE-18C.4P-R2-dark-deploy.md](../archive/completed-plans/PHASE-18C.4P-R2-dark-deploy.md).
+| Field | Value |
+|-------|-------|
+| Original path | `.ai/plans/PHASE-18C.4P-R2-dark-deploy.md` |
+| Archive path | `.ai/archive/completed-plans/PHASE-18C.4P-R2-dark-deploy.md` |
+| Source revision (full) | `3c116b2497ccb7f61d31dc05852dd12250bfebbf` |
+| Git pathspec | `3c116b2497ccb7f61d31dc05852dd12250bfebbf:.ai/plans/PHASE-18C.4P-R2-dark-deploy.md` |
 
-See [archive INDEX](../archive/INDEX.md) and [NEGATIVE_KNOWLEDGE.md](../agent_playbook/NEGATIVE_KNOWLEDGE.md) for discoverability of FAIL/UNSAFE/deferred items.
+Body: [`../archive/completed-plans/PHASE-18C.4P-R2-dark-deploy.md`](../archive/completed-plans/PHASE-18C.4P-R2-dark-deploy.md)
 
-Pre-archive text also remains in Git history (e.g. 3c116b2:.ai/plans/PHASE-18C.4P-R2-dark-deploy.md).
+Catalog: [INDEX.md](../archive/INDEX.md) · machine map: [stub_map.yaml](../archive/stub_map.yaml) · [NEGATIVE_KNOWLEDGE.md](../agent_playbook/NEGATIVE_KNOWLEDGE.md)

@@ -9,9 +9,11 @@ Short pointers so agents do not re-propose failed or forbidden approaches. Full 
 | WSL isolation D5A2D2 | Historical **FAIL** | Isolation gate failed; do not treat as pass | [archive completed plan](../archive/completed-plans/PHASE-18B.9D5A2D2-wsl-isolation.md) |
 | Helper-journal D5A2D3 | Historical **FAIL** | Recovery evidence failed | [archive](../archive/completed-plans/PHASE-18B.9D5A2D3-helper-journal-evidence.md) |
 | API abuse resistance 18B.10B–E | **NOT AUTHORIZED** | Audit accepted; implementation deferred | [PHASE-18B.10A…](../plans/PHASE-18B.10A-api-abuse-resistance-audit.md) |
-| Taste Skill / AI Memory **inside** LangStudyGuard | PROPOSED — not audited — **not authorized** | External MCP reader pilot ≠ install into product | [AI-TOOLCHAIN…](../plans/AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md) |
+| Taste Skill / AI Memory **inside** LangStudyGuard | PROPOSED — not audited — **not authorized** | External read-only MCP pilot **is** approved; product install is not | [AI-TOOLCHAIN…](../plans/AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md) |
 | `LocalAIProvider` / AI-M4 | **NOT AUTHORIZED** | Keep server-side AI credentials; no local provider activation | ADRs / AI contract notes |
-| Cloud Sync production flag | OFF unless separately authorized | Do not set `STUDY_SYNC_ENABLED=1` casually; `SKIPPED` ≠ successful restore | ADR-018/022; sync procedures |
+| Cloud Sync production flag | Historical pilot **ON** (2026-11-24); **not rechecked** 2026-11-27; further activation **Owner-gated** | Do not collapse observation ≠ verified status ≠ authorization; `SKIPPED` ≠ successful restore | ADR-018/022; sync procedures; [current_state.md](../current_state.md) |
+| Reusing retired trial/RC roots as production | Rejected | `.local\20d1-candidate\`, `.local\20d2-readiness\`, prior RC AppData/recovery are not production | ADR-025; 20.x plans |
+| Same-VPS sync backup as off-box recovery | Rejected framing | Off-box remains 18B.9 (PAUSED) | [PHASE-18B.9-offbox-status.md](../plans/PHASE-18B.9-offbox-status.md) |
 | Embedding OpenAI keys in desktop EXE | Rejected | Production AI credentials stay server-side | `invariants.md` AI security |
 | Silent cloud TTS fallback for Listening | Rejected | Missing voice ⇒ Listening unavailable; no cloud fallback | ADR-015/016 |
 | Premature FSRS mixed into Progress | Deferred / non-goal | Keep Progress/SRS semantics stable | `roadmap.md` deferred |

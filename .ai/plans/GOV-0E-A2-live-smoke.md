@@ -1,9 +1,14 @@
 # Archived — GOV-0E-A2-live-smoke.md
 
-> **Lifecycle:** COLD / HISTORICAL (or completed evidence). Retrieval placement only; decision authority unchanged.
+> **Lifecycle:** COLD / HISTORICAL. Retrieval placement only; decision authority unchanged.
 
-This document moved to [../archive/completed-plans/GOV-0E-A2-live-smoke.md](../archive/completed-plans/GOV-0E-A2-live-smoke.md).
+| Field | Value |
+|-------|-------|
+| Original path | `.ai/plans/GOV-0E-A2-live-smoke.md` |
+| Archive path | `.ai/archive/completed-plans/GOV-0E-A2-live-smoke.md` |
+| Source revision (full) | `3c116b2497ccb7f61d31dc05852dd12250bfebbf` |
+| Git pathspec | `3c116b2497ccb7f61d31dc05852dd12250bfebbf:.ai/plans/GOV-0E-A2-live-smoke.md` |
 
-See [archive INDEX](../archive/INDEX.md) and [NEGATIVE_KNOWLEDGE.md](../agent_playbook/NEGATIVE_KNOWLEDGE.md) for discoverability of FAIL/UNSAFE/deferred items.
+Body: [`../archive/completed-plans/GOV-0E-A2-live-smoke.md`](../archive/completed-plans/GOV-0E-A2-live-smoke.md)
 
-Pre-archive text also remains in Git history (e.g. 3c116b2:.ai/plans/GOV-0E-A2-live-smoke.md).
+Catalog: [INDEX.md](../archive/INDEX.md) · machine map: [stub_map.yaml](../archive/stub_map.yaml) · [NEGATIVE_KNOWLEDGE.md](../agent_playbook/NEGATIVE_KNOWLEDGE.md)

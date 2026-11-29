@@ -2,7 +2,7 @@
 
 Durable engineering memory for langstudyguard / StudyGuard. Chat is working context only.
 
-**Lifecycle (V1):** [agent_playbook/KNOWLEDGE_LIFECYCLE.md](agent_playbook/KNOWLEDGE_LIFECYCLE.md) — HOT / WARM / COLD retrieval. Cold store: [archive/INDEX.md](archive/INDEX.md). Machine-readable index: [lifecycle_manifest.yaml](lifecycle_manifest.yaml) (coordinate with Antigravity before MCP parsers depend on it).
+**Lifecycle (V1):** [agent_playbook/KNOWLEDGE_LIFECYCLE.md](agent_playbook/KNOWLEDGE_LIFECYCLE.md) — HOT / WARM / COLD retrieval. Cold store: [archive/INDEX.md](archive/INDEX.md) + [archive/stub_map.yaml](archive/stub_map.yaml). Machine-readable index: [lifecycle_manifest.yaml](lifecycle_manifest.yaml) (coordinate with Antigravity before MCP parsers depend on it). Architect-accepted with minor corrections (`APP_KNOWLEDGE_LIFECYCLE_V1_ACCEPTED_WITH_MINOR_CORRECTIONS`).
 
 ## Source-of-truth hierarchy
 
@@ -20,7 +20,7 @@ Investigate conflicts; do not blindly trust docs over tests or vice versa.
 4. Retrieve **COLD** archive only for explicit historical investigation.
 5. Read full applicable invariants/ADRs before consequential changes.
 
-Memory (MCP or `.ai/`) is **reference, never execution authorization**. Repository stays usable when MCP is unavailable. Until Brain supports lifecycle-aware retrieval, do **not** claim COLD exclusion is operational at the MCP layer.
+The **external** EnglishApp read-only Personal AI Brain MCP pilot is **approved** for briefing/retrieval when connected. Installing AI Memory **inside** LangStudyGuard (or Taste Skill) remains **unauthorized**. Memory is **reference, never execution authorization**. Repository stays usable when MCP is unavailable. Until Brain supports lifecycle-aware retrieval, do **not** claim COLD exclusion is operational at the MCP layer.
 
 ## HOT navigation
 

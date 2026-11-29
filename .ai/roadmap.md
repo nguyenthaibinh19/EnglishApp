@@ -1,19 +1,20 @@
 # Roadmap
 
-Directional plan — **not** a rigid release commitment. HOT compact view (~8–12 KB). Older checkpoint narratives: Git `3c116b2:.ai/roadmap.md` and [archive/INDEX.md](archive/INDEX.md).
+Directional plan — **not** a rigid release commitment. HOT compact view (~8–12 KB). Older checkpoint narratives: Git `3c116b2497ccb7f61d31dc05852dd12250bfebbf:.ai/roadmap.md` and [archive/INDEX.md](archive/INDEX.md).
 
 ## Now (2026-11-29)
 
 | Priority | Status | Notes |
 |----------|--------|-------|
 | **Phase 20.3A production RC** | Pending review | Branch `phase20.3/production-activation`; proposed v1.6.0; **not** released. [Checklist](plans/PHASE-20.3-production-activation-checklist.md) |
-| Phase 20.2 integrated RC | CLOSED | `APP_20D2_CLOSED_INTEGRATED_RC` @ main `f971e9c…` |
-| Phase 20.1 local candidate | CLOSED / Architect-accepted | PR #43 `d8b4df3…` |
+| Knowledge lifecycle V1 | **Accepted** (minor closeout) | `APP_KNOWLEDGE_LIFECYCLE_V1_ACCEPTED_WITH_MINOR_CORRECTIONS` @ reviewed `6419c89acc2e402da042655d90c64e4c0d32aa58` |
+| Phase 20.2 integrated RC | CLOSED | `APP_20D2_CLOSED_INTEGRATED_RC` @ main `f971e9c4d0b22a763875d539eacec9db855ae17e` |
+| Phase 20.1 local candidate | CLOSED / Architect-accepted | PR #43 `d8b4df32f44c9656555cd7a104cf1118ceff5f9d` |
 | Public product | **v1.5.0** | Installed download; Study button = legacy locked quiz until production activation accepted |
 | Learning 19.2B–19.6 | Merged, **unreleased** | Adaptive / practice / sentence / Library-Progress-Settings — see plans below |
 | **18B.9 off-box** | **PAUSED, NOT CLOSED** | Drive NOT CONFIGURED; do not resume without brief |
 | 18B.10B–E | NOT AUTHORIZED | 18B.10A audit accepted / implementation deferred |
-| AI Memory in product | NOT AUTHORIZED | External MCP reader pilot only |
+| AI Memory **in product** | NOT AUTHORIZED | External read-only MCP pilot **is** approved |
 | Taste Skill | NOT AUTHORIZED | [AI-TOOLCHAIN…](plans/AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md) |
 
 ## Proposed v1.6.0 scope (under review)
@@ -39,14 +40,16 @@ Accepted UX direction (spec): [PHASE-19.1…](plans/PHASE-19.1-ux-redesign-spec.
 
 ## Account / sync / ops (stable facts)
 
-- **18C.1 / 18C.2 / 18C.3B CLOSED** (Architect-accepted). Production Cloud Sync enablement remains separately gated.
-- Sync backup timer must stay **disabled** unless Owner-authorized; natural `SKIPPED` ≠ successful restore.
-- Windows installation safety: [ADR-023](decisions/ADR-023-windows-installation-safety.md). Startup `--lock` hotfix still **DEFERRED** (undiagnosed on affected machine).
-- Off-box map (still authoritative while paused): [PHASE-18B.9-offbox-status.md](plans/PHASE-18B.9-offbox-status.md). Historical FAIL evidence: [NEGATIVE_KNOWLEDGE.md](agent_playbook/NEGATIVE_KNOWLEDGE.md).
+- **18C.1 / 18C.2 / 18C.3B CLOSED** (Architect-accepted).
+- **Cloud Sync:** historical pilot observation **ON** (2026-11-24); **not rechecked** 2026-11-27; further activation/timer changes still **Owner-gated**. Do not equate that observation with a current verified reading or with release authorization.
+- Sync-backup timer stays **disabled** unless Owner-authorized; natural `SKIPPED` ≠ successful restore; same-VPS sync backup ≠ off-box recovery.
+- Trial roots (`.local\20d1-candidate\`, `.local\20d2-readiness\`, prior RC AppData) are **not** production data.
+- Windows installation safety: [ADR-023](decisions/ADR-023-windows-installation-safety.md). Startup `--lock` hotfix still **DEFERRED** (undiagnosed).
+- Off-box map (paused): [PHASE-18B.9-offbox-status.md](plans/PHASE-18B.9-offbox-status.md). FAIL/UNSAFE pointers: [NEGATIVE_KNOWLEDGE.md](agent_playbook/NEGATIVE_KNOWLEDGE.md).
 
 ## Architecture phases 1–18B.8 (summary)
 
-Phases **1–14** established scheduler separation, language registry, AI abstraction, pytest, attempts, Mistake Book, SRS v2, planner, StudySession, Home, Library, vocab UUID, model v2. **14.5** project memory. **15–17** enrichment, progress dashboard, Listening foundation + local TTS + AI listening content. **18A–18B.8** account sync foundation through production **monitoring** (Sync OFF). Detail lives in ADRs and archived/completed plans — do not re-copy into HOT docs.
+Phases **1–14** established scheduler separation, language registry, AI abstraction, pytest, attempts, Mistake Book, SRS v2, planner, StudySession, Home, Library, vocab UUID, model v2. **14.5** project memory. **15–17** enrichment, progress dashboard, Listening foundation + local TTS + AI listening content. **18A–18B.8** account sync foundation through production **monitoring**. Detail lives in ADRs and archived/completed plans — do not re-copy into HOT docs.
 
 ## Near-term (directional)
 

@@ -84,3 +84,13 @@ Do not invent measurements. Use **N/A** when unavailable. Distinguish measured m
 - Observed overhead (subjective): bulk `git mv` + stub generation; link hygiene pass required.
 - Context/token telemetry: **N/A**.
 - Distinguishes: MCP failure is measured (error string); token savings **not** claimed from document-volume reduction.
+
+### Knowledge Lifecycle V1 — Architect acceptance / minor closeout
+
+- Architect decision: `APP_KNOWLEDGE_LIFECYCLE_V1_ACCEPTED_WITH_MINOR_CORRECTIONS` (reviewed docs `6419c89acc2e402da042655d90c64e4c0d32aa58`).
+- Agent/model: Cursor Composer agent; **continued** session.
+- MCP: **no retry** of the failing `memory_briefing` / AuthorityTier service. Prior failure preserved above: `Invalid tool arguments: 'advisory_reference' is not a valid AuthorityTier`.
+- Brain engine / permissions: **unchanged**.
+- This closeout: documentation-only (Cloud Sync observation vs verification vs authorization; archive provenance/stub_map; workflow AI Memory wording; recovery boundary pointers).
+- Briefing bytes / token telemetry: **N/A** (MCP not re-invoked).
+- Live Git: review branch on lifecycle closeout after `6419c89…`; RC identity remains `3c116b2497ccb7f61d31dc05852dd12250bfebbf`.
