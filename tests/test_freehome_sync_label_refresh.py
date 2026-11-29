@@ -275,7 +275,7 @@ def test_freehome_study_master_roundtrip_no_stale_root_destroy_or_poller(
     )
 
     class _DummyStudyMaster:
-        def __init__(self, root, on_finished=None):
+        def __init__(self, root, on_finished=None, **_kwargs):
             self.root = root
             self.on_finished = on_finished
 
@@ -338,7 +338,7 @@ def test_start_study_drops_vocab_destroy_refresh(tk_root, monkeypatch):
     )
 
     class _DummyStudyMaster:
-        def __init__(self, root, on_finished=None):
+        def __init__(self, root, on_finished=None, **_kwargs):
             self.root = root
 
     monkeypatch.setattr(

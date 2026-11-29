@@ -131,7 +131,7 @@ def test_cancel_enrollment_then_start_study_stays_unlocked():
     started = {}
 
     class Started:
-        def __init__(self, root, on_finished=None):
+        def __init__(self, root, on_finished=None, **_kwargs):
             self.completed = False
             self.guard = ui_common.ScreenGuard(
                 root,
@@ -189,6 +189,7 @@ def test_child_windows_close_without_completing_when_unlocked():
         app.required = True
         app.load_failed = False
         app._closed = False
+        app._load_generation = 0
         app.session = type("Session", (), {"completed": False, "unavailable": False})()
         app.on_skip = lambda: (_ for _ in ()).throw(AssertionError("skip"))
         app.on_failed = lambda: (_ for _ in ()).throw(AssertionError("failed"))
@@ -214,6 +215,8 @@ def test_study_close_returns_home_without_marking_complete():
     app.vocab_window = None
     app.reading_window = None
     app.listening_window = None
+    app.sentence_window = None
+    app.adaptive_window = None
     app.root = window
     returned = []
     app.on_finished = lambda: returned.append("home")

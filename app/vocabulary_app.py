@@ -7,6 +7,7 @@ from tkinter import messagebox, ttk
 
 import config
 import ui_common
+import ui_foundation
 from progress import Progress
 from text_utils import entry_word, normalize
 from vocabulary_model import entry_alternatives, entry_example, entry_meaning
@@ -22,11 +23,67 @@ from vocabulary_library import (
     build_vocabulary_detail,
     due_status_label,
     filter_vocabulary_items,
-    format_list_subtitle,
+    learning_state_label,
     load_vocabulary_library,
     mastery_rate_label,
 )
+from vocab_identity import entry_id
 from vocab_store import VocabStore
+
+
+def _session_binding_key() -> str:
+    """Stable account binding for stale-callback rejection (guest or user id)."""
+    try:
+        from study_data import is_signed_in
+
+        if is_signed_in():
+            return f"account:{int(config.account_user_id() or 0)}"
+    except Exception:
+        pass
+    return "guest"
+
+
+def resolve_vocab_target(
+    store,
+    *,
+    vocab_id: str,
+    language_code: str,
+    bound_language: str,
+    bound_account: str,
+) -> tuple[int | None, dict | None, str]:
+    """Resolve a mutation target by UUID. Never falls back to a stale store index.
+
+    Returns (index, entry, error_message). error_message is empty on success.
+    """
+    if str(language_code or "").strip().lower() != str(bound_language or "").strip().lower():
+        return None, None, config.ui(
+            "Ngôn ngữ đã đổi. Hãy mở lại từ này.",
+            "The study language changed. Open this word again.",
+        )
+    if _session_binding_key() != str(bound_account or ""):
+        return None, None, config.ui(
+            "Tài khoản đã đổi. Hãy mở lại từ này.",
+            "The account changed. Open this word again.",
+        )
+    target = str(vocab_id or "").strip()
+    if not target:
+        return None, None, config.ui(
+            "Không xác định được từ cần sửa.",
+            "Could not identify the word to update.",
+        )
+    index = store.index_of_id(target) if hasattr(store, "index_of_id") else None
+    if index is None:
+        return None, None, config.ui(
+            "Từ này không còn trong kho.",
+            "This word is no longer in the library.",
+        )
+    entry = store.get(index)
+    if not entry or entry_id(entry) != target:
+        return None, None, config.ui(
+            "Từ này không còn trong kho.",
+            "This word is no longer in the library.",
+        )
+    return index, entry, ""
 
 
 def commit_vocab_edit(
@@ -37,12 +94,27 @@ def commit_vocab_edit(
     meaning: str,
     extra: dict,
     store_index: int | None = None,
+    vocab_id: str | None = None,
+    language_code: str | None = None,
+    bound_language: str | None = None,
+    bound_account: str | None = None,
 ) -> tuple[bool, str]:
     """Persist an add/edit. Failure returns a user message and does not imply close."""
     try:
         if mode == "add":
             ok = bool(store.add(word, meaning, **extra))
         else:
+            if vocab_id:
+                index, _entry, err = resolve_vocab_target(
+                    store,
+                    vocab_id=vocab_id,
+                    language_code=language_code or "",
+                    bound_language=bound_language or language_code or "",
+                    bound_account=bound_account or _session_binding_key(),
+                )
+                if err:
+                    return False, err
+                store_index = index
             ok = bool(store.update(store_index, word, meaning, **extra))
     except Exception:
         return False, config.ui("Không lưu được.", "Could not save.")
@@ -85,14 +157,15 @@ class VocabularyLibraryApp:
 
         self.window.title(
             f"{config.APP_NAME} — "
-            + config.ui("Kho từ", "Vocabulary")
+            + config.ui("Từ", "Words")
             + f" · {config.language_name(self.language_code)}"
         )
         ui_common.apply_theme(window)
+        ui_foundation.paint_root(window)
         try:
             self.window.geometry("640x560")
             self.window.minsize(520, 420)
-            self.window.configure(bg=ui_common.COLOR_BG)
+            self.window.configure(bg=ui_foundation.COLOR_BG)
         except tk.TclError:
             pass
 
@@ -104,8 +177,8 @@ class VocabularyLibraryApp:
         ttk.Label(
             header,
             text=config.ui(
-                f"Kho từ — {config.language_name(self.language_code)}",
-                f"Vocabulary — {config.language_name(self.language_code)}",
+                f"Từ — {config.language_name(self.language_code)}",
+                f"Words — {config.language_name(self.language_code)}",
             ),
             style="Page.TLabel",
         ).pack(side=tk.LEFT)
@@ -121,14 +194,31 @@ class VocabularyLibraryApp:
 
         tools = ttk.Frame(root)
         tools.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(tools, text=config.ui("Tìm:", "Search:")).pack(side=tk.LEFT)
+        search_label = config.ui("Tìm kiếm", "Search")
+        ttk.Label(tools, text=search_label, style="Muted.TLabel").pack(
+            side=tk.TOP, anchor="w"
+        )
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *_: self._apply_filters())
-        search = ttk.Entry(tools, textvariable=self.search_var, font=ui_common.FONT_BODY)
-        search.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
+        search = ttk.Entry(
+            tools,
+            textvariable=self.search_var,
+            font=ui_common.FONT_BODY,
+        )
+        search.pack(side=tk.TOP, fill=tk.X, pady=(2, 6))
+        search.insert(0, "")
+        self._search_entry = search
+        try:
+            # Accessible name for assistive tech / automation.
+            search.configure(style="TEntry")
+            self.window.tk.call("ttk::style", "configure", "TEntry")
+        except tk.TclError:
+            pass
+        filter_row = ttk.Frame(tools)
+        filter_row.pack(fill=tk.X)
         self.filter_var = tk.StringVar()
         filter_box = ttk.Combobox(
-            tools,
+            filter_row,
             textvariable=self.filter_var,
             state="readonly",
             width=18,
@@ -139,7 +229,19 @@ class VocabularyLibraryApp:
 
         list_frame = ttk.Frame(root)
         list_frame.pack(fill=tk.BOTH, expand=True)
-        self.listbox = tk.Listbox(list_frame, font=ui_common.FONT_BODY, activestyle="none")
+        self.listbox = tk.Listbox(
+            list_frame,
+            font=ui_common.FONT_BODY,
+            activestyle="none",
+            bg=ui_foundation.COLOR_CARD,
+            fg=ui_foundation.COLOR_TEXT,
+            selectbackground=ui_foundation.COLOR_SOFT_GREEN,
+            selectforeground=ui_foundation.COLOR_TEXT,
+            highlightthickness=1,
+            highlightbackground=ui_foundation.COLOR_BORDER,
+            relief=tk.FLAT,
+            borderwidth=0,
+        )
         scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.listbox.yview)
         self.listbox.configure(yscrollcommand=scroll.set)
         self.listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -161,8 +263,13 @@ class VocabularyLibraryApp:
         ).pack(side=tk.LEFT)
         ttk.Button(
             footer,
-            text=config.ui("Nghe từ", "Hear the word"),
+            text=config.ui("Nghe", "Hear"),
             command=self._hear_selected,
+        ).pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Button(
+            footer,
+            text=config.ui("Nghe chậm", "Slow"),
+            command=self._hear_selected_slow,
         ).pack(side=tk.LEFT, padx=(8, 0))
         ttk.Button(
             footer, text=config.ui("Đóng", "Close"), command=self.window.destroy
@@ -177,9 +284,10 @@ class VocabularyLibraryApp:
             self.window.after(120, self._add_word_dialog)
 
     def _localize_filter_box(self, box: ttk.Combobox):
+        # FILTER_* keys unchanged; learner copy uses "To review" for due.
         labels = {
             FILTER_ALL: config.ui("Tất cả", "All"),
-            FILTER_DUE: config.ui("Đến hạn", "Due"),
+            FILTER_DUE: config.ui("Cần ôn", "To review"),
             FILTER_NEW: config.ui("Mới", "New"),
             FILTER_ATTENTION: config.ui("Cần chú ý", "Needs attention"),
         }
@@ -214,10 +322,14 @@ class VocabularyLibraryApp:
         )
         self.listbox.delete(0, tk.END)
         for item in self.visible:
-            subtitle = format_list_subtitle(item)
-            self.listbox.insert(
-                tk.END, f"{item.word}  —  {item.prompt}    ({subtitle})"
-            )
+            state = learning_state_label(item)
+            meaning = item.prompt
+            if len(meaning) > 48:
+                meaning = meaning[:45] + "…"
+            word = item.word
+            if len(word) > 28:
+                word = word[:25] + "…"
+            self.listbox.insert(tk.END, f"{word}  —  {meaning}    · {state}")
         total = len(self.items)
         shown = len(self.visible)
         self.count_label.config(
@@ -229,15 +341,15 @@ class VocabularyLibraryApp:
         if total == 0:
             self.empty_label.config(
                 text=config.ui(
-                    "Kho từ đang trống. Hãy thêm từ đầu tiên.",
-                    "This vocabulary list is empty. Add your first word.",
+                    "Chưa có từ nào. Nhấn Thêm từ để bắt đầu.",
+                    "No words yet. Tap Add word to begin.",
                 )
             )
             self.empty_label.pack(anchor="w", pady=(8, 0))
         elif shown == 0:
             self.empty_label.config(
                 text=config.ui(
-                    "Không có từ khớp bộ lọc / tìm kiếm.",
+                    "Không có từ khớp tìm kiếm hoặc bộ lọc này.",
                     "No words match this search or filter.",
                 )
             )
@@ -261,6 +373,14 @@ class VocabularyLibraryApp:
             pass
 
     def _hear_selected(self):
+        self._hear_selected_at_rate(None)
+
+    def _hear_selected_slow(self):
+        from listening_windows_tts import SLOW_RATE
+
+        self._hear_selected_at_rate(SLOW_RATE)
+
+    def _hear_selected_at_rate(self, rate):
         item = self._selected_item()
         if item is None:
             self._audio_feedback(config.ui("Hãy chọn một từ.", "Select a word first."))
@@ -272,6 +392,7 @@ class VocabularyLibraryApp:
         language = self.language_code
         identity = (item.store_index, item.word)
         playing = config.ui("Đang phát…", "Playing…")
+        speak_rate = NORMAL_RATE if rate is None else rate
 
         def scope() -> bool:
             current = self._selected_item()
@@ -298,7 +419,7 @@ class VocabularyLibraryApp:
             self.window,
             text=item.word,
             language_code=language,
-            rate=NORMAL_RATE,
+            rate=speak_rate,
             voice_name=voice_prefs.selected_voice_name(language) or None,
             scope=scope,
             on_error=show_error,
@@ -315,17 +436,31 @@ class VocabularyLibraryApp:
         item = self._selected_item()
         if item is None:
             return
-        self._open_detail(item.store_index)
+        self._open_detail(item.store_index, vocab_id=item.vocab_id)
 
-    def _open_detail(self, store_index: int):
+    def _open_detail(self, store_index: int, vocab_id: str = ""):
         if self.store is None or self.progress is None:
             return
-        entry = self.store.get(store_index)
-        if not entry:
-            return
+        target_id = str(vocab_id or "").strip()
+        entry = None
+        index = store_index
+        if target_id:
+            resolved = self.store.index_of_id(target_id)
+            if resolved is None:
+                return
+            index = resolved
+            entry = self.store.get(index)
+            if not entry or entry_id(entry) != target_id:
+                return
+        else:
+            entry = self.store.get(store_index)
+            if not entry:
+                return
+            target_id = entry_id(entry) or ""
+            index = store_index
         detail = build_vocabulary_detail(
             entry,
-            store_index,
+            index,
             language_code=self.language_code,
             progress_words=self.progress.data.get("words") or {},
             attempts=self.attempts,
@@ -344,6 +479,8 @@ class VocabularyLibraryApp:
             language_code=self.language_code,
             on_changed=self._on_detail_changed,
             enrichment_provider=resolve_production_enrichment_provider(),
+            bound_vocab_id=target_id or detail.vocab_id,
+            bound_account=_session_binding_key(),
         )
 
     def _on_detail_changed(self):
@@ -365,23 +502,26 @@ class VocabularyLibraryApp:
         )
         dialog.resizable(False, False)
         dialog.transient(self.window)
+        try:
+            dialog.configure(bg=ui_foundation.COLOR_BG)
+        except tk.TclError:
+            pass
         frame = ttk.Frame(dialog, padding=16)
         frame.pack()
 
+        # Preserve existing optional values even when More details stays collapsed.
         vars_map = {
             "word": tk.StringVar(value=entry_word(entry) if entry else ""),
             "meaning": tk.StringVar(value=entry_meaning(entry) if entry else ""),
             "alt": tk.StringVar(value=" | ".join(entry_alternatives(entry) if entry else [])),
             "example": tk.StringVar(value=entry_example(entry) if entry else ""),
         }
-        labels = [
-            ("word", config.ui("Từ:", "Word:")),
-            ("meaning", config.ui("Nghĩa:", "Meaning:")),
-            ("alt", config.ui("Cách viết khác (|):", "Other spellings (|):")),
-            ("example", config.ui("Câu ví dụ:", "Example:")),
+        primary = [
+            ("word", config.ui("Từ", "Word")),
+            ("meaning", config.ui("Nghĩa", "Meaning")),
         ]
         entries = {}
-        for row, (key, label) in enumerate(labels):
+        for row, (key, label) in enumerate(primary):
             ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
             ent = ttk.Entry(
                 frame, textvariable=vars_map[key], width=36, font=ui_common.FONT_BODY
@@ -389,14 +529,55 @@ class VocabularyLibraryApp:
             ent.grid(row=row, column=1, sticky="ew", pady=4, padx=(8, 0))
             entries[key] = ent
 
+        more_toggle = ttk.Button(
+            frame,
+            text=config.ui("Thêm chi tiết ▸", "More details ▸"),
+            style="Small.TButton",
+        )
+        more_toggle.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        more_frame = ttk.Frame(frame)
+        more_visible = {"open": False}
+        optional = [
+            ("alt", config.ui("Cách viết khác (|)", "Other spellings (|)")),
+            ("example", config.ui("Câu ví dụ", "Example sentence")),
+        ]
+        for row, (key, label) in enumerate(optional):
+            ttk.Label(more_frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
+            ent = ttk.Entry(
+                more_frame, textvariable=vars_map[key], width=36, font=ui_common.FONT_BODY
+            )
+            ent.grid(row=row, column=1, sticky="ew", pady=4, padx=(8, 0))
+            entries[key] = ent
+
+        def toggle_more():
+            if more_visible["open"]:
+                more_frame.grid_forget()
+                more_toggle.config(
+                    text=config.ui("Thêm chi tiết ▸", "More details ▸")
+                )
+                more_visible["open"] = False
+            else:
+                more_frame.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+                more_toggle.config(
+                    text=config.ui("Ẩn chi tiết ▾", "Hide details ▾")
+                )
+                more_visible["open"] = True
+
+        more_toggle.configure(command=toggle_more)
+        if mode != "add" and (
+            vars_map["alt"].get().strip() or vars_map["example"].get().strip()
+        ):
+            toggle_more()
+
         status = ttk.Label(frame, text="", style="Muted.TLabel")
-        status.grid(row=len(labels), column=0, columnspan=2, sticky="w", pady=(4, 0))
+        status.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         def save():
             word = vars_map["word"].get().strip()
             meaning = vars_map["meaning"].get().strip()
             alt = [a.strip() for a in vars_map["alt"].get().split("|") if a.strip()]
             example = vars_map["example"].get().strip()
+            # Always pass through existing optional fields — collapse must not wipe them.
             extra = {"alternatives": alt, "example": example}
             if not word or not meaning:
                 status.config(
@@ -422,7 +603,7 @@ class VocabularyLibraryApp:
                 self.on_saved()
 
         buttons = ttk.Frame(frame)
-        buttons.grid(row=len(labels) + 1, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        buttons.grid(row=5, column=0, columnspan=2, sticky="e", pady=(12, 0))
         ttk.Button(
             buttons,
             text=config.ui("Lưu", "Save"),
@@ -448,6 +629,8 @@ class WordDetailApp:
         language_code: str,
         on_changed=None,
         enrichment_provider=None,
+        bound_vocab_id: str = "",
+        bound_account: str = "",
     ):
         self.window = window
         self.detail = detail
@@ -459,25 +642,31 @@ class WordDetailApp:
         self.enrichment_provider = enrichment_provider
         self._enriching = False
         self._enrich_button = None
+        self._bound_vocab_id = str(
+            bound_vocab_id or getattr(detail, "vocab_id", "") or ""
+        ).strip()
+        self._bound_language = str(language_code or "").strip().lower()
+        self._bound_account = str(bound_account or _session_binding_key())
 
         self.window.title(f"{config.APP_NAME} — {detail.word}")
         ui_common.apply_theme(window)
+        ui_foundation.paint_root(window)
         try:
             self.window.geometry("520x560")
             self.window.minsize(420, 400)
-            self.window.configure(bg=ui_common.COLOR_BG)
+            self.window.configure(bg=ui_foundation.COLOR_BG)
         except tk.TclError:
             pass
 
         self._build_body()
 
-    def _speak(self, text: str):
+    def _speak(self, text: str, *, slow: bool = False):
         spoken = str(text or "").strip()
         if not spoken:
             return
         from speech_player import play_async
         import voice_prefs
-        from listening_windows_tts import NORMAL_RATE
+        from listening_windows_tts import NORMAL_RATE, SLOW_RATE
 
         language = self.language_code
         detail_word = self.detail.word
@@ -489,7 +678,7 @@ class WordDetailApp:
             self.window,
             text=spoken,
             language_code=language,
-            rate=NORMAL_RATE,
+            rate=SLOW_RATE if slow else NORMAL_RATE,
             voice_name=voice_prefs.selected_voice_name(language) or None,
             scope=scope,
             on_error=lambda error: self._audio_note(str(error)),
@@ -522,9 +711,14 @@ class WordDetailApp:
         audio_row.pack(anchor="w", pady=(6, 0))
         ttk.Button(
             audio_row,
-            text=config.ui("Nghe từ", "Hear the word"),
+            text=config.ui("Nghe", "Hear"),
             command=lambda: self._speak(detail.word),
         ).pack(side=tk.LEFT)
+        ttk.Button(
+            audio_row,
+            text=config.ui("Nghe chậm", "Slow"),
+            command=lambda: self._speak(detail.word, slow=True),
+        ).pack(side=tk.LEFT, padx=(8, 0))
         example_text = ""
         detail_examples = getattr(detail, "examples", ()) or ()
         if detail_examples:
@@ -707,15 +901,35 @@ class WordDetailApp:
             )
         return lines
 
+    def _resolve_bound_entry(self):
+        return resolve_vocab_target(
+            self.store,
+            vocab_id=self._bound_vocab_id,
+            language_code=self.language_code,
+            bound_language=self._bound_language,
+            bound_account=self._bound_account,
+        )
+
+    def _binding_still_current(self) -> bool:
+        if str(self.language_code or "").strip().lower() != self._bound_language:
+            return False
+        return _session_binding_key() == self._bound_account
+
     def _practice(self):
         from quiz_app import VocabQuizApp
 
-        entry = self.store.get(self.detail.store_index)
-        if not entry:
+        index, entry, err = self._resolve_bound_entry()
+        if err or entry is None:
+            if err:
+                messagebox.showinfo(config.APP_NAME, err, parent=self.window)
             return
-        if self.practice_window is not None and self.practice_window.winfo_exists():
-            self.practice_window.lift()
-            return
+        if self.practice_window is not None:
+            try:
+                if self.practice_window.winfo_exists():
+                    self.practice_window.lift()
+                    return
+            except tk.TclError:
+                pass
         from study_data import open_study_data
 
         bundle = open_study_data(self.language_code)
@@ -737,6 +951,12 @@ class WordDetailApp:
 
     def _on_practice_closed(self):
         self.practice_window = None
+        if not self._binding_still_current():
+            try:
+                self.window.destroy()
+            except tk.TclError:
+                pass
+            return
         if callable(self.on_changed):
             self.on_changed()
         self._refresh_from_disk()
@@ -745,41 +965,28 @@ class WordDetailApp:
         from study_data import open_study_data
         from mistake_book import summarize_mistakes
 
+        if not self._binding_still_current():
+            self.window.destroy()
+            return
         bundle = open_study_data(self.language_code)
         store = bundle.vocab
         progress = bundle.progress
         attempts = bundle.attempts.load_attempts()
         summaries = summarize_mistakes(attempts, language_code=self.language_code)
-        from vocab_identity import entry_id
-
-        target_id = str(getattr(self.detail, "vocab_id", "") or "")
-        key = normalize(self.detail.word)
-        matched_index = None
-        matched_entry = None
-        if target_id:
-            for index, entry in enumerate(store.all()):
-                if entry_id(entry) == target_id:
-                    matched_index = index
-                    matched_entry = entry
-                    break
-        if matched_entry is None:
-            candidate = store.get(self.detail.store_index)
-            if candidate is not None and normalize(entry_word(candidate)) == key:
-                matched_index = self.detail.store_index
-                matched_entry = candidate
-            else:
-                for index, entry in enumerate(store.all()):
-                    if normalize(entry_word(entry)) == key:
-                        matched_index = index
-                        matched_entry = entry
-                        break
-        if matched_entry is None:
+        index, matched_entry, err = resolve_vocab_target(
+            store,
+            vocab_id=self._bound_vocab_id,
+            language_code=self.language_code,
+            bound_language=self._bound_language,
+            bound_account=self._bound_account,
+        )
+        if err or matched_entry is None:
             self.window.destroy()
             return
         self.store = store
         self.detail = build_vocabulary_detail(
             matched_entry,
-            matched_index,
+            index,
             language_code=self.language_code,
             progress_words=progress.data.get("words") or {},
             attempts=attempts,
@@ -789,10 +996,11 @@ class WordDetailApp:
 
     def _enrich(self, draft=None):
         """Request AI draft (async) then open Phase 15B review dialog."""
-        entry = self.store.get(self.detail.store_index)
-        if not entry:
+        index, entry, err = self._resolve_bound_entry()
+        if err or entry is None:
+            if err:
+                messagebox.showinfo(config.APP_NAME, err, parent=self.window)
             return
-        from vocab_identity import entry_id
         from vocabulary_enrichment import EnrichmentRequest, VocabularyEnrichmentService
         from vocabulary_model import entry_part_of_speech
 
@@ -803,8 +1011,11 @@ class WordDetailApp:
         if self.enrichment_provider is None or self._enriching:
             return
 
+        request_vocab_id = self._bound_vocab_id
+        request_language = self._bound_language
+        request_account = self._bound_account
         request = EnrichmentRequest(
-            vocab_id=str(entry_id(entry) or self.detail.vocab_id or ""),
+            vocab_id=request_vocab_id,
             word=str(entry.get("word") or ""),
             meaning=entry_meaning(entry),
             study_language=self.language_code,
@@ -826,6 +1037,17 @@ class WordDetailApp:
                     self._enrich_button.state(["!disabled"])
                 except tk.TclError:
                     pass
+            # Stale enrichment callback — account/language/UUID must still match.
+            if (
+                self._bound_vocab_id != request_vocab_id
+                or self._bound_language != request_language
+                or self._bound_account != request_account
+                or not self._binding_still_current()
+            ):
+                return
+            index_now, current, err_now = self._resolve_bound_entry()
+            if err_now or current is None:
+                return
             if not result_draft.has_suggestions():
                 messagebox.showinfo(
                     config.ui("Làm giàu từ", "Enrichment"),
@@ -835,7 +1057,6 @@ class WordDetailApp:
                     ),
                 )
                 return
-            current = self.store.get(self.detail.store_index) or entry
             self._open_enrichment_review(current, result_draft)
 
         def on_error(error):
@@ -845,7 +1066,9 @@ class WordDetailApp:
                     self._enrich_button.state(["!disabled"])
                 except tk.TclError:
                     pass
-            message = str(error) if str(error) else config.ui(
+            if not self._binding_still_current():
+                return
+            message = config.ui(
                 "Không làm giàu được từ này.",
                 "Couldn't enrich this word.",
             )
@@ -860,14 +1083,27 @@ class WordDetailApp:
         from enrichment_review_app import open_enrichment_review
         from vocabulary_enrichment import apply_enrichment
 
+        apply_vocab_id = self._bound_vocab_id
+        apply_language = self._bound_language
+        apply_account = self._bound_account
+
         def on_apply(selection):
-            current = self.store.get(self.detail.store_index)
-            if not current:
+            if (
+                self._bound_vocab_id != apply_vocab_id
+                or self._bound_language != apply_language
+                or self._bound_account != apply_account
+                or not self._binding_still_current()
+            ):
+                return
+            index, current, err = self._resolve_bound_entry()
+            if err or current is None:
+                if err:
+                    messagebox.showinfo(config.APP_NAME, err, parent=self.window)
                 return
             updates = apply_enrichment(current, draft, selection)
             if updates:
                 ok = self.store.update(
-                    self.detail.store_index,
+                    index,
                     str(current.get("word") or ""),
                     entry_meaning(current),
                     **updates,
@@ -883,8 +1119,10 @@ class WordDetailApp:
         )
 
     def _edit(self):
-        entry = self.store.get(self.detail.store_index)
-        if not entry:
+        index, entry, err = self._resolve_bound_entry()
+        if err or entry is None:
+            if err:
+                messagebox.showinfo(config.APP_NAME, err, parent=self.window)
             return
         dialog = tk.Toplevel(self.window)
         dialog.title(config.ui("Sửa từ", "Edit word"))
@@ -912,6 +1150,7 @@ class WordDetailApp:
             )
         status = ttk.Label(frame, text="", style="Muted.TLabel")
         status.grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        edit_vocab_id = self._bound_vocab_id
 
         def save():
             word = vars_map["word"].get().strip()
@@ -931,7 +1170,10 @@ class WordDetailApp:
                 word=word,
                 meaning=meaning,
                 extra={"alternatives": alt, "example": example},
-                store_index=self.detail.store_index,
+                vocab_id=edit_vocab_id,
+                language_code=self.language_code,
+                bound_language=self._bound_language,
+                bound_account=self._bound_account,
             )
             if not ok:
                 status.config(text=message)
@@ -954,21 +1196,29 @@ class WordDetailApp:
         ).pack(side=tk.LEFT)
 
     def _delete(self):
-        entry = self.store.get(self.detail.store_index)
-        if not entry:
+        index, entry, err = self._resolve_bound_entry()
+        if err or entry is None:
+            if err:
+                messagebox.showinfo(config.APP_NAME, err, parent=self.window)
             return
         if not messagebox.askyesno(
             config.ui("Xóa từ", "Delete word"),
             config.ui(
                 f"Xóa “{self.detail.word} — {self.detail.prompt}”?\n"
-                "Lịch sử học / attempts vẫn giữ lại.",
+                "Lịch sử học vẫn được giữ lại.",
                 f"Delete “{self.detail.word} — {self.detail.prompt}”?\n"
-                "Learning history / attempts are kept.",
+                "Learning history is kept.",
             ),
             parent=self.window,
         ):
             return
-        self.store.delete(self.detail.store_index)
+        # Re-resolve immediately before delete — list may have reordered.
+        index, entry, err = self._resolve_bound_entry()
+        if err or entry is None or index is None:
+            if err:
+                messagebox.showinfo(config.APP_NAME, err, parent=self.window)
+            return
+        self.store.delete(index)
         if callable(self.on_changed):
             self.on_changed()
         self.window.destroy()

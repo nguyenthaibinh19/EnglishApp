@@ -387,16 +387,20 @@ def attempt_status_label(attempt: LearningAttempt) -> str:
     return config.ui("Sai", "Wrong")
 
 
-def format_list_subtitle(item: VocabularyListItem) -> str:
+def learning_state_label(item: VocabularyListItem) -> str:
+    """Quiet list label. Does not recreate SRS classification in the widget."""
     import config
 
-    parts = []
-    if item.is_new:
-        parts.append(config.ui("mới", "new"))
-    else:
-        parts.append(config.ui(f"chuỗi {item.streak}", f"streak {item.streak}"))
-        if item.is_due:
-            parts.append(config.ui("đến hạn", "due"))
+    # One calm label; prefer actionable attention over new/due.
     if item.needs_attention:
-        parts.append(config.ui("cần chú ý", "needs attention"))
-    return " · ".join(parts)
+        return config.ui("Cần chú ý", "Needs attention")
+    if item.is_new:
+        return config.ui("Mới", "New")
+    if item.is_due:
+        return config.ui("Cần ôn", "To review")
+    return config.ui("Đang học", "Learning")
+
+
+def format_list_subtitle(item: VocabularyListItem) -> str:
+    """Backward-compatible subtitle; prefer learning_state_label for list rows."""
+    return learning_state_label(item)

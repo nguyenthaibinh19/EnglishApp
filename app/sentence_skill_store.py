@@ -121,8 +121,17 @@ def _resolved_under_root(path: str, root: str) -> bool:
 class SentenceSkillStore:
     """One append-only file for one guest language or one account."""
 
-    def __init__(self, db_path: str, *, data_root: str, owner_scope: str, study_language: str = ""):
+    def __init__(
+        self,
+        db_path: str,
+        *,
+        data_root: str,
+        owner_scope: str,
+        study_language: str = "",
+        readonly: bool = False,
+    ):
         self._connection = None
+        self.readonly = bool(readonly)
         scope = str(owner_scope or "").strip().lower()
         if scope not in ("guest", "account"):
             raise SentenceSkillStoreError("sentence skill owner is not guest or account")
@@ -149,10 +158,20 @@ class SentenceSkillStore:
             if not self.study_language or not is_supported_language(self.study_language):
                 raise SentenceSkillStoreError("guest sentence skill store needs a supported study language")
         try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            self._connection = sqlite3.connect(path, check_same_thread=False)
-            self._connection.row_factory = sqlite3.Row
-            self._prepare()
+            if self.readonly:
+                if not os.path.isfile(path):
+                    raise SentenceSkillStoreError("sentence skill store is missing")
+                uri = f"file:{path.replace(os.sep, '/')}?mode=ro"
+                self._connection = sqlite3.connect(
+                    uri, uri=True, check_same_thread=False
+                )
+                self._connection.row_factory = sqlite3.Row
+                self._prepare_readonly()
+            else:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                self._connection = sqlite3.connect(path, check_same_thread=False)
+                self._connection.row_factory = sqlite3.Row
+                self._prepare()
         except SentenceSkillStoreError:
             self._close_quietly()
             raise
@@ -177,6 +196,8 @@ class SentenceSkillStore:
     def append(self, record: SentenceSkillRecord) -> SentenceSkillRecord:
         """Insert one skill event. Same submission_id returns the stored row (idempotent)."""
         self._require_open()
+        if self.readonly:
+            raise SentenceSkillStoreError("sentence skill store is read-only")
         try:
             validate_sentence_skill_record(record.as_dict())
         except SentenceSkillRecordError as error:
@@ -259,6 +280,22 @@ class SentenceSkillStore:
             connection.close()
         except sqlite3.Error:
             pass
+
+    def _prepare_readonly(self) -> None:
+        """Validate an existing store for reads. No schema writes or migrations."""
+        try:
+            current = self._connection.execute(
+                "SELECT value FROM meta WHERE key = 'schema_version'"
+            ).fetchone()
+            if current is None or int(current[0]) != SCHEMA_VERSION:
+                raise SentenceSkillStoreError("sentence skill store version is not supported")
+            self._connection.execute(
+                "SELECT 1 FROM sentence_skill_records LIMIT 1"
+            ).fetchone()
+        except SentenceSkillStoreError:
+            raise
+        except (sqlite3.Error, TypeError, ValueError) as error:
+            raise SentenceSkillStoreError("sentence skill store was not opened") from error
 
     def _prepare(self) -> None:
         try:
@@ -357,21 +394,50 @@ class SentenceSkillStore:
         return found
 
 
-def open_guest_sentence_skill_store(data_root: str, study_language: str) -> SentenceSkillStore:
+def resolve_sentence_skill_db_path(
+    data_root: str,
+    *,
+    signed_in: bool,
+    user_id: int = 0,
+    study_language: str = "",
+) -> str:
+    """Expected sentence skill DB path for one captured identity. Does not create files."""
+    root = normalize_fs_path(data_root)
+    if not root:
+        raise SentenceSkillStoreError("sentence skill store needs an explicit directory")
+    if signed_in:
+        return os.path.join(root, "accounts", str(int(user_id)), SENTENCE_SKILL_DB_FILE)
+    code = str(study_language or "").strip().lower()
+    return os.path.join(root, "languages", code, SENTENCE_SKILL_DB_FILE)
+
+
+def open_guest_sentence_skill_store(
+    data_root: str, study_language: str, *, readonly: bool = False
+) -> SentenceSkillStore:
     code = str(study_language or "").strip().lower()
     if not str(data_root or "").strip():
         raise SentenceSkillStoreError("sentence skill store needs an explicit directory")
     root = normalize_fs_path(data_root)
-    path = os.path.join(root, "languages", code, SENTENCE_SKILL_DB_FILE)
-    return SentenceSkillStore(path, data_root=root, owner_scope="guest", study_language=code)
+    path = resolve_sentence_skill_db_path(
+        root, signed_in=False, study_language=code
+    )
+    return SentenceSkillStore(
+        path, data_root=root, owner_scope="guest", study_language=code, readonly=readonly
+    )
 
 
-def open_account_sentence_skill_store(data_root: str, user_id: int) -> SentenceSkillStore:
+def open_account_sentence_skill_store(
+    data_root: str, user_id: int, *, readonly: bool = False
+) -> SentenceSkillStore:
     if not str(data_root or "").strip():
         raise SentenceSkillStoreError("sentence skill store needs an explicit directory")
     root = normalize_fs_path(data_root)
-    path = os.path.join(root, "accounts", str(int(user_id)), SENTENCE_SKILL_DB_FILE)
-    return SentenceSkillStore(path, data_root=root, owner_scope="account")
+    path = resolve_sentence_skill_db_path(
+        root, signed_in=True, user_id=int(user_id)
+    )
+    return SentenceSkillStore(
+        path, data_root=root, owner_scope="account", readonly=readonly
+    )
 
 
 def _values(record: SentenceSkillRecord, owner_scope: str) -> tuple:

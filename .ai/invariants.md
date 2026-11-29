@@ -87,6 +87,18 @@ Near answers and hint-assisted exact answers are **non-mastered**. Do not casual
 - Activation matches Adaptive Study opt-in (`LG_ADAPTIVE_STUDY=1` + isolated `LG_DATA_DIR`). Not on the installed Study button. Not under locked ScreenGuard sessions. Not in frozen installs as a production path.
 - Only Dutch A1 ships a curated pack in 19.5A/B; do not claim complete multilingual grammar coverage or expert linguistic validation.
 
+## Library / Progress / Settings presentation (19.6)
+
+- Words / You / Settings are presentation over existing stores — not a new learning engine. Do not recalculate SRS or mastery in widgets.
+- Due reviews (`FILTER_DUE` / To review) must not be conflated with Mistake Book attention.
+- FreeHome library reuse: switching study language must destroy the previous library window; never lift or edit another language’s vocabulary.
+- Account switch must close library, word detail, progress, settings, and conflict windows; do not start a second sync-status poller.
+- Progress / You rendering must not create vocabulary attempt, SRS, or outbox learning events. Explicit Practice these words and Add/Edit keep existing authorized write paths.
+- Word Detail mutations must resolve by captured vocabulary UUID under the original account/language binding. Do not mutate a different word at a stale store index after reorder, delete, or sync refresh. Reject stale enrichment callbacks.
+- Sentence-practice summary reuses the Adaptive Study activation guard. It is read-only and device-local. Do not fabricate grammar mastery. Do not open production/RC AppData roots. Do not create a sentence-skill database merely to render emptiness. Do not expose exception text or filesystem paths to learners.
+- Guest Import consent binds to the approved account and language. Invalidate on account/language change and Home→Study. Revalidate before grant/import. Never auto-import.
+- Settings must not invent preference keys, fabricate Synced status, or cloud-sync practice/sentence history. Show conflict / guest-import actions only when eligible. Never show emergency codes in titles, logs, or screenshots.
+
 ## Adaptive Study integration (19.4C)
 
 - Adaptive Study requires `LG_ADAPTIVE_STUDY=1` and a validated isolated `LG_DATA_DIR`. Source alone is not enough. Locked ScreenGuard sessions and frozen installs keep `VocabQuizApp`.

@@ -52,9 +52,16 @@ def preview_guest_vocabulary(language_code: str, data_root: str = None) -> dict:
 class LegacyImportApp:
     def __init__(self, window: tk.Misc, language_code: str = None, on_done=None):
         self.window = window
-        self.language_code = language_code or config.active_code()
+        self.language_code = str(language_code or config.active_code() or "").strip().lower()
         self.on_done = on_done
         self.consent_var = tk.BooleanVar(value=False)
+        from study_data import is_signed_in
+
+        # Consent is bound to the account + language approved when this dialog opened.
+        self._bound_user_id = int(config.account_user_id() or 0) if is_signed_in() else 0
+        self._bound_signed_in = bool(is_signed_in())
+        self._bound_language = self.language_code
+        self._invalidated = False
         self.window.title(
             config.APP_NAME + " — " + config.ui("Nhập dữ liệu khách", "Import guest data")
         )
@@ -139,6 +146,42 @@ class LegacyImportApp:
             command=self._import,
         ).pack(side=tk.RIGHT, padx=(0, 8))
 
+    def invalidate(self, reason: str = ""):
+        """Close after account/language change — consent no longer applies."""
+        self._invalidated = True
+        try:
+            if self.window.winfo_exists():
+                self.window.destroy()
+        except tk.TclError:
+            pass
+
+    def _destination_still_valid(self) -> bool:
+        from study_data import is_signed_in
+
+        if self._invalidated:
+            return False
+        if not self._bound_signed_in or not is_signed_in():
+            return False
+        if int(config.account_user_id() or 0) != int(self._bound_user_id):
+            return False
+        if str(self.language_code or "").strip().lower() != self._bound_language:
+            return False
+        return True
+
+    def _reject_stale_destination(self) -> bool:
+        if self._destination_still_valid():
+            return False
+        messagebox.showerror(
+            config.APP_NAME,
+            config.ui(
+                "Tài khoản hoặc ngôn ngữ đã đổi. Hãy mở lại nhập dữ liệu khách.",
+                "The account or language changed. Open guest import again.",
+            ),
+            parent=self.window,
+        )
+        self.invalidate()
+        return True
+
     def _import(self):
         if not self.consent_var.get():
             messagebox.showwarning(
@@ -146,6 +189,8 @@ class LegacyImportApp:
                 config.ui("Cần đánh dấu đồng ý trước.", "Consent is required first."),
                 parent=self.window,
             )
+            return
+        if self._reject_stale_destination():
             return
         from study_data import active_account_store, is_signed_in
 
@@ -160,11 +205,15 @@ class LegacyImportApp:
         if store is None:
             messagebox.showerror(config.APP_NAME, "No account store.", parent=self.window)
             return
+        if self._reject_stale_destination():
+            return
         store.grant_legacy_consent(
             self.language_code,
             "guest",
             note="explicit-gui-consent",
         )
+        if self._reject_stale_destination():
+            return
         result = store.import_guest_vocabulary(
             self.language_code,
             self.preview["entries"],
@@ -199,6 +248,8 @@ class LegacyImportApp:
                 parent=self.window,
             )
             return
+        if self._reject_stale_destination():
+            return
         from study_data import active_account_store, is_signed_in
 
         if not is_signed_in():
@@ -211,6 +262,8 @@ class LegacyImportApp:
         store = active_account_store()
         if store is None:
             messagebox.showerror(config.APP_NAME, "No account store.", parent=self.window)
+            return
+        if self._reject_stale_destination():
             return
         path = self.preview["attempts_path"]
         if not os.path.isfile(path):
@@ -334,5 +387,6 @@ def _prompt_overlap_choice(parent: tk.Misc):
 def open_legacy_import(parent: tk.Misc, language_code: str = None, on_done=None):
     window = tk.Toplevel(parent)
     ui_common.own_toplevel(window, parent)
-    LegacyImportApp(window, language_code=language_code, on_done=on_done)
+    app = LegacyImportApp(window, language_code=language_code, on_done=on_done)
+    window._legacy_import_app = app  # noqa: SLF001 — ownership hook for FreeHome
     return window

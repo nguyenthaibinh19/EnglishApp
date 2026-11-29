@@ -184,7 +184,7 @@ def test_study_card_waits_and_records_once(tmp_path, monkeypatch):
         seen = {}
 
         class Sentinel:
-            def __init__(self, root, on_finished=None):
+            def __init__(self, root, on_finished=None, **_kwargs):
                 seen["callback"] = on_finished
 
         home._study_master_class = lambda: Sentinel

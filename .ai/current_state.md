@@ -2,9 +2,11 @@
 
 > First file a new agent should read. Keep this concise and update when phases complete.
 
-## Latest verified coordination checkpoint — 2026-11-28
+## Latest verified coordination checkpoint — 2026-11-29
 
-**Current priority:** **Phase 19.6 Library, Progress and Settings** — pending a separate Architect brief. Do not start it from this checkpoint.
+**Current priority:** **Production Integration and Release Candidate preparation** — pending a separate Architect brief.
+
+**Phase 19.6 Library, Progress and Settings is closed.** Tag `APP_19D6_CLOSED_LIBRARY_PROGRESS_SETTINGS`. Merged, unreleased development functionality. Notes: [PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md). Evidence: `D:\EnglishApp\.local\19d6-preview\`. Not in the installed v1.5.0 download.
 
 **Phase 19.5B Structured AI Feedback and Sentence Skill is closed.** Tag `APP_19D5B_CLOSED_STRUCTURED_FEEDBACK_SENTENCE_SKILL`. Merge PR [#41](https://github.com/nguyenthaibinh19/EnglishApp/pull/41) at `98cf2191a9ebbb0d6f513c14cbaedf898fefdd48`. Merged, unreleased development functionality. ADR-027 Accepted. Requires `LG_ADAPTIVE_STUDY=1` and a validated isolated `LG_DATA_DIR`. Notes: [PHASE-19.5B-structured-feedback-sentence-skill.md](plans/PHASE-19.5B-structured-feedback-sentence-skill.md). Not in the installed v1.5.0 download.
 
@@ -18,9 +20,9 @@
 
 **Phase 19.3 is closed and merged.** PR [#32](https://github.com/nguyenthaibinh19/EnglishApp/pull/32), merge `7aedf7a423d2ef244ce37b5d3f348c7f75ed0241`. Notes: [PHASE-19.3-multilingual-audio.md](plans/PHASE-19.3-multilingual-audio.md) and [ADR-016](decisions/ADR-016-listening-local-tts.md).
 
-**Public release:** v1.5.0 remains the installed download, built from `154bf03c6856667cf1322cfe4e6f31996e05e09f`. Release checkpoint **978 passed, 24 skipped, 0 failed**. Phase 19.2B–19.5B work is source-merged and is not in that download.
+**Public release:** v1.5.0 remains the installed download, built from `154bf03c6856667cf1322cfe4e6f31996e05e09f`. Release checkpoint **978 passed, 24 skipped, 0 failed**. Phase 19.2B–19.6 work is source-merged and is not in that download.
 
-**Next review action:** Wait for the Phase 19.6 Architect brief. Do not expose Adaptive Study or Sentence Practice on the installed Study button.
+**Next review action:** Wait for the Production Integration / RC Architect brief. Do not expose Adaptive Study or Sentence Practice on the installed Study button. Do not rebuild the EXE without a release brief.
 
 **18B.9 PAUSED, NOT CLOSED.** 18B.10A remains **AUDIT ACCEPTED, IMPLEMENTATION DEFERRED**. 18B.10B–E remain **NOT AUTHORIZED**. Google Drive remains **NOT CONFIGURED**. `C-APP-AI-001` v0.2.0 is accepted. `LocalAIProvider` is **NOT AUTHORIZED**. The website is not deployed.
 

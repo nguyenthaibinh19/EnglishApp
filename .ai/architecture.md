@@ -59,20 +59,31 @@ Do not conflate “due now” with “requeued later in this session”. See [AD
 - Plans are **not** persisted.
 - Must never present future-review fallback as “due”. See [ADR-007](decisions/ADR-007-daily-study-planner.md).
 
-## Learning Progress Dashboard
+## Learning Progress Dashboard / You (Phase 19.6)
 
 ```text
 VocabStore + Progress + AttemptHistory + MistakeBook
         ↓
 LearningProgressSnapshot (derived, not persisted)
         ↓
-ProgressViewModel → ProgressApp
+ProgressViewModel → ProgressApp (You)
+        ↓ optional env-gated
+SentencePracticeSummaryView ← SentenceSkillRecord (device-local, read-only)
 ```
 
-- Read-only analytics for one study language (counts, mastery-quality **attempts**, 7-day activity).
+- Read-only analytics for one study language (practiced/new headline, 7-day activity, recent independent answers).
+- Words to practice uses Mistake Book attention (not due reviews); Practice these words reuses the existing unlocked quiz path.
+- Optional sentence summary reuses `adaptive_unlocked_allowed`, opens an existing skill DB read-only only, and never creates files for emptiness.
 - Reuses DailyStudy / SRS / MistakeBook helpers — UI must not redefine them.
 - Overview **Needs attention** = current actionable vocab only (orphans excluded from that count).
-- See [ADR-014](decisions/ADR-014-learning-progress-dashboard.md).
+- See [ADR-014](decisions/ADR-014-learning-progress-dashboard.md) and [PHASE-19.6-library-progress-settings.md](plans/PHASE-19.6-library-progress-settings.md).
+
+## Vocabulary Library / Words (Phase 19.6)
+
+- FreeHome Words opens `VocabularyLibraryApp` for the active account/language.
+- Language change must destroy and reopen the library — never lift another language’s window.
+- List rows use `learning_state_label`; `FILTER_*` keys stay `all` / `due` / `new` / `attention` (due copy: To review).
+- Add Word collapses optional fields; edit/delete/enrichment resolve by captured UUID (`resolve_vocab_target`) and reject stale account/language bindings — never fall back to a prior store index.
 
 ## StudySession
 

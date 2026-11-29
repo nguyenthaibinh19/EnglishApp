@@ -292,7 +292,7 @@ def test_completion_sentence_progress_and_keys(tmp_path, monkeypatch):
         seen_home = {}
 
         class Sentinel:
-            def __init__(self, root, on_finished=None):
+            def __init__(self, root, on_finished=None, **_kwargs):
                 seen_home["callback"] = on_finished
 
         home._study_master_class = lambda: Sentinel

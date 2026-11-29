@@ -23,6 +23,7 @@ from vocabulary_library import (
     due_status_label,
     filter_vocabulary_items,
     format_list_subtitle,
+    learning_state_label,
     load_vocabulary_library,
     mastery_rate_label,
     recent_attempts_for_word,
@@ -362,8 +363,9 @@ def test_presentation_helpers(monkeypatch):
         now=NOW,
     )[0]
     subtitle = format_list_subtitle(item)
-    assert "new" in subtitle
-    assert "needs attention" in subtitle
+    # Phase 19.6: one quiet label; attention wins over new.
+    assert subtitle == "Needs attention"
+    assert learning_state_label(item) == subtitle
 
 
 def test_store_index_preserved_for_safe_edit(tmp_path):

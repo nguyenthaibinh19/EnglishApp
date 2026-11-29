@@ -77,4 +77,4 @@ Restart: conjugation miss → reopen selects `word_bank` / `nl-a1-family-lezen-b
 
 ## Next product priority
 
-Phase 19.6 Library, Progress and Settings — pending a separate Architect brief.
+Phase 19.6 Library, Progress and Settings — see [PHASE-19.6-library-progress-settings.md](PHASE-19.6-library-progress-settings.md).
