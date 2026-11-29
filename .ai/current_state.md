@@ -4,9 +4,9 @@
 
 ## Latest verified coordination checkpoint — 2026-11-29
 
-**Current priority:** **Phase 20.2 Integrated RC** on `phase20.2/production-readiness`. Tag `APP_20D2_INTEGRATED_RC_READY_FOR_REVIEW`. Notes: [PHASE-20.2-production-readiness.md](plans/PHASE-20.2-production-readiness.md). Isolated RC + fixtures: `D:\EnglishApp\.local\20d2-readiness\rc\`. **Do not merge** before Architect review. No live production AppData activation. No live AI calls. No public release.
+**Current priority:** **Phase 20.2 closed** — tag `APP_20D2_CLOSED_INTEGRATED_RC`. Notes: [PHASE-20.2-production-readiness.md](plans/PHASE-20.2-production-readiness.md). Next: [PHASE-20.3-production-activation-checklist.md](plans/PHASE-20.3-production-activation-checklist.md) (checklist only; no live activation). Isolated RC artifacts: `D:\EnglishApp\.local\20d2-readiness\rc\`. No live production AppData activation. No live AI calls. No public release from this phase.
 
-**Phase 20.1 is closed and Architect-accepted.** Tags `APP_20D1_CLOSED_INTEGRATED_LOCAL_CANDIDATE` / `APP_20D1_ARCHITECT_ACCEPTED_CLOSED`. PR [#43](https://github.com/nguyenthaibinh19/EnglishApp/pull/43) merge `d8b4df32f44c9656555cd7a104cf1118ceff5f9d`. Owner-reviewed EXE `2e5593d`; closeout safety EXE `f7f397a`. Artifacts: `D:\EnglishApp\.local\20d1-candidate\`.
+**Phase 20.1 is closed and Architect-accepted.** Tags `APP_20D1_CLOSED_INTEGRATED_LOCAL_CANDIDATE` / `APP_20D1_ARCHITECT_ACCEPTED_CLOSED`. PR [#43](https://github.com/nguyenthaibinh19/EnglishApp/pull/43) merge `d8b4df32f44c9656555cd7a104cf1118ceff5f9d`. Owner-reviewed EXE `2e5593d`; closeout safety EXE `f7f397a`. Artifacts: `D:\EnglishApp\.local\20d1-candidate\` (preserved; not overwritten by 20.2).
 
 **AI Memory:** external read-only MCP pilot accepted (`APP_AI_MEMORY_CURSOR_CONNECTION_VERIFIED`). Does **not** authorize installing AI Memory inside LangStudyGuard, capture hooks, or permission changes. Memory tip may lag live Git — verify revisions on disk.
 
@@ -26,7 +26,7 @@
 
 **Public release:** v1.5.0 remains the installed download, built from `154bf03c6856667cf1322cfe4e6f31996e05e09f`. Release checkpoint **978 passed, 24 skipped, 0 failed**. Phase 19.2B–19.6 work is source-merged and is not in that download.
 
-**Next review action:** Architect reviews the Phase 20.2 integrated RC branch and isolated EXE under `.local\20d2-readiness\rc\`. Installed v1.5.0 Study button stays legacy locked quiz. Do not publish a public release, replace the production EXE, activate production AppData adaptive, or enable live AI from this phase.
+**Next review action:** Follow Phase 20.3 activation checklist only after a new Architect brief. Installed v1.5.0 Study button stays legacy locked quiz. Do not publish a public release, replace the production EXE, activate production AppData adaptive, or enable live AI without that brief.
 
 **18B.9 PAUSED, NOT CLOSED.** 18B.10A remains **AUDIT ACCEPTED, IMPLEMENTATION DEFERRED**. 18B.10B–E remain **NOT AUTHORIZED**. Google Drive remains **NOT CONFIGURED**. `C-APP-AI-001` v0.2.0 is accepted. `LocalAIProvider` is **NOT AUTHORIZED**. The website is not deployed.
 
