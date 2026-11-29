@@ -1,0 +1,124 @@
+# Knowledge lifecycle — EnglishApp `.ai/` (V1)
+
+Owner-approved documentation lifecycle for reducing startup context while preserving decisions, restrictions, and historical evidence.
+
+**Authority:** Archiving changes **retrieval placement**, not decision authority. Git + accepted ADRs/invariants + tests/code remain canonical. Personal AI Brain MCP is reference only.
+
+## 1. Retrieval temperature (HOT / WARM / COLD)
+
+| Tier | Intent | Typical contents | Default agent behavior |
+|------|--------|------------------|------------------------|
+| **HOT** | Current operational orientation | `current_state.md`, `ACTIVE_HANDOFF.md`, compact navigation (`README.md`), applicable STOP/safety boundaries surfaced in briefing | Read at session start (or via MCP briefing) |
+| **WARM** | Task-relevant depth | Active ADRs, `invariants.md`, `architecture.md`, active/deferred plans, procedures, `lessons.md`, contracts | Retrieve on demand for the active task |
+| **COLD** | Historical investigation | Archived checkpoints, superseded designs, retired procedures, completed evidence no longer needed routinely | Retrieve **only** for explicit historical investigation |
+
+Temperature ≠ lifecycle status. An **ACTIVE** restriction may live in a WARM plan; a **HISTORICAL** FAIL may be COLD but still discoverable via [NEGATIVE_KNOWLEDGE.md](NEGATIVE_KNOWLEDGE.md).
+
+## 2. Lifecycle statuses
+
+| Status | Meaning |
+|--------|---------|
+| **ACTIVE** | Governs current work or operations |
+| **PROPOSED** | Design/proposal; not authorized for install/activation |
+| **DEFERRED** | Accepted as deferred; do not implement without new brief |
+| **SUPERSEDED** | Replaced by a named successor; keep reason discoverable |
+| **REJECTED** | Explicitly rejected; do not re-propose without new evidence |
+| **RETIRED** | No longer operational; historical interest only |
+| **HISTORICAL** | Completed checkpoint/evidence; not current authority |
+
+## 3. Document update strategies
+
+| Strategy | Behavior | Typical categories |
+|----------|----------|-------------------|
+| **Rolling replacement** | Edit in place; prior text recoverable from Git | `current_state.md`, `ACTIVE_HANDOFF.md`, `roadmap.md` (direction section) |
+| **Maintained reference** | Keep current; revise when contracts change | ADRs (append amendments), `invariants.md`, `architecture.md`, procedures still in force |
+| **Immutable historical record** | Do not rewrite outcomes to look successful | FAIL/UNSAFE/BLOCKED evidence, security incidents |
+| **Append-only evidence** | Add dated entries; do not erase prior rows | `AI_MEMORY_EVALUATION.md`, some plan evidence sections |
+| **Controlled archive** | Move to `.ai/archive/` with INDEX metadata + stub or updated links; Owner/Architect approval for material decision retirement or bulk archival | Dated handoffs, completed phase evidence, superseded designs |
+
+**Never rewrite Git history** to hide failures. Prefer Git pathspecs (`<sha>:.ai/...`) for obsolete versions of rolling documents rather than duplicating every old version in the archive.
+
+## 4. Category map (V1)
+
+| Category | Strategy | Default tier |
+|----------|----------|--------------|
+| `current_state.md` | Rolling replacement | HOT |
+| `ACTIVE_HANDOFF.md` | Rolling replacement | HOT |
+| `README.md` (`.ai/`) | Rolling replacement | HOT |
+| `roadmap.md` | Rolling + archive older narrative via Git | HOT (compact) / historical text COLD via Git |
+| `AI_AGENT_WORKFLOW.md` | Maintained reference | HOT/WARM |
+| `invariants.md`, `architecture.md`, accepted ADRs | Maintained reference | WARM (HOT excerpts in briefing only) |
+| Active / deferred phase plans (20.x, open restrictions) | Maintained / append evidence | WARM |
+| Completed closed phase notes still needed for release scope | Maintained summary + plan file | WARM |
+| Dated chat handoffs | Controlled archive | COLD |
+| FAIL/UNSAFE/BLOCKED evidence | Immutable + controlled archive allowed | COLD body; HOT/WARM pointer in negative knowledge |
+| Proposed toolchain / LocalAI | Maintained as PROPOSED | WARM |
+| Retired procedures | Controlled archive | COLD |
+| `lessons.md` | Maintained; consolidate duplicates | WARM |
+| `AI_MEMORY_EVALUATION.md` | Append-only | WARM |
+| `ecosystem/` governance | Maintained | WARM |
+| `.ai/archive/` | Controlled archive | COLD |
+
+Soft UTF-8 budgets (never strip safety-critical knowledge to meet them):
+
+- `current_state.md`: 8–12 KB
+- `roadmap.md`: 8–12 KB
+- `ACTIVE_HANDOFF.md`: 3–5 KB
+- Generated MCP startup briefing: ~8 KB
+
+## 5. Cold Memory layout
+
+```text
+.ai/archive/
+  INDEX.md
+  historical-checkpoints/
+  completed-plans/
+  superseded-designs/
+  retired-procedures/
+  historical-handoffs/
+```
+
+Each archived item retains (in INDEX and/or file frontmatter): stable id / original path, topic, original status, archive reason, source revision + date, replacement (if any), remaining relevance / unresolved risks, traceable source.
+
+V1: **no tracked ZIP archives**. Prefer Markdown + Git pins.
+
+## 6. AI Memory interoperability
+
+Machine-readable **index only** (no content duplication): [lifecycle_manifest.yaml](../lifecycle_manifest.yaml).
+
+Proposed fields per entry: `path`, `tier`, `status`, `strategy`, `replacement` (optional), `archive_id` (optional), `notes` (optional short).
+
+**Coordinate with Antigravity** before depending on new Personal AI Brain parser behavior. Until lifecycle-aware retrieval exists in the Brain, **do not claim** MCP automatically excludes COLD archives.
+
+Repository remains usable with MCP unavailable: agents follow the startup protocol below using disk files.
+
+## 7. Startup protocol (lifecycle-aware)
+
+1. Compact briefing (MCP `memory_briefing` when available; else HOT files).
+2. Verify **live Git** (HEAD, branch/worktree, `origin/main` when relevant).
+3. Retrieve relevant **WARM** documents for the task.
+4. Retrieve **COLD** documents only for explicit historical investigation.
+5. Read **full** applicable invariants and ADRs before consequential changes.
+
+Memory remains **reference context, never execution authorization**.
+
+## 8. Sustainable maintenance
+
+- Update rolling HOT documents in place.
+- Close completed phases without repeatedly copying their full narrative into `current_state` / `roadmap`.
+- Consolidate duplicate durable lessons into `lessons.md` / `NEGATIVE_KNOWLEDGE.md`.
+- Review lifecycle metadata at **release boundaries** or when HOT budgets are significantly exceeded.
+- **Explicit approval** required for material decision retirement, deletion, or bulk archival.
+- Never rewrite Git history.
+
+### Documentation lint recommendations (manual / future tooling)
+
+- Oversized HOT documents (soft budgets).
+- Broken internal Markdown links.
+- Missing replacement references after archive.
+- Unclassified documents (missing from `lifecycle_manifest.yaml`).
+- Contradictory current-state claims.
+- Archived material accidentally included in startup briefing.
+- Missing active blockers (18B.9 PAUSED, deferred gates, etc.).
+
+Do **not** implement a new application subsystem for documentation management in V1.

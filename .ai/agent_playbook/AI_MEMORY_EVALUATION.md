@@ -66,3 +66,21 @@ Do not invent measurements. Use **N/A** when unavailable. Distinguish measured m
 - Observed benefits (subjective): faster orientation than loading full `.ai/`; clear trust fence.
 - Observed overhead (subjective): must always cross-check Git; stale handoff in briefing required discounting Memory “next action”.
 - Context/token telemetry: **N/A**.
+
+### Knowledge Lifecycle V1 / documentation compaction
+
+- Agent/model: Cursor Composer agent; **continued** session on `phase20.3/production-activation`.
+- MCP connection: **error** on `memory_briefing` — `Invalid tool arguments: 'advisory_reference' is not a valid AuthorityTier` (server-side). Tools used this task: briefing attempted (failed ×2); no successful MCP retrieval. Disk-only `.ai/` work.
+- Briefing bytes: **N/A** (call failed).
+- MCP retrieval count: **0** successful; **2** failed briefing attempts.
+- Returned bytes: **N/A**.
+- Additional project documents read from disk: full `.ai/` inventory script; HOT compaction of `current_state` / `roadmap` / handoff / README / workflow; archive moves; lifecycle policy.
+- Actual input/context token usage: **N/A**.
+- Memory revision at task start: **N/A** (briefing unavailable). Live Git start: `3c116b2` on review branch; main baseline `f971e9c`.
+- Useful context recovered: prior 20.3A handoff on disk; oversized historical checkpoints identified in inventory.
+- Stale/missing: MCP AuthorityTier error blocked memory-first onboarding for this task.
+- Manual clarification / repeated work: proceeded from live Git + disk inventory (expected fallback).
+- Observed benefits (subjective): lifecycle policy + archive stubs make COLD retrieval explicit; HOT budgets enforceable.
+- Observed overhead (subjective): bulk `git mv` + stub generation; link hygiene pass required.
+- Context/token telemetry: **N/A**.
+- Distinguishes: MCP failure is measured (error string); token savings **not** claimed from document-volume reduction.

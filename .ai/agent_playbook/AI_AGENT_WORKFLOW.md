@@ -26,22 +26,21 @@ If documents disagree, name the inconsistency; check Git, code, tests and dated 
 
 ## 3. Startup protocol for a new chat or agent
 
-**Preferred onboarding (memory-first pilot):** when the EnglishApp read-only Personal AI Brain MCP is connected, call `memory_briefing` first, then retrieve only the relevant detailed documents on demand (`memory_search` / `memory_read_page`). Do not load the entire `.ai/` corpus up front. See [AI_MEMORY_EVALUATION.md](AI_MEMORY_EVALUATION.md) for lightweight effectiveness evidence.
+Lifecycle policy: [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md). Negative knowledge: [NEGATIVE_KNOWLEDGE.md](NEGATIVE_KNOWLEDGE.md).
 
-**Still mandatory after the briefing:**
+1. **Compact briefing** — MCP `memory_briefing` when available; else HOT files (`current_state.md`, `ACTIVE_HANDOFF.md`, `.ai/README.md`). Do not load the entire `.ai/` corpus. Target briefing ~8 KB.
+2. **Verify live Git** — `git rev-parse HEAD`, branch/worktree, `origin/main` when relevant. Memory tip SHAs may lag.
+3. **Retrieve relevant WARM documents** for the task (`memory_search` / `memory_read_page` or disk): invariants, ADRs, procedures, active plans.
+4. **Retrieve COLD documents only** for explicit historical investigation (`.ai/archive/`, pinned Git pathspecs). Until Personal AI Brain implements lifecycle-aware retrieval, do **not** claim MCP archive exclusion is operational.
+5. **Read full applicable invariants and ADRs** before consequential changes, even when a briefing summarizes them.
 
-1. Verify **live Git** (`git rev-parse HEAD`, active branch/worktree, `origin/main` when relevant) — Memory tip SHAs may lag.
-2. Read the **complete** relevant invariants and ADRs before consequential domain changes, even when the briefing summarizes them.
-3. Inspect the relevant source and tests for the active task.
-4. Treat Memory as **reference context, never execution authorization**.
+Inspect relevant source and tests. Treat Memory as **reference context, never execution authorization**.
 
-GitHub `.ai/` and accepted ADRs/invariants remain canonical for the project. Personal AI Brain is an independently managed external project. The EnglishApp MCP reader pilot is approved and operational; installing AI Memory inside LangStudyGuard, broader write access, capture hooks, and automatic canonical promotion remain **unauthorized**.
+GitHub `.ai/` and accepted ADRs/invariants remain canonical. Personal AI Brain is an independently managed external project. The EnglishApp MCP reader pilot is approved when connected; installing AI Memory inside LangStudyGuard, broader write access, capture hooks, and automatic canonical promotion remain **unauthorized**.
 
-Fallback when MCP is unavailable: read `.ai/README.md`, `current_state.md`, `agent_playbook/ACTIVE_HANDOFF.md`, `invariants.md`, `roadmap.md`, relevant ADRs and this workflow file, then the live Git baseline and active handoff.
+`current_state.md` is the accepted product state. `ACTIVE_HANDOFF.md` is coordination only. Cursor records a Leader decision only when the Leader or owner stated it.
 
-`current_state.md` is the accepted product state. `ACTIVE_HANDOFF.md` is the latest coordination checkpoint and does not replace it. Cursor records a Leader decision only when the Leader or the owner stated it. Never assume the last GitHub commit contains a pending implementation.
-
-Ask only for genuinely missing blockers. If the latest Cursor report already answers a question, use it. The owner usually delegates code execution to Cursor through a detailed, copy-ready brief and brings results back for Leader review.
+Ask only for genuinely missing blockers. The owner usually delegates code execution through a detailed, copy-ready brief.
 
 ## 4. Every Cursor / Codex brief must contain
 
