@@ -59,6 +59,10 @@ Remote staging hosts require explicit `LG_TRUSTED_STAGING_HOSTS`.
 - Production Cloud Sync flag and server configuration are unchanged by this ADR.
 - Staging remains **inactive** for Product Owner trial until separately authorized.
 
+### Phase 20.2 clarification — isolated readiness RC
+
+An **isolated readiness RC** (`langstudyguard-20d2-rc`, development channel, data under `.local\20d2-readiness\rc`, network refused) is **not** the same as a **production-connected RC smoke** (`langstudyguard-rc` / `LG_RC_SMOKE`, production HTTPS backend, `%APPDATA%\langstudyguard-rc`). PracticeRecord / SentenceSkillRecord stores continue to refuse the protected RC AppData folder name. Conflicting activation markers fail closed.
+
 ## Related
 
 - [ADR-018](ADR-018-account-cloud-sync.md), [ADR-022](ADR-022-event-first-automatic-account-sync.md), [ADR-023](ADR-023-windows-installation-safety.md)

@@ -84,42 +84,32 @@ def adaptive_data_root_allowed(data_root: str = None) -> tuple[bool, str]:
 def adaptive_integration_enabled() -> bool:
     """True when Adaptive Study is authorized for this runtime mode.
 
-    - Development preview: ``LG_ADAPTIVE_STUDY`` + isolated LG_DATA_DIR (source).
-    - Local candidate: Phase 20.1 verified candidate gates (frozen).
-    - Production-ready (Phase 20.2): ``LG_PRODUCTION_ADAPTIVE_READY`` +
-      synthetic ``20d2-readiness`` fixtures only — never live production AppData.
+    Fail-closed: after ``resolve_learning_runtime_mode`` classifies the process,
+    do not fall back to another activation route on failure.
     Local-candidate markers never authorize production AppData.
     """
-    try:
-        from learning_runtime import (
-            LearningRuntimeMode,
-            production_capable_adaptive_enabled,
-            resolve_learning_runtime_mode,
-        )
+    from learning_runtime import (
+        LearningRuntimeMode,
+        production_capable_adaptive_enabled,
+        resolve_learning_runtime_mode,
+    )
 
-        mode = resolve_learning_runtime_mode()
-        if mode == LearningRuntimeMode.PRODUCTION_READY:
-            return production_capable_adaptive_enabled()
-        if mode == LearningRuntimeMode.LOCAL_CANDIDATE:
-            from local_candidate import adaptive_study_authorized_for_frozen
-
-            if config.is_frozen():
-                return adaptive_study_authorized_for_frozen()
-            return adaptive_opt_in_enabled() and adaptive_data_root_allowed()[0]
-        if mode == LearningRuntimeMode.DEVELOPMENT_PREVIEW:
-            return True
-    except Exception:
-        pass
-    if not adaptive_opt_in_enabled():
-        return False
-    ok, _detail = adaptive_data_root_allowed()
-    if not ok:
-        return False
-    if config.is_frozen():
+    mode = resolve_learning_runtime_mode()
+    if mode in (
+        LearningRuntimeMode.PRODUCTION_READY,
+        LearningRuntimeMode.ISOLATED_RC,
+    ):
+        return production_capable_adaptive_enabled()
+    if mode == LearningRuntimeMode.LOCAL_CANDIDATE:
         from local_candidate import adaptive_study_authorized_for_frozen
 
-        return adaptive_study_authorized_for_frozen()
-    return True
+        if config.is_frozen():
+            return adaptive_study_authorized_for_frozen()
+        return adaptive_opt_in_enabled() and adaptive_data_root_allowed()[0]
+    if mode == LearningRuntimeMode.DEVELOPMENT_PREVIEW:
+        return True
+    # PRODUCTION_RC / LEGACY_LOCKED / UNSUPPORTED → no adaptive activation.
+    return False
 
 
 def adaptive_unlocked_allowed(guard) -> bool:
@@ -235,6 +225,17 @@ def open_practice_store(identity: AdaptiveStudyIdentity) -> PracticeStore:
     """Open the correct practice file for this account or guest language."""
     if not str(identity.data_root or "").strip():
         raise PracticeStoreError("practice store needs an explicit directory")
+    try:
+        from learning_persistence_policy import assert_learning_persistence_allowed
+
+        assert_learning_persistence_allowed(
+            identity.data_root,
+            language_code=identity.language_code,
+            user_id=identity.user_id,
+            signed_in=identity.signed_in,
+        )
+    except RuntimeError as error:
+        raise PracticeStoreError(str(error)) from error
     if identity.signed_in:
         if identity.user_id <= 0:
             raise PracticeStoreError("signed-in practice store needs an account id")
@@ -252,6 +253,17 @@ def open_sentence_skill_store(identity: AdaptiveStudyIdentity, *, readonly: bool
 
     if not str(identity.data_root or "").strip():
         raise SentenceSkillStoreError("sentence skill store needs an explicit directory")
+    try:
+        from learning_persistence_policy import assert_learning_persistence_allowed
+
+        assert_learning_persistence_allowed(
+            identity.data_root,
+            language_code=identity.language_code,
+            user_id=identity.user_id,
+            signed_in=identity.signed_in,
+        )
+    except RuntimeError as error:
+        raise SentenceSkillStoreError(str(error)) from error
     if identity.signed_in:
         if identity.user_id <= 0:
             raise SentenceSkillStoreError("signed-in sentence skill store needs an account id")
