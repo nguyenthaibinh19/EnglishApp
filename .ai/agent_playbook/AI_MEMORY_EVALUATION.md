@@ -157,7 +157,7 @@ Do not invent measurements. Use **N/A** when unavailable. Distinguish measured m
 
 ## Next genuine Leader handoff — evaluation checklist
 
-When the Owner starts a **real** new ChatGPT Leader chat (not a Cursor self-summary), using [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md), append one observation covering:
+Template retained for future genuine handoffs. The first genuine handoff (2026-11-30) is recorded below.
 
 | Field | Record |
 |-------|--------|
@@ -173,4 +173,85 @@ When the Owner starts a **real** new ChatGPT Leader chat (not a Cursor self-summ
 | Token telemetry | value or **N/A** |
 | Readiness marker | `APP_LEADER_ONBOARDING_ACCEPTED` or `PARTIAL` |
 
-Do not claim continuity success without that genuine handoff.
+Do not claim continuity success from a Cursor self-summary alone.
+
+## Genuine Leader handoff V1 — observation (2026-11-30)
+
+| Field | Observation |
+|-------|-------------|
+| Observation date | 2026-11-30 |
+| Handoff type | Genuine new ChatGPT Leader conversation |
+| Briefing source | Owner-provided Personal AI Brain Web Brief |
+| Briefing size | **8052 bytes** (onboarding report; independently verified on Owner workstation file `D:\AI memory\brain-data\briefs\english-app-web-brief.md`) |
+| Briefing canonical SHA | `18d7054cb3d4` |
+| Live main SHA | `18d7054cb3d423c994ca6873ed4d2ce97aa37d24` |
+| Active branch | `main` |
+| Open PRs | 0 at onboarding verification |
+| Product state recovery | Successful |
+| Documented Owner decisions recovery | Successful |
+| Documented Architect decisions recovery | Successful |
+| Active task recovery | Successful |
+| Authorization boundary recovery | Successful |
+| Required Owner clarifications | 0 |
+| COLD archive retrieval | 0 |
+| Direct Personal AI Brain MCP | Not available in the new ChatGPT conversation; Web Brief fallback used |
+| Live GitHub access | Successful |
+| Actual token telemetry | **N/A** |
+| Local worktree / executable verification | Not performed |
+| Independent production verification | Not performed |
+| Technical review readiness | Ready for task-specific review; effectiveness remains to be evaluated through real tasks |
+
+**Decision markers**
+
+- `APP_LEADER_ONBOARDING_ACCEPTED` — new Leader onboarding readiness.
+- `APP_GENUINE_LEADER_HANDOFF_V1_ACCEPTED` — issued by the **previous** Leader after reviewing the genuine onboarding report; communicated by the Owner with official transfer of Leader / Architect / Reviewer responsibility to the new ChatGPT conversation.
+
+**Recovered product position**
+
+- Public release **v1.5.0** (GitHub Releases confirmed); proposed **v1.6.0** merged, unreleased.
+- Phase **20.1 / 20.2 / 20.3A CLOSED**; Phase **20.3B NOT STARTED** (Owner-gated).
+- Continuous Leader handoff V1 **CLOSED**.
+- **18B.9 PAUSED, NOT CLOSED**; **18B.10B–E NOT AUTHORIZED**.
+- Phase 20.3A merge `81b53d7b8d592fe8bdc418cfb9b444a4b230d273` (PR #45 confirmed merged).
+
+**Additional documents retrieved**
+
+- HOT: `.ai/README.md`, `current_state.md`, `roadmap.md`, `LEADER_ONBOARDING_PROMPT.md`, `ACTIVE_HANDOFF.md`, `AI_AGENT_WORKFLOW.md`, `NEGATIVE_KNOWLEDGE.md`.
+- Targeted WARM: `CHAT_HANDOFF_PROTOCOL.md`, `KNOWLEDGE_LIFECYCLE.md`, `AI_MEMORY_EVALUATION.md`, `lifecycle_manifest.yaml`, Phase 20.3 / 20.3B checklists, relevant portions of `architecture.md`.
+- Invariants index recovered via briefing; full domain invariants, applicable ADRs, source, and tests remain required before consequential technical decisions. COLD: none.
+
+**Limitations (do not claim)**
+
+- Measured token savings; independent historical test-suite execution; independent local EXE verification; current production runtime verification; proven technical review quality from onboarding alone; recovery of undocumented decisions from unavailable conversations.
+
+Genuine continuity evaluation is **accepted**. Further technical review effectiveness must be observed during actual project tasks — not a separate synthetic benchmark.
+
+## Antigravity feedback — Layer 4 freshness
+
+### `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`
+
+| Field | Value |
+|-------|--------|
+| Classification | Memory freshness / active execution context consistency |
+| Not | An application defect; an EnglishApp implementation blocker |
+| Audience | Antigravity (Brain engine / briefing-generation) |
+
+**Observed (genuine handoff Web Brief vs live GitHub)**
+
+- Web Brief canonical SHA correctly matched live main (`18d7054cb3d4`); briefing reported zero stale startup files.
+- Layer 4 Active Execution Context still referenced checkpoint `chk_6b15668ee6194965` describing Phase **20.2** as pending Architect review.
+- Canonical GitHub: Phase **20.2** and **20.3A** already **CLOSED**.
+- Briefing active branch / next authorized action consequently outdated.
+- Historical branch `phase20.2/production-readiness` @ `93e6ce7dac2eec17396dea2dc774cc7921e2e215`; live main was **17 commits ahead / 0 behind** that branch.
+
+**Impact:** An agent relying solely on Layer 4 could incorrectly resume a closed milestone. The new Leader detected the contradiction via mandatory live GitHub reconciliation; Owner clarifications **0**; no unauthorized action.
+
+**Recommendations for Antigravity** (evaluation only — not an accepted Brain implementation design)
+
+1. Distinguish canonical document freshness from active execution checkpoint freshness.
+2. Make the checkpoint's independent age and source revision visible.
+3. Detect or explicitly flag contradictions between the latest canonical handoff and older Layer 4 checkpoints.
+4. Avoid presenting stale next-action guidance as current verified execution context.
+5. Preserve historical checkpoints rather than silently rewriting their evidence.
+
+**EnglishApp scope note:** Do not claim that another `brain sync` necessarily resolves Layer 4 staleness. No Brain engine or permission changes in this documentation checkpoint.
