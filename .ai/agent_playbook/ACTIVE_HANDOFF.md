@@ -4,30 +4,27 @@ Rolling HOT coordination. Product position: [current_state.md](../current_state.
 
 ## 1. Checkpoint metadata
 
-- Written: 2026-11-29.
-- Tag target: `APP_20D3A_CORRECTED_PRODUCTION_RC_READY_FOR_REVIEW` (**do not merge** without Architect acceptance).
+- Written: 2026-11-30.
+- Closeout: Phase 20.3A + Adaptive Vocabulary non-termination fix (**do not merge** without Architect acceptance; Adaptive **not** Owner-accepted yet).
 - Knowledge Lifecycle V1: **`APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`**.
 - Prior: `APP_20D3A_PRODUCTION_FOUNDATION_ACCEPTED_CORRECTIONS_REQUIRED`.
 - Verified main: `f971e9c4d0b22a763875d539eacec9db855ae17e`.
-- Review SHA: `508e862b6992c64280d4254ddec5d14b1a616964` on `phase20.3/production-activation`.
-- Corrected RC SHA-256: `45722c0b24f158a5c4ee0d8d48a7d11de3ec25f16d9b66e013684f0f9d3f96fe`.
-- Prior RC preserved: `langstudyguard-rc-from-3c116b2.exe` ← `3c116b2497ccb7f61d31dc05852dd12250bfebbf`.
+- Branch: `phase20.3/production-activation`.
+- Owner-trial RC that showed the blocker: source `508e862…` (preserved EXE when rebuilt).
 - Proposed version: **v1.6.0** (not public). Public release remains **v1.5.0**.
 - Network-refused launcher: `tools/launch_20d3_network_refused_rc.bat`.
-- Connected procedure (Owner-gated): `tools/launch_20d3_production_connected_rc.bat.example`.
 
 ## 2. Evidence
 
-- Checklist: [PHASE-20.3-production-activation-checklist.md](../plans/PHASE-20.3-production-activation-checklist.md)
-- Corrections: unified guest-trial + screen-lock policy; `authorize_genuine_production`; public account-client/sync injected tests (27 focused passed)
-- Smoke evidence: `.local\20d3-release\network-refused-smoke-evidence.json` (`protected_unchanged: true`)
-- Frozen GUI Adaptive/Sentence: Owner manual checklist only
+- Checklist: [PHASE-20.3-production-activation-checklist.md](../plans/PHASE-20.3-production-activation-checklist.md) — Owner defect + root cause recorded there.
+- Adaptive fix: stay-on-success ladder; truthful `Tự nhớ N/M` progress; hard defer after presentation bound.
+- Adaptive Owner acceptance: **pending** focused network-refused retest.
 - Archive: [archive/INDEX.md](../archive/INDEX.md) · [stub_map.yaml](../archive/stub_map.yaml)
 
 ## 3. Next authorized action
 
-1. Architect reviews corrected 20.3A RC package.
-2. Owner may run network-refused trial only.
+1. Owner retests Adaptive Vocabulary on the rebuilt network-refused RC (5 new words → `Tự nhớ 5/5`).
+2. Architect reviews closeout package after Owner Adaptive retest signal.
 3. Connected smoke / real AppData upgrade / public release / Startup / lock — **Owner-gated**.
 
 ## 4. STOP

@@ -105,3 +105,13 @@ Do not invent measurements. Use **N/A** when unavailable. Distinguish measured m
 - Useful: Architect tags + lifecycle HOT on disk. Stale/missing: MCP AuthorityTier still broken across tools.
 - Benefits (subjective): disk lifecycle docs sufficient for correction pass. Overhead: cannot use Memory-first onboarding.
 - Brain engine/permissions: **unchanged**.
+
+### Phase 20.3A Adaptive Vocabulary Owner-trial blocker
+
+- Agent/model: Cursor Composer agent; **continued** session.
+- MCP `memory_briefing`: **succeeded** — `rendered_bytes` 7966; `mandatory_safety_preserved` true; `source_commit_sha` `f971e9c4d0b22…` (stale vs live review branch; Layer 4 still pointed at Phase 20.2).
+- MCP `memory_search` (adaptive progress): **1** call, **5** hits; top ADR-026 / invariants. Token telemetry: **N/A**.
+- Disk reads: `adaptive_vocabulary.py`, `adaptive_vocabulary_app.py`, study presentation, Phase 20.3 plan/handoff.
+- Useful: briefing STOP rules + search pointers. Stale: Memory handoff lagged Owner Adaptive defect and 20.3A corrected RC tip.
+- Benefits (subjective): briefing usable again after prior AuthorityTier outage. Overhead: still must prefer live Git for closeout facts.
+- Brain engine/permissions: **unchanged**.

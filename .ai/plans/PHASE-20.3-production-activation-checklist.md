@@ -1,18 +1,21 @@
 # Phase 20.3 — Production activation checklist
 
-Status: **20.3A corrected production RC ready for review** (`APP_20D3A_CORRECTED_PRODUCTION_RC_READY_FOR_REVIEW`).
+Status: **20.3A Adaptive Vocabulary Owner-trial blocker fix in closeout** — Adaptive Vocabulary is **not** Owner-accepted until retest.
 
 Architect: production foundation accepted with corrections required (`APP_20D3A_PRODUCTION_FOUNDATION_ACCEPTED_CORRECTIONS_REQUIRED`). Knowledge Lifecycle V1: **Architect-accepted closed** (`APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`).
 
 Verified main baseline: `f971e9c4d0b22a763875d539eacec9db855ae17e`. Branch: `phase20.3/production-activation`.
 
-**Review SHA (corrected source):** `508e862b6992c64280d4254ddec5d14b1a616964`.
+## Owner-reported defect (RELEASE BLOCKER)
 
-**Corrected RC:** `.local\20d3-release\dist\langstudyguard-rc.exe` — build_manifest commit `508e862b6992…`, SHA-256 `45722c0b24f158a5c4ee0d8d48a7d11de3ec25f16d9b66e013684f0f9d3f96fe`. Launcher: `tools/launch_20d3_network_refused_rc.bat`. Smoke: `network-refused-smoke-evidence.json` (`protected_unchanged: true`).
+- Symptom: Adaptive Vocabulary stayed at **0/5** (word `beginnen`, stage Introduction / Làm quen) and felt non-terminating during network-refused RC trial of source `508e862b6992c64280d4254ddec5d14b1a616964`.
+- Root cause: (1) successful assisted/recognition steps **rotated** to the next word, so a 5-new-word plan interleaved introductions before any Independent Recall; (2) header fraction counted **only** Independent Recall completions, so it stayed `0/5` through the whole assisted ladder; (3) prolonged failures never hard-deferred a word (soft presentation cap only).
+- Fix: stay on the current word after cooperative success until Independent Recall; label progress as `Tự nhớ N/M` with assisted stage text; hard-defer after `DEFER_AFTER_PRESENTATIONS` without counting completion; incomplete exhaustion UI does not call study completion.
+- Adaptive Vocabulary Owner acceptance: **pending focused Owner retest** on the rebuilt RC.
 
-Prior RC source identity (superseded binary): `3c116b2497ccb7f61d31dc05852dd12250bfebbf` — preserved as `dist\langstudyguard-rc-from-3c116b2.exe` (SHA-256 `62bd9ae896216d4f905ec2a6fb41b7f422cc89b7019291291081e1bbbf0d4034`).
+**Prior corrected RC (Owner trial):** source `508e862…` — preserved as `dist\langstudyguard-rc-from-508e862.exe` when rebuilt.
 
-**Focused tests:** 27 passed (`test_phase20_3_production_activation.py` 14 + `test_phase20_2_production_readiness.py` 13). Frozen GUI Adaptive/Sentence: **manual_owner** (not claimed automated).
+**Prior RC source identity:** `3c116b2497ccb7f61d31dc05852dd12250bfebbf` — `dist\langstudyguard-rc-from-3c116b2.exe`.
 
 ## 1. Genuine production runtime and persistence
 
