@@ -54,9 +54,10 @@ Phases **1–14** established scheduler separation, language registry, AI abstra
 
 ## Near-term (directional)
 
-1. Owner runs `brain sync --project-id english-app`; then Phase 20.3B connected validation / upgrade under a new brief; public release remains separately gated.
-2. Resume 18B.9 only under a new Owner brief (Drive/OAuth/age provisioning still outstanding).
-3. Optional later product: dictionary enrichment, Reading Lab, Listening analytics (not mastery), website (Antigravity workspace).
+1. Genuine ChatGPT Leader transition via [LEADER_ONBOARDING_PROMPT.md](agent_playbook/LEADER_ONBOARDING_PROMPT.md) + latest Web Brief (`APP_CONTINUOUS_LEADER_HANDOFF_V1_ARCHITECT_ACCEPTED_CLOSED`).
+2. Owner `brain sync --project-id english-app` if Memory lags; then Phase 20.3B connected validation / upgrade under a **new** brief; public release remains separately gated.
+3. Resume 18B.9 only under a new Owner brief (Drive/OAuth/age provisioning still outstanding).
+4. Optional later product: dictionary enrichment, Reading Lab, Listening analytics (not mastery), website (Antigravity workspace).
 
 ## Long-term (directional)
 

@@ -4,26 +4,26 @@ Rolling HOT coordination for continuous Leader recovery. Product position: [curr
 
 ## 1. Canonical vs active
 
-- **Canonical main (verified):** `14fc71b27af25edf7f9bfc329a9ac9683b6c398a` (permanent onboarding prompt + Web Brief ownership addendum; prior tip `0fda32c…`)
+- **Canonical main (verified before this closeout):** `3f0498eeb255407e9c9724e311a179bd0383ccbc`. Confirm `origin/main` after this docs tip.
 - **Active branch / revision:** `main` (no open Phase 20.3B implementation branch)
 - **Canonical ≠ Memory tip:** Personal AI Brain / Web Brief is orientation only; verify live Git.
 
 ## 2. Active task and scope
 
-- **Task:** Continuous Leader handoff V1 **addendum** — permanent `LEADER_ONBOARDING_PROMPT.md` + Web Brief ownership; still under `APP_CONTINUOUS_LEADER_HANDOFF_V1_READY_FOR_REVIEW`.
-- **Exact scope:** documentation governance only; no application source, tests, EXE, Brain engine/permissions, or Phase 20.3B start.
-- **Product gate:** Phase **20.3A CLOSED**; Phase **20.3B NOT STARTED**.
+- **Task:** Continuous Leader handoff V1 **CLOSED** — `APP_CONTINUOUS_LEADER_HANDOFF_V1_ARCHITECT_ACCEPTED_CLOSED`.
+- **Exact scope:** documentation governance accepted; no application source, tests, EXE, Brain engine/permissions, or Phase 20.3B from this closeout.
+- **Product gate:** Phase **20.3A CLOSED**; Continuous Leader handoff V1 **CLOSED**; Phase **20.3B NOT STARTED**.
 
 ## 3. Latest Leader / Owner decisions
 
+- **Architect (handoff V1):** `APP_CONTINUOUS_LEADER_HANDOFF_V1_ARCHITECT_ACCEPTED_CLOSED` on verified main `3f0498eeb255407e9c9724e311a179bd0383ccbc`.
 - **Leader/Architect (20.3A):** `APP_20D3A_ARCHITECT_ACCEPTED_CLOSED` / `APP_20D3A_CLOSED_PRODUCTION_RC` (PR [#45](https://github.com/nguyenthaibinh19/EnglishApp/pull/45) merge `81b53d7…`).
 - **Owner Adaptive:** `APP_20D3A_ADAPTIVE_OWNER_TRIAL_ACCEPTED`.
-- **Owner (handoff V1):** Continuous Leader handoff V1 **APPROVED**; addendum extends permanent onboarding prompt + Web Brief ownership.
-- **Knowledge lifecycle:** `APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED` (reconciled on verified main `5b53d23…`).
+- **Knowledge lifecycle:** `APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`.
 
 ## 4. Pending corrections / review
 
-- Documentation checkpoint awaits Leader review acceptance of `APP_CONTINUOUS_LEADER_HANDOFF_V1_READY_FOR_REVIEW` (including this addendum).
+- None for Continuous Leader handoff V1.
 - No open Adaptive or 20.3A source corrections.
 
 ## 5. Blockers / unresolved risks
@@ -35,26 +35,26 @@ Rolling HOT coordination for continuous Leader recovery. Product position: [curr
 
 ## 6. Local / uncommitted work
 
-- None on clean `main` after addendum tip; report `git status` if dirty.
+- Closeout docs only until pushed; report `git status` if dirty thereafter.
 
 ## 7. Evidence
 
+- Handoff V1: [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) · [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md)
 - 20.3A: [PHASE-20.3-production-activation-checklist.md](../plans/PHASE-20.3-production-activation-checklist.md) · PR #45
 - 20.3B (not started): [PHASE-20.3B-production-connected-validation-checklist.md](../plans/PHASE-20.3B-production-connected-validation-checklist.md)
 - Final RC build identity: `2306d62b6923139b70fcc24e783b5fac057c6d7e`
-- Lifecycle: [lifecycle_manifest.yaml](../lifecycle_manifest.yaml) · [archive/stub_map.yaml](../archive/stub_map.yaml)
-- Onboarding prompt: [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md)
+- Lifecycle: [lifecycle_manifest.yaml](../lifecycle_manifest.yaml)
 - Web Brief ownership / path: [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) §6
 
 ## 8. Authorized / unauthorized
 
-**Authorized now:** documentation-only checkpoint under `.ai/` for this handoff addendum; Leader onboarding/review of Cursor docs report.
+**Authorized now:** genuine ChatGPT Leader transition via [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md) + latest Personal AI Brain Web Brief; Owner `brain sync --project-id english-app` if Memory lags.
 
 **Unauthorized:** Phase 20.3B live activation; app source/test/EXE changes; merge of unrelated work; deploy; VPS; production AppData; Startup; public release; Brain engine/permission changes; inventing Owner/Leader decisions; second canonical Web Brief inside EnglishApp.
 
 ## 9. Next permitted action / STOP
 
-1. Leader reviews continuous-handoff V1 + addendum; Owner starts genuine new-chat onboarding via [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md) (optionally attaching the Web Brief file).
+1. Owner / ChatGPT: genuine new-chat Leader transition using [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md) and the latest Web Brief.
 2. Owner may run `brain sync --project-id english-app` if Memory still lags.
 3. Phase 20.3B only under a **new** Owner/Architect brief.
 

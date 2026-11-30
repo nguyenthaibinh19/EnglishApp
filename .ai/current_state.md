@@ -11,7 +11,8 @@
 | **Phase 20.1 / 20.2** | **CLOSED** on main. 20.1 PR [#43](https://github.com/nguyenthaibinh19/EnglishApp/pull/43). 20.2 Architect `APP_20D2_ARCHITECT_ACCEPTED_CLOSED`. |
 | **Phase 20.3A** | **CLOSED** — `APP_20D3A_ARCHITECT_ACCEPTED_CLOSED` / `APP_20D3A_CLOSED_PRODUCTION_RC`. PR [#45](https://github.com/nguyenthaibinh19/EnglishApp/pull/45) merge `81b53d7b8d592fe8bdc418cfb9b444a4b230d273`. Adaptive Owner-accepted (`APP_20D3A_ADAPTIVE_OWNER_TRIAL_ACCEPTED`). Proposed **v1.6.0** merged, **not** released. |
 | **Knowledge lifecycle V1** | **Architect-accepted closed** (`APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`). |
-| **Phase 20.3B** | Next: Owner-gated production-connected validation and controlled upgrade — [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md). |
+| **Continuous Leader handoff V1** | **Architect-accepted closed** (`APP_CONTINUOUS_LEADER_HANDOFF_V1_ARCHITECT_ACCEPTED_CLOSED`) on verified main `3f0498eeb255407e9c9724e311a179bd0383ccbc`. Permanent kickoff: [LEADER_ONBOARDING_PROMPT.md](agent_playbook/LEADER_ONBOARDING_PROMPT.md). |
+| **Phase 20.3B** | **NOT STARTED** — Owner-gated production-connected validation and controlled upgrade — [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md). |
 
 ## Architecture & operations (short)
 
@@ -30,10 +31,11 @@
 
 ## Current task / review checkpoint
 
-- **Verified main:** `81b53d7b8d592fe8bdc418cfb9b444a4b230d273` (PR #45 merge of approved tip `e823093…`).
+- **Verified main (handoff V1 acceptance baseline):** `3f0498eeb255407e9c9724e311a179bd0383ccbc`. Product RC merge under it: PR #45 `81b53d7…`.
 - **Final RC build identity:** source `2306d62b6923139b70fcc24e783b5fac057c6d7e` under `.local\20d3-release\`.
-- **Owner Memory sync (now authorized):** `brain sync --project-id english-app`.
-- **Next plan:** [PHASE-20.3B-production-connected-validation-checklist.md](plans/PHASE-20.3B-production-connected-validation-checklist.md).
+- **Leader transition:** [LEADER_ONBOARDING_PROMPT.md](agent_playbook/LEADER_ONBOARDING_PROMPT.md) + latest Personal AI Brain Web Brief.
+- **Owner Memory sync:** `brain sync --project-id english-app` if Brain lags live Git.
+- **Next product plan (not started):** [PHASE-20.3B-production-connected-validation-checklist.md](plans/PHASE-20.3B-production-connected-validation-checklist.md).
 - **Coordination:** [ACTIVE_HANDOFF.md](agent_playbook/ACTIVE_HANDOFF.md).
 
 ## Applicable restrictions
@@ -45,9 +47,9 @@
 
 ## Next authorized action
 
-1. Owner runs `brain sync --project-id english-app` (canonical merge verified).
-2. Owner/Architect authorize Phase 20.3B production-connected validation when ready.
-3. Public release / installed EXE replacement remain separately gated.
+1. Genuine ChatGPT Leader transition using [LEADER_ONBOARDING_PROMPT.md](agent_playbook/LEADER_ONBOARDING_PROMPT.md) and the latest Web Brief.
+2. Owner runs `brain sync --project-id english-app` if Memory lags.
+3. Phase 20.3B / public release / installed EXE replacement remain separately Owner/Architect-gated.
 
 ## Pointers (WARM)
 
