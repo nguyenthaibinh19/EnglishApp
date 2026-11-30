@@ -92,24 +92,29 @@ def data_dir() -> str:
     if identity.rc_smoke:
         if not explicit:
             raise app_environment.EnvironmentIdentityError(
-                "RC smoke requires LG_DATA_DIR to point at an isolated test data root."
+                "RC smoke requires LG_DATA_DIR under the exact Owner-authorized "
+                "20d3-release root (LG_AUTHORIZED_RC_ROOT)."
             )
-        # Phase 20.3A authorized RC roots live under 20d3-release (never production AppData).
-        from learning_runtime import (
-            AUTHORIZED_RELEASE_SEGMENT,
-            network_refused_for_20d3_trial,
-            validate_release_rc_data_root,
-        )
+        # Phase 20.3 RC: exact authorized root only — no generic fallback.
+        from learning_runtime import validate_release_rc_data_root
 
-        if network_refused_for_20d3_trial() or AUTHORIZED_RELEASE_SEGMENT.lower() in os.path.normcase(
-            explicit
+        ok, detail = validate_release_rc_data_root(explicit)
+        if not ok:
+            raise app_environment.EnvironmentIdentityError(detail)
+        return app_environment.assert_data_root_allowed(detail, identity=identity)
+    if explicit:
+        # Genuine production may only use the exact AppData location.
+        if (
+            identity.runtime_environment == app_environment.ENV_PRODUCTION
+            and not identity.identity_error
+            and not identity.rc_smoke
         ):
-            ok, detail = validate_release_rc_data_root(explicit)
+            from learning_runtime import validate_genuine_production_data_root
+
+            ok, detail = validate_genuine_production_data_root(explicit)
             if not ok:
                 raise app_environment.EnvironmentIdentityError(detail)
-            return app_environment.assert_data_root_allowed(detail, identity=identity)
-        return app_environment.assert_data_root_allowed(explicit, identity=identity)
-    if explicit:
+            return detail
         return app_environment.assert_data_root_allowed(explicit, identity=identity)
     if is_frozen():
         root = os.environ.get("APPDATA") or os.path.expanduser("~")
@@ -120,6 +125,12 @@ def data_dir() -> str:
             and not identity.rc_smoke
         ):
             _migrate_user_data(os.path.join(root, "DutchGuard"), current)
+            from learning_runtime import validate_genuine_production_data_root
+
+            ok, detail = validate_genuine_production_data_root(current)
+            if not ok:
+                raise app_environment.EnvironmentIdentityError(detail)
+            return detail
         # RC / non-production frozen paths must never touch production AppData.
         if identity.rc_smoke or identity.is_non_production or identity.identity_error:
             return app_environment.assert_data_root_allowed(current, identity=identity)
@@ -638,6 +649,17 @@ def reload():
             return
     except Exception:
         pass
+    try:
+        from learning_runtime import production_rc_isolation_error
+
+        isolation = production_rc_isolation_error()
+        if isolation:
+            _DATA_ROOT_ERROR = isolation
+            ACCOUNT_TOKEN = ""
+            OPENAI_API_KEY = ""
+            return
+    except Exception:
+        pass
 
     if (
         identity.rc_smoke
@@ -649,6 +671,20 @@ def reload():
         except app_environment.EnvironmentIdentityError as error:
             _DATA_ROOT_ERROR = str(error)
             ACCOUNT_TOKEN = ""
+            OPENAI_API_KEY = ""
+            return
+    elif (
+        identity.runtime_environment == app_environment.ENV_PRODUCTION
+        and not identity.identity_error
+        and not identity.rc_smoke
+        and is_frozen()
+    ):
+        try:
+            data_dir()
+        except app_environment.EnvironmentIdentityError as error:
+            _DATA_ROOT_ERROR = str(error)
+            ACCOUNT_TOKEN = ""
+            OPENAI_API_KEY = ""
             return
     _DATA_ROOT_ERROR = ""
 

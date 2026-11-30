@@ -12,8 +12,8 @@
 | **Phase 20.3A** | **CLOSED** — `APP_20D3A_ARCHITECT_ACCEPTED_CLOSED` / `APP_20D3A_CLOSED_PRODUCTION_RC`. PR [#45](https://github.com/nguyenthaibinh19/EnglishApp/pull/45) merge `81b53d7b8d592fe8bdc418cfb9b444a4b230d273`. Adaptive Owner-accepted (`APP_20D3A_ADAPTIVE_OWNER_TRIAL_ACCEPTED`). Proposed **v1.6.0** merged, **not** released. |
 | **Knowledge lifecycle V1** | **Architect-accepted closed** (`APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`). |
 | **Continuous Leader handoff V1** | **Architect-accepted closed** (`APP_CONTINUOUS_LEADER_HANDOFF_V1_ARCHITECT_ACCEPTED_CLOSED`). Permanent kickoff: [LEADER_ONBOARDING_PROMPT.md](agent_playbook/LEADER_ONBOARDING_PROMPT.md). |
-| **Genuine Leader transition** | **Completed** — `APP_LEADER_ONBOARDING_ACCEPTED` + `APP_GENUINE_LEADER_HANDOFF_V1_ACCEPTED` (previous Leader; Owner-communicated). New ChatGPT Leader / Architect / Reviewer is active. |
-| **Phase 20.3B** | **NOT STARTED** — Owner-gated production-connected validation and controlled upgrade — [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md). |
+| **Genuine Leader transition** | **CLOSED** — `APP_GENUINE_LEADER_HANDOFF_V1_CLOSED` / docs closeout accepted. New ChatGPT Leader is active. |
+| **Phase 20.3B** | **Activation-safety preflight in review** on `phase20.3b/production-connected-validation`. Production-connected execution **NOT STARTED**. [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md). |
 
 ## Architecture & operations (short)
 
@@ -32,11 +32,12 @@
 
 ## Current task / review checkpoint
 
-- **Verified main (genuine handoff baseline):** `18d7054cb3d423c994ca6873ed4d2ce97aa37d24`. Product RC merge under it: PR #45 `81b53d7…`.
+- **Verified main:** `e6419d0a95875df3bf119a6076e954555cb4d8ee`. Product RC merge under it: PR #45 `81b53d7…`.
 - **Final RC build identity:** source `2306d62b6923139b70fcc24e783b5fac057c6d7e` under `.local\20d3-release\`.
-- **Leader:** new ChatGPT conversation active after genuine handoff (`APP_GENUINE_LEADER_HANDOFF_V1_ACCEPTED`). Kickoff file remains [LEADER_ONBOARDING_PROMPT.md](agent_playbook/LEADER_ONBOARDING_PROMPT.md).
-- **Owner Memory sync:** `brain sync --project-id english-app` if document index lags; Layer 4 checkpoint freshness is a separate Brain concern ([AI_MEMORY_EVALUATION.md](agent_playbook/AI_MEMORY_EVALUATION.md)).
-- **Next product plan (not started):** prepare a bounded Phase 20.3B Owner/Architect brief — [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md). No live activation authorized by the handoff.
+- **Leader:** new ChatGPT conversation active (`APP_GENUINE_LEADER_HANDOFF_V1_CLOSED`). Kickoff: [LEADER_ONBOARDING_PROMPT.md](agent_playbook/LEADER_ONBOARDING_PROMPT.md).
+- **Active review:** Phase 20.3B activation-safety preflight — exact `LG_AUTHORIZED_RC_ROOT` / genuine AppData pinning.
+- **Owner Memory sync:** `brain sync --project-id english-app` if document index lags; Layer 4 freshness remains a Brain concern.
+- **Next after preflight accept:** Owner/Architect brief for production-connected smoke / controlled upgrade only — [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md).
 - **Coordination:** [ACTIVE_HANDOFF.md](agent_playbook/ACTIVE_HANDOFF.md).
 
 ## Applicable restrictions
@@ -48,8 +49,8 @@
 
 ## Next authorized action
 
-1. Prepare a bounded Phase 20.3B Owner/Architect brief when requested (no activation from Leader transition alone).
-2. Owner runs `brain sync --project-id english-app` if Memory document index lags.
+1. Architect reviews activation-safety preflight (`APP_20D3B_ACTIVATION_PREFLIGHT_READY_FOR_REVIEW`).
+2. Only under a **new** brief: production-connected RC smoke and/or controlled upgrade.
 3. Public release / installed EXE replacement remain separately Owner/Architect-gated.
 
 ## Pointers (WARM)

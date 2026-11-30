@@ -19,6 +19,16 @@ def maybe_start_account_sync(
 
     No-op for guest. Never uploads machine-global guest files.
     Fail closed when environment identity forbids network writes.
+
+    Phase 20.3B note (F4 — behavior preserved, not redesigned):
+    After successful authentication outside the guest-trial boundary
+    (local-candidate / isolated 20d2 / network-refused 20d3), callers such as
+    login commit, setup wizard, and frozen startup may invoke this helper
+    automatically. Production-connected RC is **not** a guest trial, so a
+    successful login can start account sync and authorized server reads/writes
+    immediately. Future connected-smoke procedures must use a dedicated test
+    account and explicitly distinguish those server operations. This helper does
+    not add a second Owner gate.
     """
     import app_environment
 

@@ -255,3 +255,22 @@ Genuine continuity evaluation is **accepted**. Further technical review effectiv
 5. Preserve historical checkpoints rather than silently rewriting their evidence.
 
 **EnglishApp scope note:** Do not claim that another `brain sync` necessarily resolves Layer 4 staleness. No Brain engine or permission changes in this documentation checkpoint.
+
+### Follow-up (2026-11-30) — Owner sync after genuine handoff closeout
+
+- Owner performed another `brain sync --project-id english-app`.
+- New Web Brief measured by ChatGPT: **8052 bytes**.
+- New canonical briefing SHA: `e6419d0a9587` (matches live GitHub main).
+- Reported stale startup files: **0**.
+- Updated safety boundaries correctly describe Phase 20.3B preparation.
+- Layer 4 remains stale at `chk_6b15668ee6194965`.
+- Canonical sync verified; Layer 4 checkpoint freshness **still failed**.
+- Existing finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` **reproduced**.
+- Remains feedback for Antigravity — **not** an EnglishApp phase or implementation blocker.
+- Cursor MCP `memory_briefing` during 20.3B preflight also showed the same stale Layer 4 checkpoint while `source_commit_sha` matched `e6419d0a9587`.
+
+### Phase 20.3B activation-safety preflight (Cursor session)
+
+- Agent/model: Cursor Composer; review branch `phase20.3b/production-connected-validation` from main `e6419d0a9587`.
+- MCP briefing used for orientation only; live Git + full ADRs/source/tests governed implementation.
+- Brain engine/permissions: **unchanged**.

@@ -37,14 +37,24 @@ class _Guard:
         return self._locking
 
 
-def _release_root(tmp_path: Path) -> Path:
-    root = tmp_path / "20d3-release" / "data"
-    root.mkdir(parents=True)
+def _release_base(tmp_path: Path) -> Path:
+    base = tmp_path / "20d3-release"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def _release_root(tmp_path: Path, *, connected: bool = False) -> Path:
+    base = _release_base(tmp_path)
+    root = base / ("data-connected" if connected else "data")
+    root.mkdir(parents=True, exist_ok=True)
     return root
 
 
-def _isolate_production_rc(monkeypatch, tmp_path: Path, *, network_refused: bool = True):
-    data = _release_root(tmp_path)
+def _isolate_production_rc(
+    monkeypatch, tmp_path: Path, *, network_refused: bool = True, connected: bool = False
+):
+    data = _release_root(tmp_path, connected=connected)
+    monkeypatch.setenv("LG_AUTHORIZED_RC_ROOT", str(_release_base(tmp_path)))
     monkeypatch.setenv("LG_DATA_DIR", str(data))
     monkeypatch.setenv("LG_RC_SMOKE", "1")
     if network_refused:
@@ -130,8 +140,10 @@ def test_synthetic_readiness_env_does_not_authorize_production_rc(monkeypatch, t
 
 
 def test_genuine_production_mode_without_rc_smoke(monkeypatch, tmp_path):
-    data = tmp_path / "langstudyguard"
+    appdata = tmp_path / "Roaming"
+    data = appdata / "langstudyguard"
     data.mkdir(parents=True)
+    monkeypatch.setenv("APPDATA", str(appdata))
     monkeypatch.setenv("LG_DATA_DIR", str(data))
     monkeypatch.delenv("LG_RC_SMOKE", raising=False)
     monkeypatch.delenv("LG_PRODUCTION_ADAPTIVE_READY", raising=False)
@@ -444,6 +456,7 @@ def test_network_refused_reload_clears_stored_account_token(monkeypatch, tmp_pat
         '{"account_token":"must-not-load","account_user_id":9,"environment":"rc-smoke"}',
         encoding="utf-8",
     )
+    monkeypatch.setenv("LG_AUTHORIZED_RC_ROOT", str(_release_base(tmp_path)))
     monkeypatch.setenv("LG_DATA_DIR", str(data))
     monkeypatch.setenv("LG_RC_SMOKE", "1")
     monkeypatch.setenv("LG_20D3_NETWORK_REFUSED", "1")
@@ -504,6 +517,8 @@ def test_production_rc_refuses_retired_candidate_and_recovery_roots(monkeypatch,
         or "trial" in reason
         or "release" in reason
         or "retired" in reason
+        or "authorized" in reason
+        or "not authorized" in reason
     )
 
     readiness = tmp_path / "20d2-readiness" / "data"
@@ -534,3 +549,197 @@ def test_account_sync_bootstrap_respects_network_refused_guest_trial(monkeypatch
     stop_active()
     assert maybe_start_account_sync() is None
     assert active_engine() is None
+
+
+# --- Phase 20.3B activation-safety preflight (Architect F1–F3) ---
+
+
+def test_f1_exact_authorized_rc_root_accepted(monkeypatch, tmp_path):
+    from learning_runtime import validate_release_rc_data_root
+
+    data = _isolate_production_rc(monkeypatch, tmp_path, network_refused=True)
+    ok, detail = validate_release_rc_data_root(str(data))
+    assert ok is True
+    assert Path(detail) == data.resolve()
+
+
+def test_f1_same_name_20d3_release_under_unauthorized_parent_refused(monkeypatch, tmp_path):
+    from learning_runtime import validate_release_rc_data_root
+
+    authorized = _release_base(tmp_path / "authorized")
+    (authorized / "data").mkdir(parents=True)
+    decoy_base = tmp_path / "elsewhere" / "20d3-release"
+    decoy = decoy_base / "data"
+    decoy.mkdir(parents=True)
+    monkeypatch.setenv("LG_AUTHORIZED_RC_ROOT", str(authorized))
+    monkeypatch.setenv("LG_DATA_DIR", str(decoy))
+    ok, detail = validate_release_rc_data_root(str(decoy))
+    assert ok is False
+    assert "authorized" in detail.lower() or "LG_AUTHORIZED_RC_ROOT" in detail
+
+
+def test_f2_connected_rc_without_authorized_root_refused(monkeypatch, tmp_path):
+    from learning_runtime import validate_release_rc_data_root
+
+    data = _release_root(tmp_path, connected=True)
+    monkeypatch.delenv("LG_AUTHORIZED_RC_ROOT", raising=False)
+    monkeypatch.setenv("LG_DATA_DIR", str(data))
+    monkeypatch.setenv("LG_RC_SMOKE", "1")
+    monkeypatch.delenv("LG_20D3_NETWORK_REFUSED", raising=False)
+    monkeypatch.setattr(config, "is_frozen", lambda: True)
+    monkeypatch.setattr(
+        config,
+        "environment_identity",
+        lambda: type(
+            "I",
+            (),
+            {
+                "is_production": True,
+                "rc_smoke": True,
+                "local_candidate": False,
+                "isolated_rc": False,
+                "build_channel": "production",
+                "runtime_environment": "production",
+                "is_non_production": False,
+                "identity_error": "",
+                "data_folder": "langstudyguard-rc",
+            },
+        )(),
+    )
+    app_environment.reset_identity_cache()
+    assert resolve_learning_runtime_mode() == LearningRuntimeMode.UNSUPPORTED
+    ok, detail = validate_release_rc_data_root(str(data))
+    assert ok is False
+    assert "LG_AUTHORIZED_RC_ROOT" in detail
+
+
+def test_f2_connected_rc_authorized_data_connected_accepted(monkeypatch, tmp_path):
+    data = _isolate_production_rc(monkeypatch, tmp_path, network_refused=False, connected=True)
+    assert resolve_learning_runtime_mode() == LearningRuntimeMode.PRODUCTION_RC
+    decision = evaluate_practice_persistence(str(data), language_code="nl")
+    assert decision.allowed is True
+
+
+def test_f3_genuine_production_refuses_non_appdata_root(monkeypatch, tmp_path):
+    from learning_runtime import authorize_genuine_production
+
+    appdata = tmp_path / "Roaming"
+    appdata.mkdir()
+    wrong = tmp_path / "not-appdata" / "langstudyguard"
+    wrong.mkdir(parents=True)
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setenv("LG_DATA_DIR", str(wrong))
+    monkeypatch.setattr(config, "is_frozen", lambda: True)
+    monkeypatch.setattr(
+        config,
+        "environment_identity",
+        lambda: type(
+            "I",
+            (),
+            {
+                "is_production": True,
+                "rc_smoke": False,
+                "local_candidate": False,
+                "isolated_rc": False,
+                "build_channel": "production",
+                "runtime_environment": "production",
+                "is_non_production": False,
+                "identity_error": "",
+                "data_folder": "langstudyguard",
+            },
+        )(),
+    )
+    app_environment.reset_identity_cache()
+    ok, detail = authorize_genuine_production(frozen=True)
+    assert ok is False
+    assert "exact" in detail.lower() or "appdata" in detail.lower()
+
+
+def test_f3_genuine_production_accepts_exact_appdata(monkeypatch, tmp_path):
+    from learning_runtime import authorize_genuine_production, validate_genuine_production_data_root
+
+    appdata = tmp_path / "Roaming"
+    data = appdata / "langstudyguard"
+    data.mkdir(parents=True)
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.delenv("LG_DATA_DIR", raising=False)
+    monkeypatch.setattr(config, "is_frozen", lambda: True)
+    monkeypatch.setattr(
+        config,
+        "environment_identity",
+        lambda: type(
+            "I",
+            (),
+            {
+                "is_production": True,
+                "rc_smoke": False,
+                "local_candidate": False,
+                "isolated_rc": False,
+                "build_channel": "production",
+                "runtime_environment": "production",
+                "is_non_production": False,
+                "identity_error": "",
+                "data_folder": "langstudyguard",
+            },
+        )(),
+    )
+    app_environment.reset_identity_cache()
+    ok, detail = authorize_genuine_production(frozen=True)
+    assert ok is True
+    assert Path(detail) == data.resolve()
+    ok2, detail2 = validate_genuine_production_data_root(str(data))
+    assert ok2 is True
+    assert Path(detail2) == data.resolve()
+
+
+def test_f1_rc_refuses_production_appdata_overlap(monkeypatch, tmp_path):
+    from learning_runtime import validate_release_rc_data_root
+
+    authorized = _release_base(tmp_path)
+    (authorized / "data").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("LG_AUTHORIZED_RC_ROOT", str(authorized))
+    appdata = tmp_path / "Roaming"
+    prod = appdata / "langstudyguard"
+    prod.mkdir(parents=True)
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setenv("LG_DATA_DIR", str(prod))
+    ok, detail = validate_release_rc_data_root(str(prod))
+    assert ok is False
+
+
+def test_production_rc_reload_fails_closed_without_authorized_root(monkeypatch, tmp_path):
+    data = _release_root(tmp_path)
+    settings = data / "settings.json"
+    settings.write_text("{}", encoding="utf-8")
+    monkeypatch.delenv("LG_AUTHORIZED_RC_ROOT", raising=False)
+    monkeypatch.setenv("LG_DATA_DIR", str(data))
+    monkeypatch.setenv("LG_RC_SMOKE", "1")
+    monkeypatch.setenv("LG_20D3_NETWORK_REFUSED", "1")
+    monkeypatch.setattr(config, "SETTINGS_FILE", str(settings))
+    monkeypatch.setattr(config, "is_frozen", lambda: True)
+    monkeypatch.setattr(
+        config,
+        "environment_identity",
+        lambda: type(
+            "I",
+            (),
+            {
+                "is_production": True,
+                "rc_smoke": True,
+                "local_candidate": False,
+                "isolated_rc": False,
+                "build_channel": "production",
+                "runtime_environment": "production",
+                "is_non_production": False,
+                "identity_error": "",
+                "data_folder": "langstudyguard-rc",
+                "version": "1.6.0",
+                "network_writes_allowed": False,
+            },
+        )(),
+    )
+    app_environment.reset_identity_cache()
+    config.ACCOUNT_TOKEN = "must-clear"
+    config.reload()
+    assert config.data_root_error()
+    assert config.ACCOUNT_TOKEN == ""

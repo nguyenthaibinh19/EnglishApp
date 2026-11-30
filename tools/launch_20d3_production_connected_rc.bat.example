@@ -14,11 +14,13 @@ if not exist "%EXE%" (
 
 if not exist "%DATA%" mkdir "%DATA%"
 
+set "LG_AUTHORIZED_RC_ROOT=%ROOT%"
 set "LG_DATA_DIR=%DATA%"
 set "LG_RC_SMOKE=1"
 REM Explicitly clear network-refused trial marker for connected smoke:
 set "LG_20D3_NETWORK_REFUSED="
 REM Owner supplies ACCOUNT credentials via the RC UI — do not embed tokens here.
+REM Connected RC is not a guest trial: successful login may auto-start account sync.
 
 echo === Owner-authorized production-connected RC smoke ===
 echo EXE: %EXE%

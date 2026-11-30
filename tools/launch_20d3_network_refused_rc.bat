@@ -15,6 +15,7 @@ if not exist "%EXE%" (
 
 if not exist "%DATA%" mkdir "%DATA%"
 
+set "LG_AUTHORIZED_RC_ROOT=%ROOT%"
 set "LG_DATA_DIR=%DATA%"
 set "LG_RC_SMOKE=1"
 set "LG_20D3_NETWORK_REFUSED=1"

@@ -33,6 +33,9 @@ ENV_PRODUCTION_ADAPTIVE = "LG_PRODUCTION_ADAPTIVE_READY"
 ENV_LOCKED_ADAPTIVE_READY = "LG_LOCKED_ADAPTIVE_READY"
 ENV_ISOLATED_RC = "LG_20D2_ISOLATED_RC"
 ENV_20D3_NETWORK_REFUSED = "LG_20D3_NETWORK_REFUSED"
+# Exact Owner-authorized Phase 20.3 RC base (the ``20d3-release`` directory).
+# Set by Owner launchers only — never bake a personal workstation path into app code.
+ENV_AUTHORIZED_RC_ROOT = "LG_AUTHORIZED_RC_ROOT"
 CLI_ISOLATED_RC = "--20d2-isolated-rc"
 REQUIRED_FROZEN_CHANNEL = "development"
 # Product feature gate for unlocked Adaptive on production / production RC.
@@ -48,6 +51,99 @@ def _path_has_segment(path: str, segment: str) -> bool:
     parts = os.path.normpath(path).replace("/", os.sep).split(os.sep)
     needle = segment.lower()
     return any(part.lower() == needle for part in parts if part)
+
+
+def _path_equal_or_under(candidate: str, root: str) -> bool:
+    left = os.path.normcase(candidate).rstrip("\\/")
+    right = os.path.normcase(root).rstrip("\\/")
+    if not left or not right:
+        return False
+    if left == right:
+        return True
+    return left.startswith(right + os.sep)
+
+
+def _refuse_symlink_or_reparse_components(path: str) -> Optional[str]:
+    """Refuse symlink/junction/reparse components, including ancestors (fail closed)."""
+    raw = os.path.expandvars(os.path.expanduser((path or "").strip()))
+    if not raw:
+        return "empty path"
+    try:
+        absolute = os.path.abspath(raw)
+    except OSError as error:
+        return f"path resolution failed: {error}"
+    drive, tail = os.path.splitdrive(absolute)
+    parts = [part for part in tail.replace("/", os.sep).split(os.sep) if part]
+    if drive:
+        current = drive + os.sep
+    elif absolute.startswith(os.sep):
+        current = os.sep
+    else:
+        current = ""
+    try:
+        for part in parts:
+            current = os.path.join(current, part) if current else part
+            if not (os.path.lexists(current)):
+                continue
+            if os.path.islink(current):
+                return f"refused symlink/junction component: {current}"
+            if os.name == "nt":
+                try:
+                    import ctypes
+
+                    attrs = ctypes.windll.kernel32.GetFileAttributesW(str(current))
+                    # INVALID_FILE_ATTRIBUTES == -1
+                    if attrs != -1 and (attrs & 0x400):  # FILE_ATTRIBUTE_REPARSE_POINT
+                        return f"refused reparse-point component: {current}"
+                except Exception as error:
+                    return f"reparse-point inspection failed: {error}"
+    except OSError as error:
+        return f"path component inspection failed: {error}"
+    return None
+
+
+def resolve_activation_path(path: str) -> tuple[bool, str]:
+    """Normalize/resolve an activation path. Fail closed on resolution errors."""
+    raw = str(path or "").strip()
+    if not raw:
+        return False, "empty path"
+    problem = _refuse_symlink_or_reparse_components(raw)
+    if problem:
+        return False, problem
+    try:
+        from app_environment import normalize_fs_path
+
+        resolved = normalize_fs_path(raw)
+    except Exception as error:
+        return False, f"path resolution failed: {error}"
+    if not resolved:
+        return False, "path resolution failed"
+    # Re-check after realpath in case resolution landed on a different tree.
+    problem = _refuse_symlink_or_reparse_components(resolved)
+    if problem:
+        return False, problem
+    return True, resolved
+
+
+def authorized_release_rc_base() -> tuple[bool, str]:
+    """Exact Owner-authorized ``20d3-release`` base from ``LG_AUTHORIZED_RC_ROOT``."""
+    raw = (os.environ.get(ENV_AUTHORIZED_RC_ROOT) or "").strip()
+    if not raw:
+        return False, (
+            "Production RC requires LG_AUTHORIZED_RC_ROOT set to the exact "
+            f"Owner-authorized {AUTHORIZED_RELEASE_SEGMENT} directory "
+            "(launcher-supplied; not a path-segment guess)."
+        )
+    ok, resolved = resolve_activation_path(raw)
+    if not ok:
+        return False, f"LG_AUTHORIZED_RC_ROOT invalid: {resolved}"
+    base_name = os.path.basename(resolved.rstrip("\\/"))
+    if os.path.normcase(base_name) != os.path.normcase(AUTHORIZED_RELEASE_SEGMENT):
+        return False, (
+            f"LG_AUTHORIZED_RC_ROOT basename must be {AUTHORIZED_RELEASE_SEGMENT!r} "
+            f"(got {base_name!r}): {resolved}"
+        )
+    return True, resolved
 
 
 def isolated_rc_markers_present(*, frozen: Optional[bool] = None) -> bool:
@@ -96,18 +192,41 @@ def validate_isolated_rc_data_root(path: str = None) -> tuple[bool, str]:
 
 
 def validate_release_rc_data_root(path: str = None) -> tuple[bool, str]:
-    """Authorize Phase 20.3 RC data under ``20d3-release`` (not production AppData)."""
+    """Authorize Phase 20.3 RC data under the exact Owner-authorized RC base.
+
+    ``LG_AUTHORIZED_RC_ROOT`` must resolve to the exact ``20d3-release`` directory
+    supplied by the Owner launcher. ``LG_DATA_DIR`` must resolve to that base or a
+    descendant (typically ``data`` or ``data-connected``). A directory merely
+    *named* ``20d3-release`` under an unauthorized parent is refused.
+    """
     explicit = (os.environ.get("LG_DATA_DIR") or "").strip()
     root = str(path if path is not None else explicit).strip()
-    if not root or not explicit:
+    if not root:
         return False, (
-            "Production RC trial requires LG_DATA_DIR under an isolated "
-            f"{AUTHORIZED_RELEASE_SEGMENT} directory."
+            "Production RC requires LG_DATA_DIR under the exact Owner-authorized "
+            f"{AUTHORIZED_RELEASE_SEGMENT} root."
         )
-    resolved = os.path.abspath(root)
+    if path is None and not explicit:
+        return False, (
+            "Production RC requires LG_DATA_DIR under the exact Owner-authorized "
+            f"{AUTHORIZED_RELEASE_SEGMENT} root."
+        )
+    ok_base, base = authorized_release_rc_base()
+    if not ok_base:
+        return False, base
+    ok_path, resolved = resolve_activation_path(root)
+    if not ok_path:
+        return False, resolved
+    if not _path_equal_or_under(resolved, base):
+        return False, (
+            "Production RC data root must resolve under LG_AUTHORIZED_RC_ROOT "
+            f"{base!r} (got {resolved!r}). Same-name {AUTHORIZED_RELEASE_SEGMENT!r} "
+            "directories under other parents are refused."
+        )
+    # Defense in depth: still require the release segment on the authorized path.
     if not _path_has_segment(resolved, AUTHORIZED_RELEASE_SEGMENT):
         return False, (
-            f"Production RC trial data root must include path segment "
+            f"Production RC data root must include path segment "
             f"{AUTHORIZED_RELEASE_SEGMENT!r}: {resolved}"
         )
     try:
@@ -118,6 +237,32 @@ def validate_release_rc_data_root(path: str = None) -> tuple[bool, str]:
             return False, problem
     except Exception as error:
         return False, str(error)
+    return True, resolved
+
+
+def validate_genuine_production_data_root(path: str = None) -> tuple[bool, str]:
+    """Require the exact resolved production AppData location (ADR-025 / 20.3B)."""
+    try:
+        from app_environment import production_data_dir
+    except Exception as error:
+        return False, f"production AppData location unavailable: {error}"
+    try:
+        expected_raw = production_data_dir()
+    except Exception as error:
+        return False, f"production AppData location unavailable: {error}"
+    ok_expected, expected = resolve_activation_path(expected_raw)
+    if not ok_expected:
+        return False, f"production AppData resolution failed: {expected}"
+    explicit = (os.environ.get("LG_DATA_DIR") or "").strip()
+    root = str(path if path is not None else (explicit or expected_raw)).strip()
+    ok_path, resolved = resolve_activation_path(root)
+    if not ok_path:
+        return False, resolved
+    if os.path.normcase(resolved.rstrip("\\/")) != os.path.normcase(expected.rstrip("\\/")):
+        return False, (
+            "genuine production requires the exact resolved AppData root "
+            f"{expected!r} (got {resolved!r})"
+        )
     return True, resolved
 
 
@@ -249,10 +394,13 @@ def resolve_learning_runtime_mode(*, frozen: Optional[bool] = None) -> LearningR
 
     try:
         identity = config.environment_identity()
-        if getattr(identity, "rc_smoke", False):
-            return LearningRuntimeMode.PRODUCTION_RC
     except Exception:
-        pass
+        identity = None
+    if identity is not None and getattr(identity, "rc_smoke", False):
+        ok_rc, _rc_detail = validate_release_rc_data_root()
+        if ok_rc:
+            return LearningRuntimeMode.PRODUCTION_RC
+        return LearningRuntimeMode.UNSUPPORTED
 
     if isolated_rc_markers_present(frozen=frozen):
         ok, _detail = authorize_isolated_rc(frozen=frozen)
@@ -330,7 +478,26 @@ def authorize_genuine_production(*, frozen: Optional[bool] = None) -> tuple[bool
             f"production requires build_channel=production and "
             f"runtime_environment=production (got {channel!r}/{runtime!r})"
         )
-    return True, "verified frozen production identity"
+    ok_root, root_detail = validate_genuine_production_data_root()
+    if not ok_root:
+        return False, root_detail
+    return True, root_detail
+
+
+def production_rc_isolation_error() -> str:
+    """Non-empty when rc_smoke is claimed but the exact RC root is unauthorized."""
+    try:
+        import config
+
+        identity = config.environment_identity()
+        if not getattr(identity, "rc_smoke", False):
+            return ""
+    except Exception:
+        return ""
+    ok, detail = validate_release_rc_data_root()
+    if ok:
+        return ""
+    return detail
 
 
 def production_connected_rc_active() -> bool:
