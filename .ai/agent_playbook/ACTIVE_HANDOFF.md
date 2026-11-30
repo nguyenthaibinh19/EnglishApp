@@ -46,7 +46,7 @@ Rolling HOT coordination for continuous Leader recovery. Product position: [curr
 
 ## 8. Authorized / unauthorized
 
-**Authorized now:** Architect review of R1 preflight.  
+**Authorized now:** Architect review of R1 preflight.
 **Unauthorized:** Merge; production-connected execution; real learner AppData; Brain engine changes; inventing decisions.
 
 ## 9. Next permitted action / STOP
