@@ -10,7 +10,7 @@ Owner-approved documentation lifecycle for reducing startup context while preser
 
 | Tier | Intent | Typical contents | Default agent behavior |
 |------|--------|------------------|------------------------|
-| **HOT** | Current operational orientation | `current_state.md`, `ACTIVE_HANDOFF.md`, compact navigation (`README.md`), applicable STOP/safety boundaries surfaced in briefing | Read at session start (or via MCP briefing) |
+| **HOT** | Current operational orientation | `current_state.md`, `ACTIVE_HANDOFF.md`, `LEADER_ONBOARDING_PROMPT.md`, compact navigation (`README.md`), applicable STOP/safety boundaries surfaced in briefing | Read at session start (or via MCP briefing) |
 | **WARM** | Task-relevant depth | Active ADRs, `invariants.md`, `architecture.md`, active/deferred plans, procedures, `lessons.md`, contracts | Retrieve on demand for the active task |
 | **COLD** | Historical investigation | Archived checkpoints, superseded designs, retired procedures, completed evidence no longer needed routinely | Retrieve **only** for explicit historical investigation |
 
@@ -46,6 +46,7 @@ Temperature ≠ lifecycle status. An **ACTIVE** restriction may live in a WARM p
 |----------|----------|--------------|
 | `current_state.md` | Rolling replacement | HOT |
 | `ACTIVE_HANDOFF.md` | Rolling replacement | HOT |
+| `LEADER_ONBOARDING_PROMPT.md` | Maintained reference | HOT |
 | `README.md` (`.ai/`) | Rolling replacement | HOT |
 | `roadmap.md` | Rolling + archive older narrative via Git | HOT (compact) / historical text COLD via Git |
 | `AI_AGENT_WORKFLOW.md` | Maintained reference | HOT/WARM |
@@ -125,8 +126,17 @@ After an **accepted** branch that contains **canonical documentation changes** i
 brain sync --project-id english-app
 ```
 
+Known Web Brief output path (Owner workstation; **not** stored as a second canonical brief inside EnglishApp):
+
+```text
+D:\AI memory\brain-data\briefs\english-app-web-brief.md
+```
+
+Path verified against Owner sync helper convention (`D:\AI memory\sync-brain.ps1` → `brain-data\briefs\<project_id>-web-brief.md`) and file presence at Continuous Leader handoff addendum time. Roles and fallback rules: [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) §6.
+
 - Do **not** run this sync before the canonical merge.
 - Do **not** modify Brain permissions or engine configuration as part of ordinary documentation closeout.
+- Do **not** hand-edit a parallel Web Brief under `.ai/`.
 - Memory remains reference-only; live Git on `main` stays authoritative until the sync catches up.
 
 ### Documentation lint recommendations (manual / future tooling)

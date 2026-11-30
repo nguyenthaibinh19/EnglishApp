@@ -148,9 +148,16 @@ Do not invent measurements. Use **N/A** when unavailable. Distinguish measured m
 - Benefits (subjective): Memory tip now aligned with post-20.3A main after Owner sync. Overhead: Layer 4 still requires discounting.
 - Brain engine/permissions: **unchanged**. No synthetic continuity benchmark run.
 
+### Continuous Leader handoff V1 addendum (permanent prompt + Web Brief ownership)
+
+- Agent/model: Cursor Composer agent; documentation-only addendum on verified main `0fda32cd6143…`.
+- Added HOT `LEADER_ONBOARDING_PROMPT.md`; Web Brief path documented via Owner `sync-brain.ps1` convention; file present at `D:\AI memory\brain-data\briefs\english-app-web-brief.md` (~8000 bytes observed).
+- MCP retrieval: none required for this addendum. Token telemetry: **N/A**.
+- Brain engine/permissions: **unchanged**. No second Web Brief inside EnglishApp.
+
 ## Next genuine Leader handoff — evaluation checklist
 
-When the Owner starts a **real** new ChatGPT Leader chat (not a Cursor self-summary), append one observation covering:
+When the Owner starts a **real** new ChatGPT Leader chat (not a Cursor self-summary), using [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md), append one observation covering:
 
 | Field | Record |
 |-------|--------|

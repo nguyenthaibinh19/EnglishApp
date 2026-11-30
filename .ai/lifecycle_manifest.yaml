@@ -44,7 +44,12 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
-  notes: 'Continuous Leader handoff & Memory-first onboarding V1; kickoff §3.3'
+  notes: 'Continuous Leader handoff & Memory-first onboarding V1; permanent prompt → LEADER_ONBOARDING_PROMPT.md'
+- path: agent_playbook/LEADER_ONBOARDING_PROMPT.md
+  tier: HOT
+  status: ACTIVE
+  strategy: maintained_reference
+  notes: 'Permanent ChatGPT Leader onboarding prompt; single canonical copy'
 - path: agent_playbook/ENGINEERING_AND_DIFF_STANDARD.md
   tier: WARM
   status: ACTIVE

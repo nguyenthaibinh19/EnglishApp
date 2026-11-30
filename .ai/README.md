@@ -28,7 +28,8 @@ The **external** EnglishApp read-only Personal AI Brain MCP pilot is **approved*
 |------|------|
 | [current_state.md](current_state.md) | Released vs merged vs pending; restrictions; next action |
 | [agent_playbook/ACTIVE_HANDOFF.md](agent_playbook/ACTIVE_HANDOFF.md) | Continuous Leader coordination checkpoint |
-| [agent_playbook/CHAT_HANDOFF_PROTOCOL.md](agent_playbook/CHAT_HANDOFF_PROTOCOL.md) | Continuous handoff + Memory-first Leader onboarding (kickoff §3.3) |
+| [agent_playbook/CHAT_HANDOFF_PROTOCOL.md](agent_playbook/CHAT_HANDOFF_PROTOCOL.md) | Continuous handoff + Memory-first Leader onboarding |
+| [agent_playbook/LEADER_ONBOARDING_PROMPT.md](agent_playbook/LEADER_ONBOARDING_PROMPT.md) | Permanent ChatGPT Leader onboarding prompt (copy-ready) |
 | [roadmap.md](roadmap.md) | Directional plan (compact) |
 | [agent_playbook/NEGATIVE_KNOWLEDGE.md](agent_playbook/NEGATIVE_KNOWLEDGE.md) | Rejected / FAIL / deferred pointers |
 

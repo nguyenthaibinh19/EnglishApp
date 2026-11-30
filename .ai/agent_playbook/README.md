@@ -34,7 +34,8 @@ Documentation checkpoints are standing owner authorization as of 2026-11-16. The
 6. The ADR, architecture page, or procedure for the task
 7. The code and tests named by the brief
 8. [`CHAT_HANDOFF_PROTOCOL.md`](CHAT_HANDOFF_PROTOCOL.md) when a chat must be resumed elsewhere
-9. One dated handoff only when the brief says to resume that snapshot
+9. [`LEADER_ONBOARDING_PROMPT.md`](LEADER_ONBOARDING_PROMPT.md) for a new ChatGPT Leader conversation
+10. One dated handoff only when the brief says to resume that snapshot
 
 ## Files
 
@@ -42,6 +43,7 @@ Documentation checkpoints are standing owner authorization as of 2026-11-16. The
 |---|---|
 | [AI_AGENT_WORKFLOW.md](AI_AGENT_WORKFLOW.md) | Canonical collaboration workflow |
 | [ENGINEERING_AND_DIFF_STANDARD.md](ENGINEERING_AND_DIFF_STANDARD.md) | Briefs, tests, diffs, commit, and production boundaries |
-| [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) | How to write and read a chat handoff |
+| [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) | Continuous Leader handoff + Memory-first onboarding |
+| [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md) | Permanent ChatGPT Leader onboarding prompt |
 | [ACTIVE_HANDOFF.md](ACTIVE_HANDOFF.md) | Rolling coordination checkpoint |
 | [handoffs/](handoffs/) | Immutable dated snapshots |

@@ -2,7 +2,7 @@
 
 Canonical protocol for ChatGPT Leader/Architect replacement, including unexpected conversation context exhaustion. Owner-approved continuous readiness.
 
-Related: [ACTIVE_HANDOFF.md](ACTIVE_HANDOFF.md) (rolling coordination) · [AI_AGENT_WORKFLOW.md](AI_AGENT_WORKFLOW.md) (roles & briefs) · [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md) (HOT/WARM/COLD) · [current_state.md](../current_state.md) (accepted product position).
+Related: [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md) (permanent kickoff) · [ACTIVE_HANDOFF.md](ACTIVE_HANDOFF.md) (rolling coordination) · [AI_AGENT_WORKFLOW.md](AI_AGENT_WORKFLOW.md) (roles & briefs) · [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md) (HOT/WARM/COLD) · [current_state.md](../current_state.md) (accepted product position).
 
 ## 1. Canonical state vs active working state
 
@@ -78,22 +78,11 @@ A new Leader recovers sufficient understanding **without** reading the entire `.
 
 **Onboarding does not authorize** implementation, source changes, merge, deployment, or production activation.
 
-### 3.3 Copy-ready new-chat kickoff prompt
+### 3.3 Permanent new-chat kickoff prompt
 
-> You are ChatGPT Leader / Architect / Reviewer for `nguyenthaibinh19/EnglishApp`. Speak Vietnamese with the Owner; keep Cursor briefs and repo docs in clear technical English.
->
-> Follow `.ai/agent_playbook/CHAT_HANDOFF_PROTOCOL.md` (Continuous Leader handoff & Memory-first onboarding V1).
->
-> 1) Read Personal AI Brain Web Brief or MCP `memory_briefing` if available.  
-> 2) Verify live Git: `origin/main`, active branch/PR, and SHAs.  
-> 3) Read `.ai/current_state.md` and `.ai/agent_playbook/ACTIVE_HANDOFF.md` from the applicable branch.  
-> 4) Read HOT docs; retrieve only relevant WARM knowledge.  
-> 5) Before consequential decisions, read full applicable invariants/ADRs plus relevant source and tests.  
-> 6) Use COLD archive only for explicit historical investigation.  
-> 7) Reconcile Memory vs live Git; distinguish canonical `main` from active unmerged work. Memory is never execution authorization.  
-> 8) Return `APP_LEADER_ONBOARDING_ACCEPTED` or `APP_LEADER_ONBOARDING_PARTIAL` with: product position, active task, latest Owner/Leader decisions, authorization boundaries, next permitted action, STOP conditions, and any unrecoverable gaps.
->
-> Do not invent Owner/Leader decisions. Do not start Phase 20.3B, implementation, merge, deploy, or production activation from onboarding alone. Distinguish IMPLEMENTED / TESTED / REPORTED / ACCEPTED / COMMITTED / PUSHED / DEPLOYED.
+**Canonical prompt file:** [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md) (HOT / ACTIVE / maintained_reference).
+
+The Owner may start a new ChatGPT conversation with only a repository link to that file and an instruction to read and execute it. Do **not** duplicate the full prompt body in this protocol or other docs.
 
 ## 4. Continuity evaluation (next genuine Leader handoff)
 
@@ -115,3 +104,29 @@ Do **not** claim continuity success from a self-generated summary alone. Do **no
 ## 5. Safety
 
 Never paste passwords, tokens, credential URLs, live learner rows, or private identities into handoffs, Memory, or chat. Use repository-relative and `%APPDATA%` / `%LOCALAPPDATA%` forms.
+
+## 6. Web Brief ownership (derived reference only)
+
+| Role | Responsibility |
+|------|----------------|
+| **ChatGPT Leader** | Defines onboarding requirements, decision authority, and acceptance criteria |
+| **Cursor** | Maintains canonical `.ai/` documentation and rolling `ACTIVE_HANDOFF.md` |
+| **Personal AI Brain** | Generates the Web Brief from indexed knowledge |
+| **Antigravity** | Maintains the Brain engine and briefing-generation logic |
+| **Owner** | Provides the generated Web Brief to ChatGPT Web when direct MCP access is unavailable; runs post-merge sync |
+
+Do **not** manually maintain a second canonical Web Brief inside EnglishApp. The Web Brief is **derived reference context**, not a source of authorization. Preserve GitHub fallback, live revision verification, and active-branch recovery when Memory is stale or MCP is unavailable.
+
+**Post-merge sync (Owner), after verified remote `main`:**
+
+```text
+brain sync --project-id english-app
+```
+
+**Known Web Brief output path (Owner workstation):**
+
+```text
+D:\AI memory\brain-data\briefs\english-app-web-brief.md
+```
+
+**Path status:** Verified against the Owner Personal AI Brain sync helper convention (`brain-data\briefs\<project_id>-web-brief.md` in `D:\AI memory\sync-brain.ps1`) and confirmed present on the Owner workstation at addendum time. Not a second EnglishApp source of truth. If the Brain data-dir or sync helper changes, Antigravity/Owner update this path note; mark **reported / pending confirmation** until re-verified.

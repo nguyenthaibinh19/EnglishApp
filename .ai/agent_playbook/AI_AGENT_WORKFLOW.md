@@ -30,7 +30,7 @@ If documents disagree, name the inconsistency; check Git, code, tests and dated 
 
 Lifecycle policy: [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md). Negative knowledge: [NEGATIVE_KNOWLEDGE.md](NEGATIVE_KNOWLEDGE.md).
 
-**Leader / Architect replacement:** use the full continuous handoff and Memory-first onboarding sequence in [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) (canonical vs active working state; always-ready `ACTIVE_HANDOFF.md`; readiness markers `APP_LEADER_ONBOARDING_ACCEPTED` / `APP_LEADER_ONBOARDING_PARTIAL`; copy-ready kickoff in §3.3). Do not duplicate that protocol here.
+**Leader / Architect replacement:** use the continuous handoff and Memory-first onboarding sequence in [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) (canonical vs active working state; always-ready `ACTIVE_HANDOFF.md`; readiness markers `APP_LEADER_ONBOARDING_ACCEPTED` / `APP_LEADER_ONBOARDING_PARTIAL`). Permanent copy-ready kickoff: [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md). Do not duplicate that protocol or the full prompt here.
 
 **Any agent (compact):**
 
@@ -103,7 +103,7 @@ Never blur: prepared ≠ committed ≠ pushed ≠ installed ≠ enabled ≠ oper
 
 State a concise verdict and exactly one next action. For implementation, send **one consolidated Cursor brief** and **one consolidated feedback batch**, not a sequence of prompts for ordinary internal steps. Review proportionately to risk; do not require repeated approval for preauthorized work. Keep unresolved blockers explicit. Do not promise background completion.
 
-See `ENGINEERING_AND_DIFF_STANDARD.md` for coding/review standards. See [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) for continuous Leader handoff, Memory-first onboarding, and the copy-ready new-chat kickoff.
+See `ENGINEERING_AND_DIFF_STANDARD.md` for coding/review standards. See [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) for continuous Leader handoff and Memory-first onboarding; see [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md) for the permanent new-chat kickoff.
 
 ## 9. Establish the baseline before acting
 
