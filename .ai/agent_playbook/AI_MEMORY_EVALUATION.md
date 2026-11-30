@@ -137,3 +137,33 @@ Do not invent measurements. Use **N/A** when unavailable. Distinguish measured m
 - Additional disk reads: HOT docs, lifecycle manifest/archive presence checks, Phase 20.3B checklist authoring.
 - Benefits (subjective): briefing sufficient for merge protocol. Overhead: must instruct Owner sync after verified main (agent does not run `brain sync`).
 - Brain engine/permissions: **unchanged**.
+
+### Continuous Leader handoff V1 (docs governance)
+
+- Agent/model: Cursor Composer agent; documentation-only task on verified main `5b53d239c959…`.
+- MCP `memory_briefing`: **succeeded** — `rendered_bytes` 7994; `mandatory_safety_preserved` true; `source_commit_sha` `5b53d239c959…` (matches live canonical main).
+- MCP retrieval calls: **1** (briefing). Token telemetry: **N/A**.
+- Useful: HOT STOP + 20.3A closed position. Stale: Layer 4 checkpoint still Phase 20.2 narrative.
+- Additional disk reads: `CHAT_HANDOFF_PROTOCOL.md`, workflow, lifecycle, ACTIVE_HANDOFF (before rewrite).
+- Benefits (subjective): Memory tip now aligned with post-20.3A main after Owner sync. Overhead: Layer 4 still requires discounting.
+- Brain engine/permissions: **unchanged**. No synthetic continuity benchmark run.
+
+## Next genuine Leader handoff — evaluation checklist
+
+When the Owner starts a **real** new ChatGPT Leader chat (not a Cursor self-summary), append one observation covering:
+
+| Field | Record |
+|-------|--------|
+| Briefing source SHA / size | |
+| Live `origin/main` and active branch SHAs | |
+| Extra docs retrieved (HOT/WARM/COLD) | |
+| Product state recovered correctly? | Y/N + note |
+| Latest Owner + Leader decisions recovered? | Y/N + note |
+| Active task + authorization boundaries correct? | Y/N + note |
+| Missing / stale items | |
+| Owner clarifications required (count) | |
+| Able to review next real Cursor report? | Y/N |
+| Token telemetry | value or **N/A** |
+| Readiness marker | `APP_LEADER_ONBOARDING_ACCEPTED` or `PARTIAL` |
+
+Do not claim continuity success without that genuine handoff.

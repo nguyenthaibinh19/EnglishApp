@@ -30,19 +30,21 @@ If documents disagree, name the inconsistency; check Git, code, tests and dated 
 
 Lifecycle policy: [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md). Negative knowledge: [NEGATIVE_KNOWLEDGE.md](NEGATIVE_KNOWLEDGE.md).
 
-1. **Compact briefing** — MCP `memory_briefing` when available; else HOT files (`current_state.md`, `ACTIVE_HANDOFF.md`, `.ai/README.md`). Do not load the entire `.ai/` corpus. Target briefing ~8 KB.
-2. **Verify live Git** — `git rev-parse HEAD`, branch/worktree, `origin/main` when relevant. Memory tip SHAs may lag.
-3. **Retrieve relevant WARM documents** for the task (`memory_search` / `memory_read_page` or disk): invariants, ADRs, procedures, active plans.
-4. **Retrieve COLD documents only** for explicit historical investigation (`.ai/archive/`, pinned Git pathspecs). Until Personal AI Brain implements lifecycle-aware retrieval, do **not** claim MCP archive exclusion is operational.
-5. **Read full applicable invariants and ADRs** before consequential changes, even when a briefing summarizes them.
+**Leader / Architect replacement:** use the full continuous handoff and Memory-first onboarding sequence in [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) (canonical vs active working state; always-ready `ACTIVE_HANDOFF.md`; readiness markers `APP_LEADER_ONBOARDING_ACCEPTED` / `APP_LEADER_ONBOARDING_PARTIAL`; copy-ready kickoff in §3.3). Do not duplicate that protocol here.
 
-Inspect relevant source and tests. Treat Memory as **reference context, never execution authorization**.
+**Any agent (compact):**
+
+1. **Compact briefing** — MCP `memory_briefing` / Web Brief when available; else HOT files (`current_state.md`, `ACTIVE_HANDOFF.md`, `.ai/README.md`). Do not load the entire `.ai/` corpus. Target briefing ~8 KB.
+2. **Verify live Git** — `origin/main`, active branch/PR, worktree HEAD. Memory tip SHAs may lag.
+3. **Retrieve relevant WARM documents** for the task; **COLD** only for explicit historical investigation.
+4. **Read full** applicable invariants, ADRs, source, and tests before consequential changes.
+5. Reconcile Memory vs Git; distinguish **canonical main** from **active unmerged** work. Treat Memory as **reference context, never execution authorization**.
 
 GitHub `.ai/` and accepted ADRs/invariants remain canonical. Personal AI Brain is an independently managed external project. The EnglishApp MCP reader pilot is approved when connected; installing AI Memory inside LangStudyGuard, broader write access, capture hooks, and automatic canonical promotion remain **unauthorized**.
 
-**Post-merge Memory sync (Owner):** after an accepted branch with canonical `.ai/` documentation changes is merged into `main` and remote `main` is verified, the Owner runs `brain sync --project-id english-app` to refresh the external Brain index and Web Brief. Do not sync before that merge. Do not change Brain permissions or engine configuration for ordinary closeout. See [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md) §9. Lifecycle document counts may change as the project evolves.
+**Post-merge Memory sync (Owner):** after an accepted branch with canonical `.ai/` documentation changes is merged into `main` and remote `main` is verified, the Owner runs `brain sync --project-id english-app`. Do not sync before that merge. Do not change Brain permissions or engine configuration for ordinary closeout. See [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md) §9.
 
-`current_state.md` is the accepted product state. `ACTIVE_HANDOFF.md` is coordination only. Cursor records a Leader decision only when the Leader or owner stated it.
+`current_state.md` is the accepted product state. `ACTIVE_HANDOFF.md` is continuous coordination only. Cursor records a Leader decision only when the Leader or Owner stated it; never invent decisions from an unavailable chat.
 
 Ask only for genuinely missing blockers. The owner usually delegates code execution through a detailed, copy-ready brief.
 
@@ -101,7 +103,7 @@ Never blur: prepared ≠ committed ≠ pushed ≠ installed ≠ enabled ≠ oper
 
 State a concise verdict and exactly one next action. For implementation, send **one consolidated Cursor brief** and **one consolidated feedback batch**, not a sequence of prompts for ordinary internal steps. Review proportionately to risk; do not require repeated approval for preauthorized work. Keep unresolved blockers explicit. Do not promise background completion.
 
-See `ENGINEERING_AND_DIFF_STANDARD.md` and `CHAT_HANDOFF_PROTOCOL.md` for the concrete coding/review and context-transfer checklists.
+See `ENGINEERING_AND_DIFF_STANDARD.md` for coding/review standards. See [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) for continuous Leader handoff, Memory-first onboarding, and the copy-ready new-chat kickoff.
 
 ## 9. Establish the baseline before acting
 
@@ -133,10 +135,10 @@ Publish concise documentation as part of the **same logical task** at these mome
 
 - At task closure/merge/installation when the project status, architecture or next gate changes.
 - Immediately for material **FAILED / BLOCKED / UNSAFE** outcomes, even if the task is not accepted.
-- Before a genuine agent/conversation handoff or loss of continuity; refresh `ACTIVE_HANDOFF.md` rather than replicating the entire roadmap.
+- Before a genuine agent/conversation handoff or loss of continuity; refresh `ACTIVE_HANDOFF.md` rather than replicating the entire roadmap (see [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) continuous handoff — do not wait for context exhaustion).
 - When long-running work needs a durable checkpoint, only if significant uncommitted state would otherwise be lost.
 
-**Do not** checkpoint after every green test, small subtask, routine correction, or review comment. Prefer one coordinated docs update with the source PR and a single final status sync, keeping historical failures traceable. On a short task, docs in the same PR are sufficient.
+**Do not** checkpoint after every green test, small subtask, routine correction, review comment, or ordinary chat message. Prefer one coordinated docs update with the source PR and a single final status sync, keeping historical failures traceable. On a short task, docs in the same PR are sufficient.
 
 Do not wait for ACCEPTED. A failed experiment stays in the history. Do not commit a keystroke, temporary output, or an unchanged status.
 

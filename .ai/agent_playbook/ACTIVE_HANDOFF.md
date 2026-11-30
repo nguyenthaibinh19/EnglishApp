@@ -1,34 +1,60 @@
 # Active handoff
 
-Rolling HOT coordination. Product position: [current_state.md](../current_state.md). Lifecycle: [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md).
+Rolling HOT coordination for continuous Leader recovery. Product position: [current_state.md](../current_state.md). Protocol: [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md). Lifecycle: [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md).
 
-## 1. Checkpoint metadata
+## 1. Canonical vs active
 
-- Written: 2026-11-30.
-- Closed: `APP_20D3A_ARCHITECT_ACCEPTED_CLOSED` / `APP_20D3A_CLOSED_PRODUCTION_RC`.
-- Owner Adaptive: `APP_20D3A_ADAPTIVE_OWNER_TRIAL_ACCEPTED`.
-- Knowledge Lifecycle V1: `APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`.
-- PR: [#45](https://github.com/nguyenthaibinh19/EnglishApp/pull/45) merge `81b53d7b8d592fe8bdc418cfb9b444a4b230d273`.
-- Approved tip merged: `e8230939887fbbfa29275c7f98145bfc51e41ffa`.
-- Final RC build identity: `2306d62b6923139b70fcc24e783b5fac057c6d7e`.
-- Public release remains **v1.5.0**. Proposed **v1.6.0** is merged unreleased.
-- Production-connected RC and real upgrade remain **Owner-gated** (Phase 20.3B).
+- **Canonical main (verified):** `5b53d239c95905c3f09aee117b19b610eac536ef`
+- **Active branch / revision:** `main` @ same SHA (no open Phase 20.3B implementation branch)
+- **Canonical ≠ Memory tip:** Personal AI Brain is orientation only; verify live Git.
 
-## 2. Evidence
+## 2. Active task and scope
 
-- Phase 20.3A plan: [PHASE-20.3-production-activation-checklist.md](../plans/PHASE-20.3-production-activation-checklist.md)
-- Phase 20.3B checklist: [PHASE-20.3B-production-connected-validation-checklist.md](../plans/PHASE-20.3B-production-connected-validation-checklist.md)
+- **Task:** Continuous Leader handoff & Memory-first onboarding V1 (documentation governance) — delivery tag `APP_CONTINUOUS_LEADER_HANDOFF_V1_READY_FOR_REVIEW`.
+- **Exact scope:** playbook/protocol docs only; no application source, tests, EXE, or Phase 20.3B start.
+- **Product gate:** Phase **20.3A CLOSED**; Phase **20.3B NOT STARTED**.
+
+## 3. Latest Leader / Owner decisions
+
+- **Leader/Architect (20.3A):** `APP_20D3A_ARCHITECT_ACCEPTED_CLOSED` / `APP_20D3A_CLOSED_PRODUCTION_RC` (PR [#45](https://github.com/nguyenthaibinh19/EnglishApp/pull/45) merge `81b53d7…`).
+- **Owner Adaptive:** `APP_20D3A_ADAPTIVE_OWNER_TRIAL_ACCEPTED`.
+- **Owner (this task):** Continuous Leader handoff V1 **APPROVED** for documentation delivery on main.
+- **Knowledge lifecycle:** `APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED` (reconciled on verified main `5b53d23…`).
+
+## 4. Pending corrections / review
+
+- This documentation checkpoint awaits Leader review acceptance of `APP_CONTINUOUS_LEADER_HANDOFF_V1_READY_FOR_REVIEW`.
+- No open Adaptive or 20.3A source corrections.
+
+## 5. Blockers / unresolved risks
+
+- Public release remains **v1.5.0**; proposed **v1.6.0** merged unreleased.
+- Production-connected RC / real upgrade / installed EXE / Startup / lock: **Owner-gated** (20.3B).
+- **18B.9 PAUSED**; **18B.10B–E NOT AUTHORIZED**.
+- Layer 4 Brain checkpoints may lag live Git until Owner runs post-merge `brain sync`.
+
+## 6. Local / uncommitted work
+
+- None expected on clean `main` at baseline before this docs commit; report `git status` if dirty.
+
+## 7. Evidence
+
+- 20.3A: [PHASE-20.3-production-activation-checklist.md](../plans/PHASE-20.3-production-activation-checklist.md) · PR #45
+- 20.3B (not started): [PHASE-20.3B-production-connected-validation-checklist.md](../plans/PHASE-20.3B-production-connected-validation-checklist.md)
+- Final RC build identity: `2306d62b6923139b70fcc24e783b5fac057c6d7e`
 - Lifecycle: [lifecycle_manifest.yaml](../lifecycle_manifest.yaml) · [archive/stub_map.yaml](../archive/stub_map.yaml)
+- Onboarding prompt: [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) §3.3
 
-## 3. Next authorized action
+## 8. Authorized / unauthorized
 
-1. **Owner:** run `brain sync --project-id english-app` (merge verified; do not skip).
-2. Begin Phase 20.3B only under a new Owner/Architect brief.
-3. No public release / installed EXE / Startup / lock without separate authorization.
+**Authorized now:** documentation-only checkpoint under `.ai/` for this handoff protocol; Leader onboarding/review of Cursor docs report.
 
-## 4. STOP
+**Unauthorized:** Phase 20.3B live activation; app source/test/EXE changes; merge of unrelated work; deploy; VPS; production AppData; Startup; public release; Brain engine/permission changes; inventing Owner/Leader decisions.
 
-- Merge acceptance ≠ production activation or public release.
-- No secrets or learner records in chat.
-- Do not resume 18B.9 or implement 18B.10B–E.
-- Do not modify AI Memory Brain engine or permissions.
+## 9. Next permitted action / STOP
+
+1. Leader reviews this continuous-handoff V1 package; genuine new-chat onboarding uses §3.3 kickoff when Owner starts it.
+2. Owner may run `brain sync --project-id english-app` if Memory still lags (post-20.3A merge).
+3. Phase 20.3B only under a **new** Owner/Architect brief.
+
+**STOP:** No Phase 20.3B start from this checkpoint. No secrets/learner data in chat. Onboarding ≠ implementation authorization.

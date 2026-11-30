@@ -2,7 +2,9 @@
 
 Owner-approved documentation lifecycle for reducing startup context while preserving decisions, restrictions, and historical evidence.
 
-**Authority:** Archiving changes **retrieval placement**, not decision authority. Git + accepted ADRs/invariants + tests/code remain canonical. Personal AI Brain MCP is reference only.
+**Acceptance:** `APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED` (reconciled on verified main `5b53d239c95905c3f09aee117b19b610eac536ef` with Phase 20.3A closeout).
+
+**Authority:** Archiving changes **retrieval placement**, not decision authority. Git + accepted ADRs/invariants + tests/code remain canonical. Personal AI Brain MCP is reference only. Distinguish **canonical main** (accepted) from **active working state** on unmerged branches — see [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md).
 
 ## 1. Retrieval temperature (HOT / WARM / COLD)
 
@@ -95,11 +97,13 @@ Repository remains usable with MCP unavailable: agents follow the startup protoc
 
 ## 7. Startup protocol (lifecycle-aware)
 
-1. Compact briefing (MCP `memory_briefing` when available; else HOT files).
-2. Verify **live Git** (HEAD, branch/worktree, `origin/main` when relevant).
+1. Compact briefing (MCP `memory_briefing` / Web Brief when available; else HOT files).
+2. Verify **live Git** (`origin/main`, active branch/PR, worktree).
 3. Retrieve relevant **WARM** documents for the task.
 4. Retrieve **COLD** documents only for explicit historical investigation.
-5. Read **full** applicable invariants and ADRs before consequential changes.
+5. Read **full** applicable invariants, ADRs, source, and tests before consequential changes.
+
+For **Leader/Architect replacement**, follow the full onboarding sequence and readiness markers in [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) §3. Keep this section compact; do not duplicate that protocol.
 
 Memory remains **reference context, never execution authorization**.
 
