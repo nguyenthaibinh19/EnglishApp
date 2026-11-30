@@ -122,14 +122,28 @@ def data_dir() -> str:
         # Legacy DutchGuard → genuine production only; never into RC/staging/dev.
         if (
             identity.runtime_environment == app_environment.ENV_PRODUCTION
+            and not identity.identity_error
             and not identity.rc_smoke
         ):
-            _migrate_user_data(os.path.join(root, "DutchGuard"), current)
-            from learning_runtime import validate_genuine_production_data_root
+            from learning_runtime import (
+                resolve_activation_path,
+                validate_genuine_production_data_root,
+            )
 
+            # Validate destination and identity before any migration or mkdir.
             ok, detail = validate_genuine_production_data_root(current)
             if not ok:
                 raise app_environment.EnvironmentIdentityError(detail)
+            legacy = os.path.join(root, "DutchGuard")
+            if os.path.isdir(legacy) or os.path.lexists(legacy):
+                ok_legacy, legacy_detail = resolve_activation_path(
+                    legacy, allow_missing_final=False, require_directory=True
+                )
+                if not ok_legacy:
+                    raise app_environment.EnvironmentIdentityError(
+                        f"legacy DutchGuard migration source refused: {legacy_detail}"
+                    )
+                _migrate_user_data(legacy_detail, detail)
             return detail
         # RC / non-production frozen paths must never touch production AppData.
         if identity.rc_smoke or identity.is_non_production or identity.identity_error:
@@ -650,7 +664,10 @@ def reload():
     except Exception:
         pass
     try:
-        from learning_runtime import production_rc_isolation_error
+        from learning_runtime import (
+            production_rc_isolation_error,
+            production_rc_markers_present,
+        )
 
         isolation = production_rc_isolation_error()
         if isolation:
@@ -658,11 +675,26 @@ def reload():
             ACCOUNT_TOKEN = ""
             OPENAI_API_KEY = ""
             return
+    except Exception as error:
+        from learning_runtime import production_rc_markers_present
+
+        if production_rc_markers_present():
+            _DATA_ROOT_ERROR = f"production RC isolation check failed: {error}"
+            ACCOUNT_TOKEN = ""
+            OPENAI_API_KEY = ""
+            return
+
+    raw_rc = False
+    try:
+        from learning_runtime import production_rc_markers_present
+
+        raw_rc = production_rc_markers_present()
     except Exception:
-        pass
+        raw_rc = False
 
     if (
         identity.rc_smoke
+        or raw_rc
         or getattr(identity, "local_candidate", False)
         or getattr(identity, "isolated_rc", False)
     ):
@@ -673,10 +705,18 @@ def reload():
             ACCOUNT_TOKEN = ""
             OPENAI_API_KEY = ""
             return
+        except Exception as error:
+            if raw_rc or identity.rc_smoke:
+                _DATA_ROOT_ERROR = f"production RC data root check failed: {error}"
+                ACCOUNT_TOKEN = ""
+                OPENAI_API_KEY = ""
+                return
+            raise
     elif (
         identity.runtime_environment == app_environment.ENV_PRODUCTION
         and not identity.identity_error
         and not identity.rc_smoke
+        and not raw_rc
         and is_frozen()
     ):
         try:

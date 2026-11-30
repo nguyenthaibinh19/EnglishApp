@@ -1,6 +1,7 @@
 # Phase 20.3B — Production-connected validation and controlled upgrade
 
-Status: **ACTIVATION-SAFETY PREFLIGHT IN REVIEW** on `phase20.3b/production-connected-validation`.
+Status: **ACTIVATION-SAFETY PREFLIGHT R1 IN REVIEW** on `phase20.3b/production-connected-validation` (PR #46).
+Architect decision: `APP_20D3B_ACTIVATION_PREFLIGHT_CHANGES_REQUIRED` (F2/F4 accepted; F1/F3 partial → B1–B4).
 Live production-connected execution remains **NOT STARTED** / Owner-gated.
 
 Predecessor: Phase 20.3A **CLOSED** (`APP_20D3A_ARCHITECT_ACCEPTED_CLOSED`, PR #45 merge `81b53d7b8d592fe8bdc418cfb9b444a4b230d273`).
@@ -14,13 +15,15 @@ Before settings or stores open on any live activation path, startup must validat
 
 | Role | Exact authorized root (confirm at runtime) |
 |------|---------------------------------------------|
-| Phase 20.3 RC base | `LG_AUTHORIZED_RC_ROOT` → exact resolved `…\20d3-release` (Owner launcher–supplied; **not** hardcoded in portable app code) |
-| Phase 20.3 RC data | `LG_DATA_DIR` → exact child under that base (`data` network-refused, `data-connected` connected) |
+| Phase 20.3 RC independent anchor | Frozen EXE layout `…/20d3-release/dist/<langstudyguard-rc*.exe>` (portable). Non-frozen synthetic seam: `LG_TEST_RC_ANCHOR` only (ignored when frozen). |
+| Phase 20.3 RC launcher confirmation | `LG_AUTHORIZED_RC_ROOT` must **match** the independent anchor (not sole evidence). |
+| Phase 20.3 RC data (network-refused) | Exact `LG_DATA_DIR` = `<anchor>/data` |
+| Phase 20.3 RC data (connected) | Exact `LG_DATA_DIR` = `<anchor>/data-connected` |
 | Ordinary production AppData | Exact resolved `%APPDATA%\langstudyguard` when `authorize_genuine_production` succeeds |
 
-Do **not** rely only on directory-name segments. Same-name `20d3-release` under unauthorized parents is refused. Connected RC has **no** generic `assert_data_root_allowed` fallback.
+Do **not** rely only on directory-name segments or two freely rewritten env vars. Containment alone is insufficient — mode-specific exact equality is required. Cross-mode `data` ↔ `data-connected`, base, `dist`, and unrelated children are refused. Connected RC has **no** generic fallback.
 
-**Trust boundary:** Launchers (`tools/launch_20d3_*.bat*`) set `LG_AUTHORIZED_RC_ROOT` to the Owner machine’s authorized base (example layout `D:\EnglishApp\.local\20d3-release`). Untrusted activation markers (`LG_RC_SMOKE`, EXE name, path segment alone) cannot override a missing or mismatched authorized root.
+**Trust model / limitations:** Independent anchor comes from the verified frozen RC executable path. Owner launchers confirm with `LG_AUTHORIZED_RC_ROOT` and create mode data dirs only after EXE layout checks. Does **not** claim protection against an administrator or malicious process with full host control. No cryptographic signing; no hardcoded Owner workstation path in portable `app/` code.
 
 **Preserve / never activate as production:**
 
@@ -30,21 +33,25 @@ Do **not** rely only on directory-name segments. Same-name `20d3-release` under 
 - Recovery / incident roots (`LanguageGuard-Recovery` and aliases)
 - Unauthorized overlapping path aliases / symlink / junction / reparse redirects
 
-### Architect findings (preflight)
+### Architect findings (preflight → R1)
 
-| ID | Finding | Preflight result |
-|----|---------|------------------|
-| F1 | Path-segment-only RC auth | **Reproduced** (synthetic same-name parent accepted under old code). **Fixed:** exact `LG_AUTHORIZED_RC_ROOT` containment. |
-| F2 | Connected RC generic fallback | **Reproduced** (`synthetic-rc-data` path). **Fixed:** all `rc_smoke` paths require exact authorized root; missing root → UNSUPPORTED / fail closed before settings. |
-| F3 | Genuine production unrestricted roots | **Reproduced** (identity-only auth). **Fixed:** exact AppData equality via `validate_genuine_production_data_root`. |
-| F4 | Auto account sync after login | **Documented** (behavior preserved). Connected RC is not guest-trial; successful login / frozen startup may call `maybe_start_account_sync` and perform authorized server reads/writes. Future connected smoke must use a dedicated test account and explicitly authorize those operations. **Not executed** in this preflight. |
+| ID | Finding | Result |
+|----|---------|--------|
+| F1 | Path-segment-only RC auth | Partial after V1; **B1** requires independent EXE-layout anchor + matching env confirmation. |
+| F2 | Connected RC generic fallback | **Accepted** at source-review (kept). |
+| F3 | Genuine production unrestricted roots | Partial; **B3** validates destination before legacy migration. |
+| F4 | Auto account sync after login | **Accepted** documentation (behavior preserved; not executed). |
+| B1 | Independent trusted RC root anchor | **Corrected:** frozen `dist/` EXE parent + `LG_AUTHORIZED_RC_ROOT` must match; decoy dual-env rewrite refused; `LG_TEST_RC_ANCHOR` non-frozen only. |
+| B2 | Mode-specific exact data roots | **Corrected:** network-refused=`data`, connected=`data-connected`; cross-mode refused. |
+| B3 | Validate before migration | **Corrected:** `validate_genuine_production_data_root` before `_migrate_user_data`; legacy source reparse-checked; refused activation skips settings read. |
+| B4 | Strict activation path resolution | **Corrected:** fail-closed resolver; INVALID attributes refuse; no soft realpath fallback; missing final under validated parent allowed. |
 
 ### Startup validation order
 
 1. Module import / identity resolution (fail closed on identity errors).
-2. `config.reload()` — candidate / isolated-RC / production-RC isolation errors set `_DATA_ROOT_ERROR` and clear tokens **before** `_read_settings()`.
-3. Genuine frozen production `data_dir()` exact-root check when applicable.
-4. `main()` re-checks `data_root_error`, candidate / isolated / production-RC isolation **before** `install.prepare()`, UI, sync, or network.
+2. `config.reload()` — raw RC markers / candidate / isolated-RC isolation errors set `_DATA_ROOT_ERROR` and clear tokens **before** `_read_settings()` (exceptions on RC markers do not fall through).
+3. Genuine frozen production: validate exact AppData **before** DutchGuard migration / mkdir.
+4. `main()` re-checks isolation **before** `install.prepare()`, UI, sync, or network.
 
 ## Checklist (Owner-gated)
 

@@ -2,13 +2,21 @@
 REM Phase 20.3 — production-connected RC smoke (Owner authorization REQUIRED).
 REM Copy to a private local name, set credentials out-of-band, then run.
 REM Do NOT commit real tokens. Do NOT point LG_DATA_DIR at production AppData.
+REM Trust: frozen EXE under ROOT\dist is the independent RC anchor; LG_AUTHORIZED_RC_ROOT confirms it.
 
 set "ROOT=D:\EnglishApp\.local\20d3-release"
 set "DATA=%ROOT%\data-connected"
 set "EXE=%ROOT%\dist\langstudyguard-rc.exe"
 
+for %%I in ("%ROOT%") do set "ROOT_BASE=%%~nxI"
+if /I not "%ROOT_BASE%"=="20d3-release" (
+  echo Refused: ROOT basename must be 20d3-release, got %ROOT_BASE%
+  exit /b 1
+)
+
 if not exist "%EXE%" (
   echo Missing EXE: %EXE%
+  echo Do not create data-connected before the authorized EXE layout exists.
   exit /b 1
 )
 
@@ -21,9 +29,11 @@ REM Explicitly clear network-refused trial marker for connected smoke:
 set "LG_20D3_NETWORK_REFUSED="
 REM Owner supplies ACCOUNT credentials via the RC UI — do not embed tokens here.
 REM Connected RC is not a guest trial: successful login may auto-start account sync.
+REM Do not set LG_TEST_RC_ANCHOR for frozen launches.
 
 echo === Owner-authorized production-connected RC smoke ===
 echo EXE: %EXE%
+echo Authorized RC root: %ROOT%
 echo Data: %DATA%
 echo Updater remains blocked under RC smoke. No Startup / ScreenGuard lock activation.
 start "" "%EXE%" --rc-smoke

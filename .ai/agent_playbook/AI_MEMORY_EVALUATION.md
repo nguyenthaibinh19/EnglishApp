@@ -274,3 +274,11 @@ Genuine continuity evaluation is **accepted**. Further technical review effectiv
 - Agent/model: Cursor Composer; review branch `phase20.3b/production-connected-validation` from main `e6419d0a9587`.
 - MCP briefing used for orientation only; live Git + full ADRs/source/tests governed implementation.
 - Brain engine/permissions: **unchanged**.
+
+### Phase 20.3B activation-safety R1 technical review observation
+
+- Architect decision: `APP_20D3B_ACTIVATION_PREFLIGHT_CHANGES_REQUIRED` on PR #46 HEAD `4be7a7adeb5f…`.
+- Leader findings B1–B4 implemented by Cursor with synthetic pytest evidence (not ChatGPT-executed tests).
+- F2 fallback removal and F4 sync documentation remain accepted.
+- No measured token savings claimed. No Brain engine/permission changes.
+- Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` preserved.

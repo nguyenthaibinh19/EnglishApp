@@ -91,22 +91,29 @@ def _snapshot_protected() -> dict:
 
 
 def main() -> int:
+    if RC_ROOT.name.lower() != "20d3-release":
+        print(f"REFUSED: RC_ROOT basename must be 20d3-release, got {RC_ROOT.name}", file=sys.stderr)
+        return 2
     if not EXE.is_file():
         print(f"MISSING EXE: {EXE}", file=sys.stderr)
+        print("Do not create data roots before the authorized EXE layout exists.", file=sys.stderr)
         return 2
+    # Create data only after EXE/layout validation.
     DATA.mkdir(parents=True, exist_ok=True)
 
     before = _snapshot_protected()
     env = os.environ.copy()
+    env["LG_AUTHORIZED_RC_ROOT"] = str(RC_ROOT)
     env["LG_DATA_DIR"] = str(DATA)
     env["LG_RC_SMOKE"] = "1"
     env["LG_20D3_NETWORK_REFUSED"] = "1"
-    # Clear synthetic readiness / isolated markers.
+    # Clear synthetic readiness / isolated markers / non-frozen test seam.
     for key in (
         "LG_PRODUCTION_ADAPTIVE_READY",
         "LG_20D2_ISOLATED_RC",
         "LG_LOCAL_CANDIDATE",
         "LG_LOCKED_ADAPTIVE_READY",
+        "LG_TEST_RC_ANCHOR",
     ):
         env.pop(key, None)
 
@@ -118,6 +125,7 @@ def main() -> int:
         timeout=120,
     )
     # Brief GUI launch for process start evidence (not interactive completion).
+    # A process remaining alive is NOT successful initialization by itself.
     gui = subprocess.Popen(
         [str(EXE), "--rc-smoke"],
         env=env,
@@ -126,6 +134,7 @@ def main() -> int:
     )
     time.sleep(8)
     still_running = gui.poll() is None
+    gui_exit = None if still_running else gui.poll()
     if still_running:
         gui.terminate()
         try:
@@ -138,12 +147,28 @@ def main() -> int:
     if MANIFEST.is_file():
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
 
+    check_ok = check.returncode == 0
+    # Distinguish diagnostics vs initialization vs refusal vs mere process life.
+    outcome = {
+        "diagnostics_check_ok": check_ok,
+        "process_still_running_after_8s": still_running,
+        "gui_exit_code_if_exited": gui_exit,
+        "successful_initialization_claimed": False,
+        "activation_refusal_or_error_dialog": "manual_owner_observe",
+        "actual_gui_interaction": "manual_owner",
+        "note": (
+            "Process-still-running is not successful initialization. "
+            "Owner must distinguish Home load vs activation refusal dialog."
+        ),
+    }
+
     evidence = {
         "tag": "APP_20D3A_NETWORK_REFUSED_SMOKE",
         "recorded_at": _utc(),
         "note": (
             "Network-refused trial only. NOT a successful live production-connected smoke."
         ),
+        "authorized_rc_root": str(RC_ROOT),
         "exe": str(EXE),
         "exe_sha256": _sha256(EXE),
         "exe_size": EXE.stat().st_size,
@@ -153,6 +178,7 @@ def main() -> int:
         "check_stdout_tail": (check.stdout or "")[-2000:],
         "check_stderr_tail": (check.stderr or "")[-2000:],
         "gui_brief_launch_running_after_8s": still_running,
+        "outcome_classification": outcome,
         "protected_before": before,
         "protected_after": after,
         "protected_unchanged": before == after,
