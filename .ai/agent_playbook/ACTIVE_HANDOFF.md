@@ -10,7 +10,9 @@ Rolling HOT coordination. Product position: [current_state.md](../current_state.
 - Prior: `APP_20D3A_PRODUCTION_FOUNDATION_ACCEPTED_CORRECTIONS_REQUIRED`.
 - Verified main: `f971e9c4d0b22a763875d539eacec9db855ae17e`.
 - Branch: `phase20.3/production-activation`.
-- Owner-trial RC that showed the blocker: source `508e862…` (preserved EXE when rebuilt).
+- Fix/review SHA: `edbf1c2692d82b54cbe99515347241864428bf10`.
+- Rebuilt RC SHA-256: `33c8b5d74560e9626bac019889f1fcf9cb10d03b59461e1d99f28ff992edaf5e`.
+- Owner-trial RC that showed the blocker: source `508e862…` → `langstudyguard-rc-from-508e862.exe`.
 - Proposed version: **v1.6.0** (not public). Public release remains **v1.5.0**.
 - Network-refused launcher: `tools/launch_20d3_network_refused_rc.bat`.
 

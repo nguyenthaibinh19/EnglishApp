@@ -6,7 +6,7 @@ Directional plan — **not** a rigid release commitment. HOT compact view (~8–
 
 | Priority | Status | Notes |
 |----------|--------|-------|
-| **Phase 20.3A production RC** | Corrected RC for review | `APP_20D3A_CORRECTED_PRODUCTION_RC_READY_FOR_REVIEW`; proposed v1.6.0; **not** released. [Checklist](plans/PHASE-20.3-production-activation-checklist.md) |
+| **Phase 20.3A production RC** | Adaptive Owner-trial blocker fix in closeout | Adaptive **not** Owner-accepted until retest; proposed v1.6.0; **not** released. [Checklist](plans/PHASE-20.3-production-activation-checklist.md) |
 | Knowledge lifecycle V1 | **Architect-accepted closed** | `APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED` |
 | Phase 20.2 integrated RC | CLOSED | `APP_20D2_CLOSED_INTEGRATED_RC` @ main `f971e9c4d0b22a763875d539eacec9db855ae17e` |
 | Phase 20.1 local candidate | CLOSED / Architect-accepted | PR #43 `d8b4df32f44c9656555cd7a104cf1118ceff5f9d` |

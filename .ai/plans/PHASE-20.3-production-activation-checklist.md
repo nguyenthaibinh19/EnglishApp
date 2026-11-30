@@ -13,7 +13,13 @@ Verified main baseline: `f971e9c4d0b22a763875d539eacec9db855ae17e`. Branch: `pha
 - Fix: stay on the current word after cooperative success until Independent Recall; label progress as `Tự nhớ N/M` with assisted stage text; hard-defer after `DEFER_AFTER_PRESENTATIONS` without counting completion; incomplete exhaustion UI does not call study completion.
 - Adaptive Vocabulary Owner acceptance: **pending focused Owner retest** on the rebuilt RC.
 
-**Prior corrected RC (Owner trial):** source `508e862…` — preserved as `dist\langstudyguard-rc-from-508e862.exe` when rebuilt.
+**Fix source SHA:** `edbf1c2692d82b54cbe99515347241864428bf10`.
+
+**Rebuilt RC:** `.local\20d3-release\dist\langstudyguard-rc.exe` — SHA-256 `33c8b5d74560e9626bac019889f1fcf9cb10d03b59461e1d99f28ff992edaf5e`; launcher `tools/launch_20d3_network_refused_rc.bat`. Smoke `protected_unchanged: true`. Frozen Adaptive GUI automation: **not claimed**; Owner focused retest required.
+
+**Regression:** 44 passed (`test_adaptive_vocabulary.py` + `test_adaptive_vocabulary_ui.py` + `test_adaptive_study_integration.py`), including 5-word GUI callback path `0/5 → 5/5`.
+
+**Prior corrected RC (Owner trial):** source `508e862…` — preserved as `dist\langstudyguard-rc-from-508e862.exe`.
 
 **Prior RC source identity:** `3c116b2497ccb7f61d31dc05852dd12250bfebbf` — `dist\langstudyguard-rc-from-3c116b2.exe`.
 
