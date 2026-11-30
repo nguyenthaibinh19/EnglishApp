@@ -26,6 +26,10 @@ Verified main baseline: `f971e9c4d0b22a763875d539eacec9db855ae17e`. Branch: `pha
 
 **Focused tests:** 16 passed (`test_phase20_3_production_activation.py`).
 
+**Final closeout RC:** source `2306d62b6923139b70fcc24e783b5fac057c6d7e` — `.local\20d3-release\dist\langstudyguard-rc.exe` SHA-256 `a7bd287f48ebfd7f6abc81798052b55d759ecd78cf49dcbed665bdb03533718a`; launcher `tools/launch_20d3_network_refused_rc.bat`; smoke `protected_unchanged: true`. Safety/boundary rebuild only — no Adaptive product redesign; full Owner Adaptive retest not required.
+
+**Owner-accepted Adaptive EXE preserved:** `langstudyguard-rc-from-edbf1c2.exe` (SHA-256 `33c8b5d74560e9626bac019889f1fcf9cb10d03b59461e1d99f28ff992edaf5e`, source `edbf1c2…`).
+
 **Post-merge Owner Memory sync (after Architect merge to verified remote main):** `brain sync --project-id english-app` — see [KNOWLEDGE_LIFECYCLE.md](../agent_playbook/KNOWLEDGE_LIFECYCLE.md) §9.
 
 **Prior RC identities:** `508e862…` → `langstudyguard-rc-from-508e862.exe`; `3c116b2…` → `langstudyguard-rc-from-3c116b2.exe`.

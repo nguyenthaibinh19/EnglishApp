@@ -11,7 +11,8 @@ Rolling HOT coordination. Product position: [current_state.md](../current_state.
 - Knowledge Lifecycle V1: **`APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`**.
 - Verified main: `f971e9c4d0b22a763875d539eacec9db855ae17e`.
 - Branch: `phase20.3/production-activation`.
-- Owner-accepted Adaptive RC source: `edbf1c2692d82b54cbe99515347241864428bf10`.
+- Owner-accepted Adaptive RC source: `edbf1c2692d82b54cbe99515347241864428bf10` (preserved EXE `langstudyguard-rc-from-edbf1c2.exe`).
+- Final closeout RC source: `2306d62b6923139b70fcc24e783b5fac057c6d7e` — SHA-256 `a7bd287f48ebfd7f6abc81798052b55d759ecd78cf49dcbed665bdb03533718a`.
 - Proposed version: **v1.6.0** (not public). Public release remains **v1.5.0**.
 - Network-refused launcher: `tools/launch_20d3_network_refused_rc.bat`.
 
