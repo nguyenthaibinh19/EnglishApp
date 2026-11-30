@@ -2,24 +2,25 @@
 
 Directional plan — **not** a rigid release commitment. HOT compact view (~8–12 KB). Older checkpoint narratives: Git `3c116b2497ccb7f61d31dc05852dd12250bfebbf:.ai/roadmap.md` and [archive/INDEX.md](archive/INDEX.md).
 
-## Now (2026-11-29)
+## Now (2026-11-30)
 
 | Priority | Status | Notes |
 |----------|--------|-------|
-| **Phase 20.3A production RC** | Final closeout ready for Architect merge | `APP_20D3A_FINAL_CLOSEOUT_READY`; Adaptive Owner-accepted; proposed v1.6.0; **not** released. [Checklist](plans/PHASE-20.3-production-activation-checklist.md) |
+| **Phase 20.3A production RC** | **CLOSED** on main | `APP_20D3A_ARCHITECT_ACCEPTED_CLOSED`; PR [#45](https://github.com/nguyenthaibinh19/EnglishApp/pull/45) `81b53d7…`; proposed v1.6.0 merged **unreleased**. [Plan](plans/PHASE-20.3-production-activation-checklist.md) |
+| **Phase 20.3B** | Next / Owner-gated | Production-connected validation + controlled upgrade. [Checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md) |
 | Knowledge lifecycle V1 | **Architect-accepted closed** | `APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED` |
-| Phase 20.2 integrated RC | CLOSED | `APP_20D2_CLOSED_INTEGRATED_RC` @ main `f971e9c4d0b22a763875d539eacec9db855ae17e` |
-| Phase 20.1 local candidate | CLOSED / Architect-accepted | PR #43 `d8b4df32f44c9656555cd7a104cf1118ceff5f9d` |
+| Phase 20.2 integrated RC | CLOSED | `APP_20D2_CLOSED_INTEGRATED_RC` |
+| Phase 20.1 local candidate | CLOSED / Architect-accepted | PR #43 |
 | Public product | **v1.5.0** | Installed download; Study button = legacy locked quiz until production activation accepted |
-| Learning 19.2B–19.6 | Merged, **unreleased** | Adaptive / practice / sentence / Library-Progress-Settings — see plans below |
+| Learning 19.2B–19.6 + 20.x | Merged, **unreleased** | Adaptive / practice / sentence / Library-Progress-Settings + 20.3A RC source |
 | **18B.9 off-box** | **PAUSED, NOT CLOSED** | Drive NOT CONFIGURED; do not resume without brief |
 | 18B.10B–E | NOT AUTHORIZED | 18B.10A audit accepted / implementation deferred |
 | AI Memory **in product** | NOT AUTHORIZED | External read-only MCP pilot **is** approved |
 | Taste Skill | NOT AUTHORIZED | [AI-TOOLCHAIN…](plans/AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md) |
 
-## Proposed v1.6.0 scope (under review)
+## Proposed v1.6.0 scope (merged, unreleased)
 
-In scope when Architect/Owner accept production activation: unlocked Adaptive Vocabulary, optional Dutch A1 Sentence Practice, device-local practice/sentence persistence, existing account/vocab sync contracts, ADR-025 production RC path.
+In scope for later Owner-gated activation: unlocked Adaptive Vocabulary, optional Dutch A1 Sentence Practice, device-local practice/sentence persistence, existing account/vocab sync contracts, ADR-025 production RC path.
 
 **Deferred** for initial v1.6.0 unless separately accepted: locked Adaptive replacement; full C-APP-AI-001 structured sentence wire extension; live AI grading as default.
 
@@ -53,7 +54,7 @@ Phases **1–14** established scheduler separation, language registry, AI abstra
 
 ## Near-term (directional)
 
-1. Architect merge review for `APP_20D3A_FINAL_CLOSEOUT_READY`; after merge Owner runs `brain sync --project-id english-app`; connected smoke + upgrade + public release remain Owner-gated.
+1. Owner runs `brain sync --project-id english-app`; then Phase 20.3B connected validation / upgrade under a new brief; public release remains separately gated.
 2. Resume 18B.9 only under a new Owner brief (Drive/OAuth/age provisioning still outstanding).
 3. Optional later product: dictionary enrichment, Reading Lab, Listening analytics (not mastery), website (Antigravity workspace).
 

@@ -523,8 +523,14 @@ entries:
   strategy: maintained_reference
 - path: plans/PHASE-20.3-production-activation-checklist.md
   tier: WARM
+  status: HISTORICAL
+  strategy: maintained_reference
+  notes: 'APP_20D3A_ARCHITECT_ACCEPTED_CLOSED; PR #45'
+- path: plans/PHASE-20.3B-production-connected-validation-checklist.md
+  tier: WARM
   status: ACTIVE
   strategy: maintained_reference
+  notes: 'Owner-gated next activation; not started'
 - path: plans/PRODUCTION-LOGIN-API-COMPATIBILITY.md
   tier: WARM
   status: HISTORICAL

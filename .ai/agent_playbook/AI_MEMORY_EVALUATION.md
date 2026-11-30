@@ -126,3 +126,14 @@ Do not invent measurements. Use **N/A** when unavailable. Distinguish measured m
 - Additional disk reads: persistence/policy, account sync bootstrap/engine, Phase 20.3 plan, lifecycle/workflow.
 - Benefits (subjective): briefing confirms Memory healthy for closeout. Overhead: must separate canonical main SHA from unmerged branch tip.
 - Brain engine/permissions: **unchanged**. Post-merge Owner sync procedure documented; not executed before merge.
+
+### Phase 20.3A Architect merge closeout
+
+- Agent/model: Cursor Composer agent; **continued** session.
+- MCP `memory_briefing`: **succeeded** — `rendered_bytes` 7966; `mandatory_safety_preserved` true; `source_commit_sha` `f971e9c4d0b22…` at task start (**pre-merge** canonical main).
+- MCP retrieval calls: **1** (briefing). Token telemetry: **N/A**.
+- Live Git after merge: remote main `81b53d7b8d592fe8bdc418cfb9b444a4b230d273` (PR #45); approved tip `e823093…`; RC build `2306d62…`.
+- Useful: STOP rules. Stale: Layer 4 still Phase 20.2; Memory tip lagged until Owner post-merge `brain sync`.
+- Additional disk reads: HOT docs, lifecycle manifest/archive presence checks, Phase 20.3B checklist authoring.
+- Benefits (subjective): briefing sufficient for merge protocol. Overhead: must instruct Owner sync after verified main (agent does not run `brain sync`).
+- Brain engine/permissions: **unchanged**.

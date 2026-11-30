@@ -1,10 +1,10 @@
 # Phase 20.3 — Production activation checklist
 
-Status: **`APP_20D3A_FINAL_CLOSEOUT_READY`** — await final Architect merge review.
+Status: **CLOSED** — `APP_20D3A_ARCHITECT_ACCEPTED_CLOSED` / `APP_20D3A_CLOSED_PRODUCTION_RC`.
 
-Architect: `APP_20D3A_ADAPTIVE_FIX_ACCEPTED_PENDING_OWNER_RETEST` resolved. Owner: **`APP_20D3A_ADAPTIVE_OWNER_TRIAL_ACCEPTED`**. Knowledge Lifecycle V1: **`APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`**.
+Architect merge: `APP_20D3A_ARCHITECT_ACCEPTED_READY_FOR_MERGE` → PR [#45](https://github.com/nguyenthaibinh19/EnglishApp/pull/45) merge `81b53d7b8d592fe8bdc418cfb9b444a4b230d273` (approved tip `e8230939887fbbfa29275c7f98145bfc51e41ffa`). Owner: **`APP_20D3A_ADAPTIVE_OWNER_TRIAL_ACCEPTED`**. Knowledge Lifecycle V1: **`APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`**.
 
-Verified main baseline: `f971e9c4d0b22a763875d539eacec9db855ae17e`. Branch: `phase20.3/production-activation`.
+Public release remains **v1.5.0**. Proposed **v1.6.0** is merged unreleased. Next: [PHASE-20.3B-production-connected-validation-checklist.md](PHASE-20.3B-production-connected-validation-checklist.md).
 
 ## Owner Adaptive acceptance
 
