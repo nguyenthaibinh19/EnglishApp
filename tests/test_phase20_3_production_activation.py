@@ -261,6 +261,7 @@ def test_public_account_client_and_sync_engine_injected_contract(monkeypatch, tm
     assert "password" in auth_calls[0]["payload"]
 
     sync_calls = []
+    vocab_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
     def _sync_post(self, path, payload):
         sync_calls.append({"path": path, "payload": dict(payload), "token": self.token})
@@ -269,14 +270,23 @@ def test_public_account_client_and_sync_engine_injected_contract(monkeypatch, tm
                 "changes": [],
                 "next_cursor": int(payload.get("after_cursor") or 0),
                 "server_time": "2026-01-01T00:00:00Z",
+                "has_more": False,
             }
         if path == sync_http.SYNC_PUT:
             body = dict(payload)
             body.setdefault("revision", 1)
             body.setdefault("deleted", False)
+            # Echo nested learner payload so ack fingerprint matches local entity.
+            if "payload" not in body and isinstance(body.get("payload"), dict):
+                pass
             return body
         if path == sync_http.SYNC_PROGRESS_CHANGES:
-            return {"changes": [], "next_cursor": 0, "server_time": "2026-01-01T00:00:00Z"}
+            return {
+                "changes": [],
+                "next_cursor": 0,
+                "server_time": "2026-01-01T00:00:00Z",
+                "has_more": False,
+            }
         if path == sync_http.SYNC_PREFERENCES_GET:
             return {"values": {}, "revision": 0}
         if path == sync_http.SYNC_PREFERENCES_PUT:
@@ -287,21 +297,37 @@ def test_public_account_client_and_sync_engine_injected_contract(monkeypatch, tm
 
     store_a = AccountLocalStore(7, data_root=str(data))
     try:
-        store_a.upsert_vocabulary(
+        op_id = store_a.upsert_vocabulary(
             language_code="nl",
-            vocab_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-            payload={"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "word": "huis", "meaning": "house"},
+            vocab_id=vocab_id,
+            payload={"id": vocab_id, "word": "huis", "meaning": "house"},
         )
-        pending = store_a.pending_outbox()
+        assert op_id
+        pending = store_a.pending_outbox(OUTBOX_KIND_VOCAB_PUT)
         assert pending
-        kinds = {str(row.get("kind") or "") for row in pending}
-        assert OUTBOX_KIND_VOCAB_PUT in kinds or any(k.startswith("vocab") for k in kinds)
+        assert pending[0]["operation_id"] == op_id
+        assert pending[0]["vocab_id"] == vocab_id
+        assert pending[0]["payload"]["operation_id"] == op_id
+        assert pending[0]["payload"]["vocab_id"] == vocab_id
+        kinds = {str(row.get("kind") or "") for row in store_a.pending_outbox()}
+        assert OUTBOX_KIND_VOCAB_PUT in kinds
         assert not any("practice" in k or "sentence" in k for k in kinds)
         engine = AccountSyncEngine(
             store_a, AccountSyncClient("http://127.0.0.1:9", token), poll_seconds=3600
         )
         status = engine.sync_once()
         assert status is not None
+        put_calls = [c for c in sync_calls if c["path"] == sync_http.SYNC_PUT]
+        assert put_calls, "vocabulary push must invoke SYNC_PUT"
+        put_payload = put_calls[0]["payload"]
+        assert put_payload.get("vocab_id") == vocab_id
+        assert put_payload.get("operation_id") == op_id
+        assert put_payload.get("language_code") == "nl"
+        assert put_calls[0]["token"] == "t-public"
+        # Successful outbox processing: acknowledged operation no longer pending.
+        pending_after = store_a.pending_outbox(OUTBOX_KIND_VOCAB_PUT)
+        assert not any(row.get("operation_id") == op_id for row in pending_after)
+        assert store_a.is_outbox_pending(op_id) is False
         for call in sync_calls:
             blob = str(call["payload"])
             assert "practice_record" not in blob
@@ -318,9 +344,7 @@ def test_public_account_client_and_sync_engine_injected_contract(monkeypatch, tm
         assert store_b.user_id == 8
         assert store_b.path != path_a
         pending_b = store_b.pending_outbox()
-        assert not any(
-            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" in str(row) for row in pending_b
-        )
+        assert not any(vocab_id in str(row) for row in pending_b)
         monkeypatch.setattr(config, "account_token", lambda: "")
         assert config.account_token() == ""
     finally:
@@ -410,16 +434,103 @@ def test_is_production_alone_insufficient_for_appdata(monkeypatch, tmp_path):
     assert problem
 
 
-def test_network_refused_clears_adopted_account_token(monkeypatch, tmp_path):
-    data = _isolate_production_rc(monkeypatch, tmp_path, network_refused=True)
-    settings = data / "settings.json"
-    settings.write_text(
-        '{"account_token":"must-not-load","environment":"rc-smoke"}',
-        encoding="utf-8",
-    )
-    # Force reload path through guest-trial clear (no full install identity).
+def test_network_refused_reload_clears_stored_account_token(monkeypatch, tmp_path):
+    """Guest-trial must clear adopted tokens through real config.reload()."""
     from learning_runtime import trial_guest_boundary_active
 
+    data = _release_root(tmp_path)
+    settings = data / "settings.json"
+    settings.write_text(
+        '{"account_token":"must-not-load","account_user_id":9,"environment":"rc-smoke"}',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LG_DATA_DIR", str(data))
+    monkeypatch.setenv("LG_RC_SMOKE", "1")
+    monkeypatch.setenv("LG_20D3_NETWORK_REFUSED", "1")
+    monkeypatch.delenv("LG_PRODUCTION_ADAPTIVE_READY", raising=False)
+    monkeypatch.delenv("LG_20D2_ISOLATED_RC", raising=False)
+    monkeypatch.delenv("LG_LOCAL_CANDIDATE", raising=False)
+    monkeypatch.delenv("LG_ADAPTIVE_STUDY", raising=False)
+    monkeypatch.setattr(config, "SETTINGS_FILE", str(settings))
+    monkeypatch.setattr(config, "data_dir", lambda: str(data))
+    monkeypatch.setattr(config, "is_frozen", lambda: True)
+    monkeypatch.setattr(config, "active_code", lambda: "nl")
+    monkeypatch.setattr(
+        config,
+        "environment_identity",
+        lambda: type(
+            "I",
+            (),
+            {
+                "is_production": True,
+                "rc_smoke": True,
+                "local_candidate": False,
+                "isolated_rc": False,
+                "build_channel": "production",
+                "runtime_environment": "production",
+                "is_non_production": False,
+                "identity_error": "",
+                "data_folder": "langstudyguard-rc",
+                "install_folder": "langstudyguard-rc",
+                "exe_basename": "langstudyguard-rc.exe",
+                "version": "1.6.0",
+                "commit_sha": "test",
+                "startup_link": "",
+                "network_writes_allowed": False,
+            },
+        )(),
+    )
+    app_environment.reset_identity_cache()
     assert trial_guest_boundary_active() is True
-    monkeypatch.setattr(config, "account_token", lambda: "")
+    config.ACCOUNT_TOKEN = "must-not-load"
+    config.reload()
+    assert config.ACCOUNT_TOKEN == ""
     assert config.account_token() == ""
+
+
+def test_production_rc_refuses_retired_candidate_and_recovery_roots(monkeypatch, tmp_path):
+    from practice_store import refuse_practice_data_root
+
+    _isolate_production_rc(monkeypatch, tmp_path, network_refused=True)
+    candidate = tmp_path / "20d1-candidate" / "data"
+    candidate.mkdir(parents=True)
+    monkeypatch.setenv("LG_DATA_DIR", str(candidate))
+    monkeypatch.setattr(config, "data_dir", lambda: str(candidate))
+    decision = evaluate_practice_persistence(str(candidate), language_code="nl")
+    assert decision.allowed is False
+    reason = decision.reason.lower()
+    assert (
+        "20d1" in reason
+        or "trial" in reason
+        or "release" in reason
+        or "retired" in reason
+    )
+
+    readiness = tmp_path / "20d2-readiness" / "data"
+    readiness.mkdir(parents=True)
+    monkeypatch.setenv("LG_DATA_DIR", str(readiness))
+    monkeypatch.setattr(config, "data_dir", lambda: str(readiness))
+    decision2 = evaluate_practice_persistence(str(readiness), language_code="nl")
+    assert decision2.allowed is False
+
+    recovery = tmp_path / "Local" / "LanguageGuard-Recovery" / "data"
+    recovery.mkdir(parents=True)
+    problem = refuse_practice_data_root(
+        str(recovery),
+        appdata=str(tmp_path / "AppData"),
+        localappdata=str(tmp_path / "Local"),
+    )
+    assert problem
+
+
+def test_account_sync_bootstrap_respects_network_refused_guest_trial(monkeypatch, tmp_path):
+    from account_sync_bootstrap import maybe_start_account_sync
+    from account_sync_engine import active_engine, stop_active
+
+    _isolate_production_rc(monkeypatch, tmp_path, network_refused=True)
+    monkeypatch.setattr(config, "account_token", lambda: "should-not-start")
+    monkeypatch.setattr(config, "ACCOUNT_SERVER_URL", "http://127.0.0.1:9")
+    monkeypatch.setattr(config, "account_user_id", lambda: 7)
+    stop_active()
+    assert maybe_start_account_sync() is None
+    assert active_engine() is None

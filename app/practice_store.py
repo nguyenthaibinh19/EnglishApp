@@ -105,6 +105,10 @@ def refuse_practice_data_root(
         return "practice store refused the protected RC AppData directory"
     if paths_overlap(candidate, recovery_root):
         return "practice store refused the recovery directory"
+    # Reject recovery / incident aliases even when not under LOCALAPPDATA layout.
+    parts = [part.lower() for part in candidate.replace("/", os.sep).split(os.sep) if part]
+    if any(part == os.path.normcase(RECOVERY_FOLDER).lower() for part in parts):
+        return "practice store refused a recovery/incident path segment"
     base = os.path.basename(candidate.rstrip("\\/"))
     if os.path.normcase(base) == os.path.normcase(RC_DATA_FOLDER):
         return "practice store refused the protected RC folder name"

@@ -40,6 +40,8 @@ Inspect relevant source and tests. Treat Memory as **reference context, never ex
 
 GitHub `.ai/` and accepted ADRs/invariants remain canonical. Personal AI Brain is an independently managed external project. The EnglishApp MCP reader pilot is approved when connected; installing AI Memory inside LangStudyGuard, broader write access, capture hooks, and automatic canonical promotion remain **unauthorized**.
 
+**Post-merge Memory sync (Owner):** after an accepted branch with canonical `.ai/` documentation changes is merged into `main` and remote `main` is verified, the Owner runs `brain sync --project-id english-app` to refresh the external Brain index and Web Brief. Do not sync before that merge. Do not change Brain permissions or engine configuration for ordinary closeout. See [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md) §9. Lifecycle document counts may change as the project evolves.
+
 `current_state.md` is the accepted product state. `ACTIVE_HANDOFF.md` is coordination only. Cursor records a Leader decision only when the Leader or owner stated it.
 
 Ask only for genuinely missing blockers. The owner usually delegates code execution through a detailed, copy-ready brief.

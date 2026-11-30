@@ -22,11 +22,11 @@ def maybe_start_account_sync(
     """
     import app_environment
 
-    # Runtime guest boundary — not launcher-only.
+    # Unified guest-trial boundary: local-candidate, isolated 20d2, network-refused 20d3.
     try:
-        from local_candidate import guest_boundary_active
+        from learning_runtime import trial_guest_boundary_active
 
-        if guest_boundary_active():
+        if trial_guest_boundary_active():
             stop_active()
             return None
     except Exception:

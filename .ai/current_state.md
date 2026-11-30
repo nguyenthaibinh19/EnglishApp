@@ -9,7 +9,7 @@
 | **Public release** | **v1.5.0** installed download (`154bf03c6856667cf1322cfe4e6f31996e05e09f`). Release tests: 978 passed, 24 skipped, 0 failed. |
 | **Merged on main, unreleased** | Phases **19.2B–19.6** learning/UI. Not in the v1.5.0 download. |
 | **Phase 20.1 / 20.2** | **CLOSED** on main. 20.1 PR [#43](https://github.com/nguyenthaibinh19/EnglishApp/pull/43) `d8b4df32f44c9656555cd7a104cf1118ceff5f9d`. 20.2 Architect `APP_20D2_ARCHITECT_ACCEPTED_CLOSED` @ `f971e9c4d0b22a763875d539eacec9db855ae17e`. |
-| **Phase 20.3A** | Closeout in progress: Adaptive Vocabulary Owner-trial **blocker fix** (non-terminating / 0/5 progress). Adaptive **not** Owner-accepted until retest. Foundation accepted with corrections. Proposed **v1.6.0** — **not** released. |
+| **Phase 20.3A** | **Final closeout ready** — `APP_20D3A_FINAL_CLOSEOUT_READY`. Adaptive Owner-accepted (`APP_20D3A_ADAPTIVE_OWNER_TRIAL_ACCEPTED`). Proposed **v1.6.0** — **not** released; await Architect merge. |
 | **Knowledge lifecycle V1** | **Architect-accepted closed** (`APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`). Reviewed intro `6419c89acc2e402da042655d90c64e4c0d32aa58`; closeout `1e9faf3d1856543fa1590b15b6aef67b7419c5af`. |
 
 ## Architecture & operations (short)
@@ -29,9 +29,9 @@
 ## Current task / review checkpoint
 
 - **Verified main:** `f971e9c4d0b22a763875d539eacec9db855ae17e`.
-- **Branch:** `phase20.3/production-activation` — Adaptive stay-on-success + progress label + hard defer (Owner 0/5 blocker).
-- **Owner retest:** network-refused RC under `.local\20d3-release\` via `tools/launch_20d3_network_refused_rc.bat`. Adaptive acceptance **pending**.
+- **Branch:** `phase20.3/production-activation` — final closeout corrections + Owner-accepted Adaptive RC source `edbf1c2…`.
 - **Evidence plan:** [PHASE-20.3-production-activation-checklist.md](plans/PHASE-20.3-production-activation-checklist.md).
+- **Post-merge Memory sync (Owner, after Architect merge):** `brain sync --project-id english-app`.
 - **Coordination:** [ACTIVE_HANDOFF.md](agent_playbook/ACTIVE_HANDOFF.md).
 
 ## Applicable restrictions
@@ -43,8 +43,8 @@
 
 ## Next authorized action
 
-1. Owner retests Adaptive Vocabulary on rebuilt network-refused RC.
-2. Architect reviews 20.3A closeout after Adaptive retest — **do not merge** until acceptance.
+1. Architect final review of `APP_20D3A_FINAL_CLOSEOUT_READY` — **do not merge** until acceptance.
+2. After merge to verified remote main: Owner runs `brain sync --project-id english-app`.
 3. Production-connected smoke / real upgrade / public release remain Owner-gated.
 
 ## Pointers (WARM)

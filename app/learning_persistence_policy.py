@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import config
 from languages import is_supported_language
 from learning_runtime import (
+    AUTHORIZED_READINESS_SEGMENT,
     AUTHORIZED_RELEASE_SEGMENT,
     LearningRuntimeMode,
     resolve_learning_runtime_mode,
@@ -20,6 +21,12 @@ from learning_runtime import (
     validate_release_rc_data_root,
 )
 from practice_store import refuse_practice_data_root
+
+# Retired / unauthorized trial roots must never become production or 20d3 RC persistence.
+_RETIRED_TRIAL_SEGMENTS = (
+    "20d1-candidate",
+    AUTHORIZED_READINESS_SEGMENT,
+)
 
 
 @dataclass(frozen=True)
@@ -125,25 +132,31 @@ def evaluate_practice_persistence(
             return _decision(False, prod_detail)
         if not getattr(identity, "is_production", False):
             return _decision(False, "production persistence requires verified production identity")
+        for segment in _RETIRED_TRIAL_SEGMENTS + (AUTHORIZED_RELEASE_SEGMENT,):
+            if _path_has_segment(root, segment):
+                return _decision(
+                    False,
+                    f"genuine production persistence refuses trial/RC root segment {segment!r}",
+                )
         return _decision(True, "genuine production identity AppData persistence", resolved_root=root)
 
     if mode == LearningRuntimeMode.PRODUCTION_RC:
         if not getattr(identity, "rc_smoke", False):
             return _decision(False, "production RC persistence requires rc_smoke identity")
-        # Prefer explicit 20d3-release roots for this task; never synthetic account shortcuts.
-        if _path_has_segment(root, AUTHORIZED_RELEASE_SEGMENT):
-            ok, detail = validate_release_rc_data_root(root)
-            if not ok:
-                return _decision(False, detail)
-            return _decision(
-                True,
-                "authorized 20d3-release production RC data root",
-                resolved_root=detail,
-            )
-        # Explicit LG_DATA_DIR already refused protected RC AppData by refuse_*.
-        if explicit:
-            return _decision(True, "production RC explicit isolated data root", resolved_root=root)
-        return _decision(False, "production RC persistence needs an explicit authorized data root")
+        for segment in _RETIRED_TRIAL_SEGMENTS:
+            if _path_has_segment(root, segment):
+                return _decision(
+                    False,
+                    f"production RC persistence refuses retired trial root segment {segment!r}",
+                )
+        ok, detail = validate_release_rc_data_root(root)
+        if not ok:
+            return _decision(False, detail)
+        return _decision(
+            True,
+            "authorized 20d3-release production RC data root",
+            resolved_root=detail,
+        )
 
     allowed_modes = {
         LearningRuntimeMode.LOCAL_CANDIDATE: "authorized local candidate isolation",

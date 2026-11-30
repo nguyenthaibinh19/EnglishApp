@@ -1,27 +1,34 @@
 # Phase 20.3 — Production activation checklist
 
-Status: **20.3A Adaptive Vocabulary Owner-trial blocker fix in closeout** — Adaptive Vocabulary is **not** Owner-accepted until retest.
+Status: **`APP_20D3A_FINAL_CLOSEOUT_READY`** — await final Architect merge review.
 
-Architect: production foundation accepted with corrections required (`APP_20D3A_PRODUCTION_FOUNDATION_ACCEPTED_CORRECTIONS_REQUIRED`). Knowledge Lifecycle V1: **Architect-accepted closed** (`APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`).
+Architect: `APP_20D3A_ADAPTIVE_FIX_ACCEPTED_PENDING_OWNER_RETEST` resolved. Owner: **`APP_20D3A_ADAPTIVE_OWNER_TRIAL_ACCEPTED`**. Knowledge Lifecycle V1: **`APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`**.
 
 Verified main baseline: `f971e9c4d0b22a763875d539eacec9db855ae17e`. Branch: `phase20.3/production-activation`.
 
-## Owner-reported defect (RELEASE BLOCKER)
+## Owner Adaptive acceptance
 
-- Symptom: Adaptive Vocabulary stayed at **0/5** (word `beginnen`, stage Introduction / Làm quen) and felt non-terminating during network-refused RC trial of source `508e862b6992c64280d4254ddec5d14b1a616964`.
-- Root cause: (1) successful assisted/recognition steps **rotated** to the next word, so a 5-new-word plan interleaved introductions before any Independent Recall; (2) header fraction counted **only** Independent Recall completions, so it stayed `0/5` through the whole assisted ladder; (3) prolonged failures never hard-deferred a word (soft presentation cap only).
-- Fix: stay on the current word after cooperative success until Independent Recall; label progress as `Tự nhớ N/M` with assisted stage text; hard-defer after `DEFER_AFTER_PRESENTATIONS` without counting completion; incomplete exhaustion UI does not call study completion.
-- Adaptive Vocabulary Owner acceptance: **pending focused Owner retest** on the rebuilt RC.
+- **`APP_20D3A_ADAPTIVE_OWNER_TRIAL_ACCEPTED`** — Product Owner confirmed successful retest of Adaptive Vocabulary on RC built from `edbf1c2692d82b54cbe99515347241864428bf10`.
+- Owner-accepted EXE preserved when later rebuilds occur: record SHA-256 `33c8b5d74560e9626bac019889f1fcf9cb10d03b59461e1d99f28ff992edaf5e` / `langstudyguard-rc-from-edbf1c2.exe` as applicable.
 
-**Fix source SHA:** `edbf1c2692d82b54cbe99515347241864428bf10`.
+## Owner-reported defect (resolved)
 
-**Rebuilt RC:** `.local\20d3-release\dist\langstudyguard-rc.exe` — SHA-256 `33c8b5d74560e9626bac019889f1fcf9cb10d03b59461e1d99f28ff992edaf5e`; launcher `tools/launch_20d3_network_refused_rc.bat`. Smoke `protected_unchanged: true`. Frozen Adaptive GUI automation: **not claimed**; Owner focused retest required.
+- Symptom: Adaptive Vocabulary stayed at **0/5** during network-refused trial of `508e862…`.
+- Root cause: success rotation + IR-only counter + no hard deferral.
+- Fix source: `edbf1c2692d82b54cbe99515347241864428bf10` (Owner-accepted).
 
-**Regression:** 44 passed (`test_adaptive_vocabulary.py` + `test_adaptive_vocabulary_ui.py` + `test_adaptive_study_integration.py`), including 5-word GUI callback path `0/5 → 5/5`.
+## Final closeout corrections (this tip)
 
-**Prior corrected RC (Owner trial):** source `508e862…` — preserved as `dist\langstudyguard-rc-from-508e862.exe`.
+1. Persistence: production and PRODUCTION_RC require authorized roots; refuse retired `20d1-candidate` / `20d2-readiness` and recovery/incident path segments.
+2. `account_sync_bootstrap.maybe_start_account_sync` uses `trial_guest_boundary_active`.
+3. Network-refused token clear verified via real `config.reload()` + isolated settings fixture.
+4. AccountSyncEngine injected path asserts SYNC_PUT, preserved `operation_id`/`vocab_id`, and successful outbox acknowledgment.
 
-**Prior RC source identity:** `3c116b2497ccb7f61d31dc05852dd12250bfebbf` — `dist\langstudyguard-rc-from-3c116b2.exe`.
+**Focused tests:** 16 passed (`test_phase20_3_production_activation.py`).
+
+**Post-merge Owner Memory sync (after Architect merge to verified remote main):** `brain sync --project-id english-app` — see [KNOWLEDGE_LIFECYCLE.md](../agent_playbook/KNOWLEDGE_LIFECYCLE.md) §9.
+
+**Prior RC identities:** `508e862…` → `langstudyguard-rc-from-508e862.exe`; `3c116b2…` → `langstudyguard-rc-from-3c116b2.exe`.
 
 ## 1. Genuine production runtime and persistence
 
@@ -30,14 +37,18 @@ Verified main baseline: `f971e9c4d0b22a763875d539eacec9db855ae17e`. Branch: `pha
 - [x] Production-connected RC may authenticate later; ScreenGuard lock / emergency lock enrollment still refused (`screen_lock_activation_allowed`)
 - [x] `authorize_genuine_production` — frozen + channel + no identity_error + no trial markers (not `is_production` alone)
 - [x] Practice/Sentence AppData allow only under verified production; RC uses isolated `20d3-release`
+- [x] PRODUCTION_RC refuses retired candidate/readiness roots; recovery/incident segments refused at practice boundary
+- [x] Guest-trial policy applied in `account_sync_bootstrap`
 - [x] Legacy locked Study remains default under ScreenGuard
 
 ## 2. Existing account-server compatibility
 
 - [x] Public `login_session` + `AccountSyncEngine.sync_once` via injected transports (no live production requests)
-- [x] Vocabulary outbox ack path; account-switch isolation by user_id store path
+- [x] Vocabulary SYNC_PUT + outbox ack + operation/vocab identity preservation
+- [x] Account-switch isolation by user_id store path
 - [x] No practice/sentence sync payloads
 - [x] NaN/Inf rejected before GradeResult
+- [x] `config.reload()` clears stored token under network-refused guest trial
 - [ ] Signed-in session with Owner credentials — **deferred to Owner-authorized connected smoke**
 
 ## 3. Controlled production-connected RC smoke

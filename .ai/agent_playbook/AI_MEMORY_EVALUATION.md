@@ -115,3 +115,14 @@ Do not invent measurements. Use **N/A** when unavailable. Distinguish measured m
 - Useful: briefing STOP rules + search pointers. Stale: Memory handoff lagged Owner Adaptive defect and 20.3A corrected RC tip.
 - Benefits (subjective): briefing usable again after prior AuthorityTier outage. Overhead: still must prefer live Git for closeout facts.
 - Brain engine/permissions: **unchanged**.
+
+### Phase 20.3A final closeout
+
+- Agent/model: Cursor Composer agent; **continued** session.
+- MCP `memory_briefing`: **succeeded** — `rendered_bytes` 7966; `mandatory_safety_preserved` true; `source_commit_sha` `f971e9c4d0b22a763875d539eacec9db855ae17e` (**canonical main**, distinct from active review branch working context).
+- MCP retrieval calls this observation: **1** (briefing only; no repeated benchmarks). Token telemetry: **N/A**.
+- Live Git: review branch tip started `37e0eb8…`; Owner-accepted Adaptive source `edbf1c2…`; main still `f971e9c…`.
+- Useful: STOP/invariants index; Layer 5 advisory lessons rendered. Stale: Layer 4 checkpoint still Phase 20.2; HOT disk docs used for Owner Adaptive acceptance and final closeout facts.
+- Additional disk reads: persistence/policy, account sync bootstrap/engine, Phase 20.3 plan, lifecycle/workflow.
+- Benefits (subjective): briefing confirms Memory healthy for closeout. Overhead: must separate canonical main SHA from unmerged branch tip.
+- Brain engine/permissions: **unchanged**. Post-merge Owner sync procedure documented; not executed before merge.

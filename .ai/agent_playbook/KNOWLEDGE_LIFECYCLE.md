@@ -111,6 +111,19 @@ Memory remains **reference context, never execution authorization**.
 - Review lifecycle metadata at **release boundaries** or when HOT budgets are significantly exceeded.
 - **Explicit approval** required for material decision retirement, deletion, or bulk archival.
 - Never rewrite Git history.
+- Lifecycle document counts and HOT/WARM/COLD tallies **may change** as the project evolves; treat compaction-advisor numbers as advisory snapshots, not permanent quotas.
+
+## 9. Post-merge Personal AI Brain synchronization
+
+After an **accepted** branch that contains **canonical documentation changes** is **merged into `main`** and **remote `main` has been verified**, the Owner should refresh the external Personal AI Brain project index and Web Brief:
+
+```text
+brain sync --project-id english-app
+```
+
+- Do **not** run this sync before the canonical merge.
+- Do **not** modify Brain permissions or engine configuration as part of ordinary documentation closeout.
+- Memory remains reference-only; live Git on `main` stays authoritative until the sync catches up.
 
 ### Documentation lint recommendations (manual / future tooling)
 

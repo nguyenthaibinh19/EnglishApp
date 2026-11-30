@@ -6,7 +6,7 @@ Directional plan — **not** a rigid release commitment. HOT compact view (~8–
 
 | Priority | Status | Notes |
 |----------|--------|-------|
-| **Phase 20.3A production RC** | Adaptive Owner-trial blocker fix in closeout | Adaptive **not** Owner-accepted until retest; proposed v1.6.0; **not** released. [Checklist](plans/PHASE-20.3-production-activation-checklist.md) |
+| **Phase 20.3A production RC** | Final closeout ready for Architect merge | `APP_20D3A_FINAL_CLOSEOUT_READY`; Adaptive Owner-accepted; proposed v1.6.0; **not** released. [Checklist](plans/PHASE-20.3-production-activation-checklist.md) |
 | Knowledge lifecycle V1 | **Architect-accepted closed** | `APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED` |
 | Phase 20.2 integrated RC | CLOSED | `APP_20D2_CLOSED_INTEGRATED_RC` @ main `f971e9c4d0b22a763875d539eacec9db855ae17e` |
 | Phase 20.1 local candidate | CLOSED / Architect-accepted | PR #43 `d8b4df32f44c9656555cd7a104cf1118ceff5f9d` |
@@ -53,7 +53,7 @@ Phases **1–14** established scheduler separation, language registry, AI abstra
 
 ## Near-term (directional)
 
-1. Architect accept / reject Phase 20.3A; Owner-gated connected smoke + upgrade + public release if accepted.
+1. Architect merge review for `APP_20D3A_FINAL_CLOSEOUT_READY`; after merge Owner runs `brain sync --project-id english-app`; connected smoke + upgrade + public release remain Owner-gated.
 2. Resume 18B.9 only under a new Owner brief (Drive/OAuth/age provisioning still outstanding).
 3. Optional later product: dictionary enrichment, Reading Lab, Listening analytics (not mastery), website (Antigravity workspace).
 
