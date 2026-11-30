@@ -4,7 +4,7 @@ Rolling HOT coordination for continuous Leader recovery. Product position: [curr
 
 ## 1. Canonical vs active
 
-- **Canonical main (verified before this addendum):** `0fda32cd614340adef257f8ce562f1a083665beb`. Confirm `origin/main` after this docs tip.
+- **Canonical main (verified):** `14fc71b27af25edf7f9bfc329a9ac9683b6c398a` (permanent onboarding prompt + Web Brief ownership addendum; prior tip `0fda32c…`)
 - **Active branch / revision:** `main` (no open Phase 20.3B implementation branch)
 - **Canonical ≠ Memory tip:** Personal AI Brain / Web Brief is orientation only; verify live Git.
 
@@ -35,7 +35,7 @@ Rolling HOT coordination for continuous Leader recovery. Product position: [curr
 
 ## 6. Local / uncommitted work
 
-- Docs addendum in progress on `main` until pushed; report `git status` if dirty thereafter.
+- None on clean `main` after addendum tip; report `git status` if dirty.
 
 ## 7. Evidence
 
