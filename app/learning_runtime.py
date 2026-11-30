@@ -1,10 +1,10 @@
-"""Phase 20.2 learning runtime modes — fail-closed, mutually exclusive.
+"""Phase 20.3 learning runtime modes — fail-closed, mutually exclusive.
 
-Modes are separate authorization surfaces. Local-candidate markers never
-authorize production. Isolated 20d2 RC requires verified development channel
-+ explicit ``20d2-readiness`` data root (markers alone are claims, not privileges).
+Genuine production Adaptive (v1.6.0) is authorized by verified production
+identity — not by synthetic readiness env vars (``LG_PRODUCTION_ADAPTIVE_READY``)
+or ``20d2-readiness`` path segments.
 
-Conflicting markers → UNSUPPORTED (no fallback to another activation route).
+Modes remain separate. Conflicting markers → UNSUPPORTED (no fallback).
 """
 
 from __future__ import annotations
@@ -18,20 +18,25 @@ from typing import Optional
 class LearningRuntimeMode(str, Enum):
     DEVELOPMENT_PREVIEW = "development_preview"
     LOCAL_CANDIDATE = "local_candidate"
-    PRODUCTION_RC = "production_rc"  # production-connected RC smoke (ADR-025)
+    PRODUCTION_RC = "production_rc"  # ADR-025 production-connected RC smoke
     ISOLATED_RC = "isolated_rc"  # network-disabled 20d2 readiness RC
-    PRODUCTION_READY = "production_ready"  # capability prep; not live AppData
-    LEGACY_LOCKED = "legacy_locked"
+    PRODUCTION_READY = "production_ready"  # 20d2 synthetic capability fixtures
+    PRODUCTION = "production"  # genuine installed production application
+    LEGACY_LOCKED = "legacy_locked"  # retained label for locked-study default docs
     UNSUPPORTED = "unsupported"
 
 
 AUTHORIZED_READINESS_SEGMENT = "20d2-readiness"
+AUTHORIZED_RELEASE_SEGMENT = "20d3-release"
 ISOLATED_RC_EXE_PREFIX = "langstudyguard-20d2-rc"
 ENV_PRODUCTION_ADAPTIVE = "LG_PRODUCTION_ADAPTIVE_READY"
 ENV_LOCKED_ADAPTIVE_READY = "LG_LOCKED_ADAPTIVE_READY"
 ENV_ISOLATED_RC = "LG_20D2_ISOLATED_RC"
+ENV_20D3_NETWORK_REFUSED = "LG_20D3_NETWORK_REFUSED"
 CLI_ISOLATED_RC = "--20d2-isolated-rc"
 REQUIRED_FROZEN_CHANNEL = "development"
+# Product feature gate for unlocked Adaptive on production / production RC.
+PRODUCTION_ADAPTIVE_PRODUCT_ENABLED = True
 
 
 def _env_flag(name: str) -> bool:
@@ -90,6 +95,32 @@ def validate_isolated_rc_data_root(path: str = None) -> tuple[bool, str]:
     return True, resolved
 
 
+def validate_release_rc_data_root(path: str = None) -> tuple[bool, str]:
+    """Authorize Phase 20.3 RC data under ``20d3-release`` (not production AppData)."""
+    explicit = (os.environ.get("LG_DATA_DIR") or "").strip()
+    root = str(path if path is not None else explicit).strip()
+    if not root or not explicit:
+        return False, (
+            "Production RC trial requires LG_DATA_DIR under an isolated "
+            f"{AUTHORIZED_RELEASE_SEGMENT} directory."
+        )
+    resolved = os.path.abspath(root)
+    if not _path_has_segment(resolved, AUTHORIZED_RELEASE_SEGMENT):
+        return False, (
+            f"Production RC trial data root must include path segment "
+            f"{AUTHORIZED_RELEASE_SEGMENT!r}: {resolved}"
+        )
+    try:
+        from practice_store import refuse_practice_data_root
+
+        problem = refuse_practice_data_root(resolved)
+        if problem:
+            return False, problem
+    except Exception as error:
+        return False, str(error)
+    return True, resolved
+
+
 def _verified_frozen_development_channel() -> tuple[bool, str]:
     try:
         from app_environment import ENV_DEVELOPMENT, load_build_manifest
@@ -131,7 +162,6 @@ def is_isolated_rc(*, frozen: Optional[bool] = None) -> bool:
 
 
 def isolated_rc_isolation_error() -> str:
-    """Non-empty when isolated RC markers are claimed but authorization fails."""
     if not isolated_rc_markers_present():
         return ""
     ok, detail = authorize_isolated_rc()
@@ -141,7 +171,6 @@ def isolated_rc_isolation_error() -> str:
 
 
 def synthetic_readiness_root_ok(path: str = None) -> tuple[bool, str]:
-    """Post-identity check: readiness segment + refuse + active data_dir match."""
     ok, detail = validate_isolated_rc_data_root(path)
     if not ok:
         return False, detail
@@ -156,8 +185,12 @@ def synthetic_readiness_root_ok(path: str = None) -> tuple[bool, str]:
     return True, detail
 
 
+def network_refused_for_20d3_trial() -> bool:
+    """Network-refused launch for Phase 20.3A RC testing (not a live smoke)."""
+    return _env_flag(ENV_20D3_NETWORK_REFUSED)
+
+
 def _conflicting_activation_claims(*, frozen: bool) -> Optional[str]:
-    """Reject mutually exclusive activation claims. No silent preference."""
     claims = []
     try:
         from local_candidate import candidate_markers_present
@@ -186,7 +219,6 @@ def _conflicting_activation_claims(*, frozen: bool) -> Optional[str]:
         "production_adaptive",
     }
     hit = [c for c in claims if c in exclusive]
-    # production_adaptive + isolated_rc is allowed (same readiness family).
     if "production_adaptive" in hit and "isolated_rc" in hit:
         hit = [c for c in hit if c != "production_adaptive"]
     if len(set(hit)) > 1:
@@ -204,7 +236,6 @@ def resolve_learning_runtime_mode(*, frozen: Optional[bool] = None) -> LearningR
     if conflict:
         return LearningRuntimeMode.UNSUPPORTED
 
-    # 1) Authorized local candidate (markers + channel + 20d1-candidate root).
     try:
         from local_candidate import authorize_local_candidate, candidate_markers_present
 
@@ -216,7 +247,6 @@ def resolve_learning_runtime_mode(*, frozen: Optional[bool] = None) -> LearningR
     except Exception:
         pass
 
-    # 2) Production-connected RC smoke (ADR-025) — distinct from isolated RC.
     try:
         identity = config.environment_identity()
         if getattr(identity, "rc_smoke", False):
@@ -224,21 +254,19 @@ def resolve_learning_runtime_mode(*, frozen: Optional[bool] = None) -> LearningR
     except Exception:
         pass
 
-    # 3) Isolated network-disabled readiness RC (20d2).
     if isolated_rc_markers_present(frozen=frozen):
         ok, _detail = authorize_isolated_rc(frozen=frozen)
         if ok:
             return LearningRuntimeMode.ISOLATED_RC
         return LearningRuntimeMode.UNSUPPORTED
 
-    # 4) Production-capable readiness fixtures (source or flagged process).
+    # Synthetic readiness fixtures — never authorize live production AppData.
     if _env_flag(ENV_PRODUCTION_ADAPTIVE):
         ok, _detail = synthetic_readiness_root_ok()
         if ok:
             return LearningRuntimeMode.PRODUCTION_READY
         return LearningRuntimeMode.UNSUPPORTED
 
-    # 5) Development preview (source only).
     if not frozen and _env_flag("LG_ADAPTIVE_STUDY"):
         try:
             from adaptive_study import adaptive_data_root_allowed
@@ -250,19 +278,100 @@ def resolve_learning_runtime_mode(*, frozen: Optional[bool] = None) -> LearningR
             pass
         return LearningRuntimeMode.UNSUPPORTED
 
-    # 6) Genuine production frozen EXE → legacy locked study default.
-    try:
-        identity = config.environment_identity()
-        if frozen and identity.is_production:
-            return LearningRuntimeMode.LEGACY_LOCKED
-    except Exception:
-        pass
+    # Genuine installed production — never via synthetic readiness / trial markers.
+    ok_prod, _detail = authorize_genuine_production(frozen=frozen)
+    if ok_prod:
+        if PRODUCTION_ADAPTIVE_PRODUCT_ENABLED:
+            return LearningRuntimeMode.PRODUCTION
+        return LearningRuntimeMode.LEGACY_LOCKED
 
     return LearningRuntimeMode.UNSUPPORTED
 
 
+def authorize_genuine_production(*, frozen: Optional[bool] = None) -> tuple[bool, str]:
+    """Verified frozen production install — not RC, candidate, or synthetic readiness.
+
+    ``identity.is_production`` alone is insufficient: also require no identity
+    error, frozen process, production build channel, and no trial markers.
+    """
+    import config
+
+    if frozen is None:
+        frozen = config.is_frozen()
+    if not frozen:
+        return False, "genuine production requires a frozen build"
+    if isolated_rc_markers_present(frozen=frozen):
+        return False, "isolated RC markers refuse genuine production privileges"
+    if _env_flag(ENV_PRODUCTION_ADAPTIVE) or _env_flag(ENV_20D3_NETWORK_REFUSED):
+        return False, "synthetic/trial activation markers refuse genuine production privileges"
+    try:
+        from local_candidate import candidate_markers_present
+
+        if candidate_markers_present(frozen=frozen):
+            return False, "local-candidate markers refuse genuine production privileges"
+    except Exception:
+        pass
+    try:
+        identity = config.environment_identity()
+    except Exception as error:
+        return False, f"production identity unavailable: {error}"
+    if str(getattr(identity, "identity_error", "") or "").strip():
+        return False, f"production identity error: {identity.identity_error}"
+    if getattr(identity, "rc_smoke", False):
+        return False, "production RC smoke is not installed production"
+    if getattr(identity, "local_candidate", False) or getattr(identity, "isolated_rc", False):
+        return False, "trial identity refuses genuine production privileges"
+    if not getattr(identity, "is_production", False):
+        return False, "identity is not verified production"
+    channel = str(getattr(identity, "build_channel", "") or "").strip().lower()
+    runtime = str(getattr(identity, "runtime_environment", "") or "").strip().lower()
+    if channel != "production" or runtime != "production":
+        return False, (
+            f"production requires build_channel=production and "
+            f"runtime_environment=production (got {channel!r}/{runtime!r})"
+        )
+    return True, "verified frozen production identity"
+
+
+def production_connected_rc_active() -> bool:
+    """ADR-025 production-connected RC (account allowed) — not network-refused trial."""
+    if network_refused_for_20d3_trial():
+        return False
+    try:
+        import config
+
+        identity = config.environment_identity()
+        return bool(getattr(identity, "rc_smoke", False))
+    except Exception:
+        return False
+
+
+def screen_lock_activation_allowed() -> bool:
+    """Actual ScreenGuard lock / emergency enrollment for locking.
+
+    Forbidden for local-candidate, isolated 20d2, network-refused 20d3, and
+    production-connected RC smoke. Ordinary installed production may lock.
+    """
+    if trial_guest_boundary_active():
+        return False
+    if production_connected_rc_active():
+        return False
+    return True
+
+
+def production_adaptive_enabled() -> bool:
+    """Unlocked Adaptive authorized for genuine production or production RC."""
+    if not PRODUCTION_ADAPTIVE_PRODUCT_ENABLED:
+        return False
+    mode = resolve_learning_runtime_mode()
+    return mode in (
+        LearningRuntimeMode.PRODUCTION,
+        LearningRuntimeMode.PRODUCTION_RC,
+    )
+
+
 def production_capable_adaptive_enabled() -> bool:
-    """True for synthetic PRODUCTION_READY / ISOLATED_RC fixtures — not live AppData."""
+    """Synthetic readiness Adaptive (20d2) — not live production AppData."""
     mode = resolve_learning_runtime_mode()
     return mode in (
         LearningRuntimeMode.PRODUCTION_READY,
@@ -271,14 +380,13 @@ def production_capable_adaptive_enabled() -> bool:
 
 
 def locked_adaptive_readiness_enabled() -> bool:
-    """Locked adaptive may be exercised only under readiness fixtures + flag."""
+    """Locked adaptive only under readiness fixtures + flag — never production default."""
     if not _env_flag(ENV_LOCKED_ADAPTIVE_READY):
         return False
     return production_capable_adaptive_enabled()
 
 
 def trial_guest_boundary_active() -> bool:
-    """Unified guest/service boundary for local candidate and isolated 20d2 RC."""
     try:
         from local_candidate import is_local_candidate
 
@@ -286,11 +394,12 @@ def trial_guest_boundary_active() -> bool:
             return True
     except Exception:
         pass
-    return is_isolated_rc()
+    if is_isolated_rc():
+        return True
+    return network_refused_for_20d3_trial()
 
 
 def refuse_isolated_rc_network_access(action: str = "network") -> None:
-    """Isolated 20d2 RC refuses production network (account / sync / live AI)."""
     if not is_isolated_rc():
         return
     raise RuntimeError(
@@ -299,8 +408,17 @@ def refuse_isolated_rc_network_access(action: str = "network") -> None:
     )
 
 
+def refuse_20d3_network_access(action: str = "network") -> None:
+    """Phase 20.3A network-refused RC trial — not a successful live smoke."""
+    if not network_refused_for_20d3_trial():
+        return
+    raise RuntimeError(
+        f"20d3 network-refused RC trial refuses {action}: "
+        "not a live production-connected smoke."
+    )
+
+
 def refuse_trial_network_access(action: str = "network") -> None:
-    """Refuse network for any authorized trial guest boundary."""
     try:
         from local_candidate import refuse_candidate_network_access
 
@@ -308,14 +426,13 @@ def refuse_trial_network_access(action: str = "network") -> None:
     except RuntimeError:
         raise
     refuse_isolated_rc_network_access(action=action)
+    refuse_20d3_network_access(action=action)
 
 
 def remaining_production_activation_requirements() -> tuple[str, ...]:
     return (
-        "Genuine production runtime + Practice/Sentence AppData write policy (Phase 20.3).",
-        "Existing account-server compatibility under production identity.",
-        "Controlled production-connected RC smoke (distinct from isolated 20d2 RC).",
-        "Real upgrade authorization with backup/rollback on Owner-controlled data.",
-        "Final Owner acceptance and public release brief (no Startup/EXE replace until then).",
+        "Owner-authorized live production-connected RC smoke (without LG_20D3_NETWORK_REFUSED).",
+        "Real-data upgrade authorization with backup/rollback on Owner-controlled machines.",
+        "Final Owner acceptance and public release brief (installed EXE / Startup).",
         "Optional later: adaptive locked-study replacement; C-APP-AI-001 contract extension.",
     )

@@ -158,7 +158,10 @@ class AdaptiveVocabularyApp:
             return
         card = self.session.current_card()
         if card is None:
-            self._show_empty()
+            if self.session.incomplete_exhausted:
+                self._show_incomplete()
+            else:
+                self._show_empty()
             return
         self._phase = "answer"
         self._card_token += 1
@@ -169,7 +172,6 @@ class AdaptiveVocabularyApp:
             if card.kind == "introduction"
             else config.ui("Kiểm tra", "Check answer")
         )
-        self.shell.set_stage(_stage_label(card.kind))
         self.shell.show_answering(show_hint=show_hint, clear_support=False)
         self._update_progress()
         inputs = getattr(self.shell.exercise, "inputs", None) or []
@@ -194,12 +196,26 @@ class AdaptiveVocabularyApp:
         self.shell.swap_exercise(exercise)
 
     def _update_progress(self) -> None:
+        """Independent-recall completions drive the fraction; stage shows the current step."""
         done = self.session.counters.words_completed
         total = max(self.session.counters.planned, 1)
         mastered = self.session.counters.independent_mastered
-        label = f"{done}/{total}"
+        card = self.session.current_card()
+        label = config.ui(f"Tự nhớ {done}/{total}", f"Recall {done}/{total}")
         self.shell.set_progress(done, total, label)
-        # The fraction is independent session progress, not SRS mastery.
+        if card is None:
+            self.shell.set_stage("")
+            return
+        stage = _stage_label(card.kind)
+        if card.support_level == "independent":
+            stage_line = stage
+        else:
+            stage_line = config.ui(
+                f"{stage} · luyện có hỗ trợ",
+                f"{stage} · assisted practice",
+            )
+        self.shell.set_stage(stage_line)
+        # Mastery count is session exact-IR only; not the header fraction.
         _ = mastered
 
     def _check(self) -> None:
@@ -295,6 +311,9 @@ class AdaptiveVocabularyApp:
         result = self.session.continue_card()
         if result.session_finished or self.session.finished:
             self._show_complete()
+            return
+        if self.session.incomplete_exhausted:
+            self._show_incomplete()
             return
         self._show_current()
 
@@ -466,15 +485,44 @@ class AdaptiveVocabularyApp:
         )
         self.shell.continue_button.configure(command=self._leave)
 
+    def _show_incomplete(self) -> None:
+        """Bounded deferral / exhaustion without claiming vocabulary completion."""
+        self._phase = "incomplete"
+        counters = self.session.counters
+        done = counters.words_completed
+        total = max(counters.planned, 1)
+        deferred = counters.words_deferred
+        self.shell.set_stage("")
+        self.shell.set_progress(
+            done,
+            total,
+            config.ui(f"Tự nhớ {done}/{total}", f"Recall {done}/{total}"),
+        )
+        detail = config.ui(
+            f"Đã tự nhớ {done}/{total} từ.\n"
+            f"{deferred} từ để lúc khác — chưa tính hoàn thành.\n"
+            "Phiên này chưa hoàn thành mục tiêu hôm nay.",
+            f"Recalled {done}/{total} words.\n"
+            f"{deferred} word(s) left for later — not counted complete.\n"
+            "This session did not finish today's vocabulary target.",
+        )
+        self.shell.show_complete(
+            config.ui("Tạm dừng phần từ vựng.", "Vocabulary paused."),
+            detail,
+            config.ui("Để lúc khác", "Leave for now"),
+            celebrate=False,
+        )
+        self.shell.continue_button.configure(command=self._leave)
+
     def _show_complete(self) -> None:
         self._phase = "complete"
         self._update_progress()
         self.shell.set_stage("")
         counters = self.session.counters
         detail = config.ui(
-            f"{counters.words_completed} từ đã luyện trong phiên này.\n"
-            f"{counters.independent_mastered} từ trả lời đúng khi tự nhớ.",
-            f"{counters.words_completed} words practiced this session.\n"
+            f"{counters.words_completed}/{counters.planned} từ đã tự nhớ trong phiên này.\n"
+            f"{counters.independent_mastered} từ trả lời đúng chính xác khi tự nhớ.",
+            f"{counters.words_completed}/{counters.planned} words recalled this session.\n"
             f"{counters.independent_mastered} answered exactly on your own.",
         )
         waiting = _still_waiting(self.bridge)

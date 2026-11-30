@@ -132,6 +132,78 @@ def test_new_dutch_word_reaches_independent_recall():
     assert controller.take_completion() is False
 
 
+def test_cooperative_success_stays_on_word_until_independent_recall():
+    """Assisted success must not rotate away; Owner progress reaches IR per word."""
+    controller = session([pool()[0], pool()[1]])
+    assert controller.current_card().vocab_id == FIETS
+    assert controller.current_card().kind == INTRODUCTION
+    controller.continue_card()
+    assert controller.current_card().vocab_id == FIETS
+    assert controller.current_card().kind == MULTIPLE_CHOICE
+    controller.submit(choice_index=controller.current_card().correct_index)
+    controller.continue_card()
+    assert controller.current_card().vocab_id == FIETS
+    assert controller.current_card().kind == MISSING_LETTERS
+    assert controller.counters.words_completed == 0
+
+
+def test_five_new_words_finish_with_recall_counter():
+    entries = [
+        word(FIETS, "beginnen", "to begin", "Ik wil beginnen."),
+        word(HUIS, "werken", "to work"),
+        word(BOEK, "leren", "to learn"),
+        word(WATER, "schrijven", "to write"),
+        word(POORT, "lezen", "to read"),
+    ]
+    controller = session(entries, pool=entries, rng=random.Random(1))
+    assert controller.counters.planned == 5
+    steps = 0
+    while not controller.finished and steps < 40:
+        card = controller.current_card()
+        assert card is not None
+        if card.kind == INTRODUCTION:
+            controller.continue_card()
+        elif card.kind == MULTIPLE_CHOICE:
+            controller.submit(choice_index=card.correct_index)
+            controller.continue_card()
+        else:
+            controller.submit(card.reveal_word)
+            controller.continue_card()
+        steps += 1
+    assert controller.finished
+    assert controller.counters.words_completed == 5
+    assert controller.counters.words_deferred == 0
+    assert steps == 25
+
+
+def test_mixed_new_and_review_session_finishes():
+    mastered = attempt(HUIS, correct=True, verdict="exact")
+    due = {"seen": 3, "streak": 2, "due_at": "2020-01-01T00:00:00+00:00"}
+    controller = session(
+        [pool()[0], pool()[1]],
+        progress_words={HUIS: due},
+        attempts=[mastered],
+        pool=pool(),
+    )
+    assert controller.level_of(FIETS) == INTRODUCTION
+    assert controller.level_of(HUIS) == INDEPENDENT_RECALL
+    steps = 0
+    while not controller.finished and steps < 20:
+        card = controller.current_card()
+        assert card is not None
+        if card.kind == INTRODUCTION:
+            controller.continue_card()
+        elif card.kind == MULTIPLE_CHOICE:
+            controller.submit(choice_index=card.correct_index)
+            controller.continue_card()
+        else:
+            controller.submit(card.reveal_word)
+            controller.continue_card()
+        steps += 1
+    assert controller.finished
+    assert controller.counters.words_completed == 2
+
+
 def test_two_failures_step_down_and_other_words_still_get_a_turn():
     controller = session(
         [pool()[0], pool()[1]],
@@ -143,6 +215,16 @@ def test_two_failures_step_down_and_other_words_still_get_a_turn():
     assert controller.current_card().vocab_id == HUIS
     assert controller.level_of(FIETS) == MULTIPLE_CHOICE
     controller.submit(choice_index=controller.current_card().correct_index)
+    controller.continue_card()
+    # Success stays on HUIS (advance without rotate).
+    assert controller.current_card().vocab_id == HUIS
+    assert controller.level_of(HUIS) == MISSING_LETTERS
+    # Fail HUIS so rotation gives FIETS another turn.
+    wrong = reconstruct_mask(
+        controller.current_card().mask,
+        ["x"] * controller.current_card().mask.count("_"),
+    )
+    assert controller.submit(wrong).status == "feedback"
     controller.continue_card()
     assert controller.current_card().vocab_id == FIETS
     controller.submit(choice_index=0 if controller.current_card().correct_index != 0 else 1)
@@ -325,44 +407,40 @@ def test_audio_stays_hidden_until_independent_submit():
     assert bare.show_example == ""
 
 
-def test_prolonged_failure_keeps_every_word_and_does_not_finish():
+def test_prolonged_failure_defers_word_without_false_completion():
+    from adaptive_vocabulary import DEFER_AFTER_PRESENTATIONS
+
     one = session([pool()[0]], level_overrides={FIETS: INDEPENDENT_RECALL})
-    one._states[FIETS].presentations = 48
-    for _ in range(5):
-        assert one.current_card() is not None
-        assert one.current_card().vocab_id == FIETS
-        card = one.current_card()
-        if card.kind == MISSING_LETTERS:
-            answer = reconstruct_mask(card.mask, ["x"] * card.mask.count("_"))
-        else:
-            answer = "nope"
-        one.submit(answer)
-        one.continue_card()
-    assert one._states[FIETS].presentations == 53
+    one._states[FIETS].presentations = DEFER_AFTER_PRESENTATIONS
+    card = one.current_card()
+    assert card is not None
+    one.submit("nope")
+    one.continue_card()
     assert one.counters.words_completed == 0
-    assert one.counters.independent_mastered == 0
+    assert one.counters.words_deferred == 1
+    assert one._states[FIETS].deferred is True
     assert one.finished is False
-    assert list(one._order) == [FIETS]
+    assert one.incomplete_exhausted is True
+    assert one.current_card() is None
+    assert one.take_completion() is False
 
     both = session(
         [pool()[0], pool()[1]],
         level_overrides={FIETS: INDEPENDENT_RECALL, HUIS: INDEPENDENT_RECALL},
     )
-    for state in both._states.values():
-        state.presentations = 48
+    # Below the hard defer bound, failures still rotate so peers get a turn.
+    both._states[FIETS].presentations = DEFER_AFTER_PRESENTATIONS - 2
+    both._states[HUIS].presentations = DEFER_AFTER_PRESENTATIONS - 2
     seen = []
-    for _ in range(6):
+    for _ in range(2):
         card = both.current_card()
         assert card is not None
         seen.append(card.vocab_id)
         both.submit("nope")
         both.continue_card()
-    assert seen == [FIETS, HUIS, FIETS, HUIS, FIETS, HUIS]
-    assert both._states[FIETS].presentations > 48
-    assert both._states[HUIS].presentations > 48
-    assert both.counters.words_completed == 0
-    assert both.counters.independent_mastered == 0
+    assert seen == [FIETS, HUIS]
     assert both.finished is False
+    assert both.counters.words_completed == 0
     assert set(both._order) == {FIETS, HUIS}
 
 

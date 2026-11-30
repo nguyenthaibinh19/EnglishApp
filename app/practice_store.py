@@ -61,13 +61,24 @@ class PracticeStoreError(RuntimeError):
     """The practice file could not be read or written."""
 
 
+def _genuine_production_identity_allows_appdata() -> bool:
+    """True only for verified frozen production (not RC / candidate / synthetic)."""
+    try:
+        from learning_runtime import authorize_genuine_production
+
+        ok, _detail = authorize_genuine_production()
+        return bool(ok)
+    except Exception:
+        return False
+
+
 def refuse_practice_data_root(
     path: str,
     *,
     appdata: Optional[str] = None,
     localappdata: Optional[str] = None,
 ) -> Optional[str]:
-    """Refuse empty roots and protected directories for every runtime identity."""
+    """Refuse empty roots and protected directories unless genuine production AppData."""
     raw = str(path or "").strip()
     if not raw:
         return "practice store needs an explicit directory"
@@ -76,8 +87,10 @@ def refuse_practice_data_root(
         return "practice store needs an explicit directory"
     prod_data = production_data_dir(appdata=appdata)
     prod_install = production_install_dir(localappdata=localappdata)
+    allow_prod = _genuine_production_identity_allows_appdata()
     if paths_overlap(candidate, prod_data):
-        return f"practice store refused production AppData: {prod_data}"
+        if not allow_prod:
+            return f"practice store refused production AppData: {prod_data}"
     if paths_overlap(candidate, prod_install):
         return f"practice store refused production install dir: {prod_install}"
     app_root = appdata if appdata is not None else (os.environ.get("APPDATA") or os.path.expanduser("~"))
@@ -92,13 +105,18 @@ def refuse_practice_data_root(
         return "practice store refused the protected RC AppData directory"
     if paths_overlap(candidate, recovery_root):
         return "practice store refused the recovery directory"
+    # Reject recovery / incident aliases even when not under LOCALAPPDATA layout.
+    parts = [part.lower() for part in candidate.replace("/", os.sep).split(os.sep) if part]
+    if any(part == os.path.normcase(RECOVERY_FOLDER).lower() for part in parts):
+        return "practice store refused a recovery/incident path segment"
     base = os.path.basename(candidate.rstrip("\\/"))
     if os.path.normcase(base) == os.path.normcase(RC_DATA_FOLDER):
         return "practice store refused the protected RC folder name"
     if os.path.normcase(base) == os.path.normcase(RECOVERY_FOLDER):
         return "practice store refused the recovery folder name"
     if os.path.normcase(base) == os.path.normcase(DATA_FOLDER[ENV_PRODUCTION]):
-        return f"practice store refused production folder name {base!r}"
+        if not allow_prod:
+            return f"practice store refused production folder name {base!r}"
     return None
 
 

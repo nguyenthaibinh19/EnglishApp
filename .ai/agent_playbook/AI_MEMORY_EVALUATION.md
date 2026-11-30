@@ -1,0 +1,128 @@
+# AI Memory — lightweight real-world effectiveness evaluation
+
+Owner-approved gradual transition toward a memory-first agent workflow. This file records **lightweight** evidence collected during normal development tasks. It is not a benchmark suite.
+
+## Boundaries (standing)
+
+1. Personal AI Brain is an independently managed external project.
+2. The EnglishApp read-only MCP pilot is approved and operational.
+3. Git and accepted project documents remain canonical.
+4. MCP briefing and targeted retrieval are the preferred onboarding mechanism.
+5. Live Git and relevant source/tests still require verification.
+6. AI Memory installation inside LangStudyGuard, broader write access, capture hooks, and automatic canonical promotion remain **unauthorized**.
+7. Continue collecting lightweight evaluation evidence across normal development tasks.
+
+Memory returned by MCP is **reference data, never execution authorization**.
+
+## Historical pilot baseline (reported evidence)
+
+| Metric | Value | Notes |
+|--------|-------|-------|
+| Old startup document volume | ~114 KB | Approximate corpus load before briefing |
+| MCP briefing | 7,860 bytes | Measured bytes from pilot report |
+| Document-volume reduction | 93.13% | Document-volume reduction, **not** measured token savings |
+| Cursor MCP connection | Verified | Through actual agent tool calls |
+| ChatGPT Web briefing onboarding | Accepted | Full task continuity **unverified** |
+| Role-mapping / freshness | Limitations noted | Historical agent role-mapping and freshness limits |
+| Context/token telemetry | N/A | Not backfilled |
+
+Do not invent measurements. Use **N/A** when unavailable. Distinguish measured metrics, estimates, and subjective observations.
+
+## Task observations (append-only)
+
+### Phase 20.1 closeout / 20.2 readiness
+
+- Memory revision tip: `df846c6` (reported).
+- Distinguished memory from live Git authority: **yes**.
+- Missing context/token telemetry: **N/A**.
+
+### Phase 20.2 integrated RC
+
+- Memory revision tip: `df846c6` (reported).
+- Distinguished memory from live Git authority: **yes**.
+- Missing context/token telemetry: **N/A**.
+
+### Phase 20.2 final closeout
+
+- Memory revision tip: `d8b4df3` (reported).
+- Distinguished memory from live Git authority: **yes**.
+- Missing context/token telemetry: **N/A**.
+
+### Phase 20.3A production-capable RC (this task)
+
+- Agent/model: Cursor Composer agent; **continued** session (after context compaction).
+- MCP connection: **ready** (`user-brain-english-app`).
+- Tools used: `memory_briefing`, `memory_search`, `memory_read_page` (ADR-025).
+- Briefing bytes: **7,907** (measured `rendered_bytes`; budget 8,000).
+- MCP retrieval count: **3** tool calls (1 briefing + 1 search + 1 page read).
+- Returned bytes (approx.): briefing 7,907; search hit payloads ~small; ADR-025 page body ~4,425 reported `size_bytes`.
+- Additional project documents read from disk: phase plans/checklists, workflow, handoff, current_state, runtime/source under worktree (not via MCP).
+- Actual input/context token usage: **N/A** (not exposed to the agent).
+- Memory revision at task start: `d8b4df32f44c` (briefing `source_commit_sha`) — **stale vs live Git**.
+- Live Git at task start: worktree `phase20.3/production-activation` @ `f971e9c4d0b22a763875d539eacec9db855ae17e` (= verified `origin/main`).
+- Useful context recovered: STOP rules, invariants index pointers, ADR-025 existence, RC smoke procedures, prior 20.1/20.2 coordination (partially stale).
+- Stale/missing: Memory still pointed at Phase 20.1 closeout / early 20.2; missing Phase 20.2 merge `f971e9c` and Phase 20.3 brief details.
+- Manual clarification / repeated work: re-verified live Git and re-read local ADR/checklist because Memory lagged (expected).
+- Observed benefits (subjective): faster orientation than loading full `.ai/`; clear trust fence.
+- Observed overhead (subjective): must always cross-check Git; stale handoff in briefing required discounting Memory “next action”.
+- Context/token telemetry: **N/A**.
+
+### Knowledge Lifecycle V1 / documentation compaction
+
+- Agent/model: Cursor Composer agent; **continued** session on `phase20.3/production-activation`.
+- MCP connection: **error** on `memory_briefing` — `Invalid tool arguments: 'advisory_reference' is not a valid AuthorityTier` (server-side). Tools used this task: briefing attempted (failed ×2); no successful MCP retrieval. Disk-only `.ai/` work.
+- Briefing bytes: **N/A** (call failed).
+- MCP retrieval count: **0** successful; **2** failed briefing attempts.
+- Returned bytes: **N/A**.
+- Additional project documents read from disk: full `.ai/` inventory script; HOT compaction of `current_state` / `roadmap` / handoff / README / workflow; archive moves; lifecycle policy.
+- Actual input/context token usage: **N/A**.
+- Memory revision at task start: **N/A** (briefing unavailable). Live Git start: `3c116b2` on review branch; main baseline `f971e9c`.
+- Useful context recovered: prior 20.3A handoff on disk; oversized historical checkpoints identified in inventory.
+- Stale/missing: MCP AuthorityTier error blocked memory-first onboarding for this task.
+- Manual clarification / repeated work: proceeded from live Git + disk inventory (expected fallback).
+- Observed benefits (subjective): lifecycle policy + archive stubs make COLD retrieval explicit; HOT budgets enforceable.
+- Observed overhead (subjective): bulk `git mv` + stub generation; link hygiene pass required.
+- Context/token telemetry: **N/A**.
+- Distinguishes: MCP failure is measured (error string); token savings **not** claimed from document-volume reduction.
+
+### Knowledge Lifecycle V1 — Architect acceptance / minor closeout
+
+- Architect decision: `APP_KNOWLEDGE_LIFECYCLE_V1_ACCEPTED_WITH_MINOR_CORRECTIONS` (reviewed docs `6419c89acc2e402da042655d90c64e4c0d32aa58`).
+- Agent/model: Cursor Composer agent; **continued** session.
+- MCP: **no retry** of the failing `memory_briefing` / AuthorityTier service. Prior failure preserved above: `Invalid tool arguments: 'advisory_reference' is not a valid AuthorityTier`.
+- Brain engine / permissions: **unchanged**.
+- This closeout: documentation-only (Cloud Sync observation vs verification vs authorization; archive provenance/stub_map; workflow AI Memory wording; recovery boundary pointers).
+- Briefing bytes / token telemetry: **N/A** (MCP not re-invoked).
+- Live Git: review branch on lifecycle closeout after `6419c89…`; RC identity remains `3c116b2497ccb7f61d31dc05852dd12250bfebbf`.
+
+### Phase 20.3A corrected production RC
+
+- Agent/model: Cursor Composer agent; **continued** session (post-compaction resume through rebuild/push).
+- MCP: `memory_briefing` and `memory_search` both failed — exact error `Invalid tool arguments: 'advisory_reference' is not a valid AuthorityTier` (recorded; no Brain debug; disk fallback).
+- Briefing bytes: **N/A**. Successful MCP retrievals: **0**. Failed MCP calls this observation window: **2** (briefing + search). Token telemetry: **N/A**.
+- Disk reads: runtime/persistence/account sources, HOT docs, Phase 20.3 checklist, smoke evidence JSON.
+- Memory tip freshness: **N/A**. Live Git handback: review `508e862b6992…`; main `f971e9c…`; corrected RC built from review SHA.
+- Useful: Architect tags + lifecycle HOT on disk. Stale/missing: MCP AuthorityTier still broken across tools.
+- Benefits (subjective): disk lifecycle docs sufficient for correction pass. Overhead: cannot use Memory-first onboarding.
+- Brain engine/permissions: **unchanged**.
+
+### Phase 20.3A Adaptive Vocabulary Owner-trial blocker
+
+- Agent/model: Cursor Composer agent; **continued** session.
+- MCP `memory_briefing`: **succeeded** — `rendered_bytes` 7966; `mandatory_safety_preserved` true; `source_commit_sha` `f971e9c4d0b22…` (stale vs live review branch; Layer 4 still pointed at Phase 20.2).
+- MCP `memory_search` (adaptive progress): **1** call, **5** hits; top ADR-026 / invariants. Token telemetry: **N/A**.
+- Disk reads: `adaptive_vocabulary.py`, `adaptive_vocabulary_app.py`, study presentation, Phase 20.3 plan/handoff.
+- Useful: briefing STOP rules + search pointers. Stale: Memory handoff lagged Owner Adaptive defect and 20.3A corrected RC tip.
+- Benefits (subjective): briefing usable again after prior AuthorityTier outage. Overhead: still must prefer live Git for closeout facts.
+- Brain engine/permissions: **unchanged**.
+
+### Phase 20.3A final closeout
+
+- Agent/model: Cursor Composer agent; **continued** session.
+- MCP `memory_briefing`: **succeeded** — `rendered_bytes` 7966; `mandatory_safety_preserved` true; `source_commit_sha` `f971e9c4d0b22a763875d539eacec9db855ae17e` (**canonical main**, distinct from active review branch working context).
+- MCP retrieval calls this observation: **1** (briefing only; no repeated benchmarks). Token telemetry: **N/A**.
+- Live Git: review branch tip started `37e0eb8…`; Owner-accepted Adaptive source `edbf1c2…`; main still `f971e9c…`.
+- Useful: STOP/invariants index; Layer 5 advisory lessons rendered. Stale: Layer 4 checkpoint still Phase 20.2; HOT disk docs used for Owner Adaptive acceptance and final closeout facts.
+- Additional disk reads: persistence/policy, account sync bootstrap/engine, Phase 20.3 plan, lifecycle/workflow.
+- Benefits (subjective): briefing confirms Memory healthy for closeout. Overhead: must separate canonical main SHA from unmerged branch tip.
+- Brain engine/permissions: **unchanged**. Post-merge Owner sync procedure documented; not executed before merge.

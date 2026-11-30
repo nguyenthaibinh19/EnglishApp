@@ -2,6 +2,8 @@
 
 Update `.ai/` **only for durable facts** — not for temporary debugging or session chatter.
 
+Follow [KNOWLEDGE_LIFECYCLE.md](../agent_playbook/KNOWLEDGE_LIFECYCLE.md): keep HOT docs within soft budgets; close phases without re-copying full narratives into `current_state` / `roadmap`; archive only with stubs or updated links; never rewrite FAIL/UNSAFE evidence to look successful. Update [lifecycle_manifest.yaml](../lifecycle_manifest.yaml) when classifying or archiving material documents.
+
 **Standing rule:** a completed phase, architectural change, operational change, or safety fix is not fully closed until the relevant `.ai/` files match the repository, the tests, and the deployment evidence. Chat history is not that record.
 
 ## When to update what

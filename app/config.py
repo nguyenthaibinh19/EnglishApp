@@ -94,6 +94,20 @@ def data_dir() -> str:
             raise app_environment.EnvironmentIdentityError(
                 "RC smoke requires LG_DATA_DIR to point at an isolated test data root."
             )
+        # Phase 20.3A authorized RC roots live under 20d3-release (never production AppData).
+        from learning_runtime import (
+            AUTHORIZED_RELEASE_SEGMENT,
+            network_refused_for_20d3_trial,
+            validate_release_rc_data_root,
+        )
+
+        if network_refused_for_20d3_trial() or AUTHORIZED_RELEASE_SEGMENT.lower() in os.path.normcase(
+            explicit
+        ):
+            ok, detail = validate_release_rc_data_root(explicit)
+            if not ok:
+                raise app_environment.EnvironmentIdentityError(detail)
+            return app_environment.assert_data_root_allowed(detail, identity=identity)
         return app_environment.assert_data_root_allowed(explicit, identity=identity)
     if explicit:
         return app_environment.assert_data_root_allowed(explicit, identity=identity)
@@ -661,12 +675,22 @@ def reload():
         or str(os.getenv("ACCOUNT_SERVER_URL") or "").strip()
         or "http://127.0.0.1:8765"
     )
-    # Trial guest boundary: never adopt a stored account session.
-    if getattr(identity, "local_candidate", False) or getattr(identity, "isolated_rc", False):
-        ACCOUNT_TOKEN = ""
-        return
+    # Guest trial boundary: never adopt a stored account session.
+    # Covers local-candidate, isolated 20d2, and network-refused 20d3.
+    try:
+        from learning_runtime import trial_guest_boundary_active
+
+        if trial_guest_boundary_active():
+            ACCOUNT_TOKEN = ""
+            return
+    except Exception:
+        if getattr(identity, "local_candidate", False) or getattr(
+            identity, "isolated_rc", False
+        ):
+            ACCOUNT_TOKEN = ""
+            return
     token = str(settings.get("account_token") or "").strip()
-    # Staging/dev must never adopt a production (or other-env) session token.
+    # Staging/dev / RC must never adopt an incompatible session token.
     if token and not app_environment.settings_token_compatible(settings, identity):
         token = ""
     ACCOUNT_TOKEN = token

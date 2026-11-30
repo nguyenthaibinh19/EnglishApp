@@ -1,24 +1,32 @@
-"""Phase 20.2 production-capable local persistence policies.
+"""Phase 20.3 production-capable local persistence policies.
 
 PracticeRecord and SentenceSkillRecord remain separate device-local files.
-Wired into actual open/read/write paths via ``assert_learning_persistence_allowed``.
-Does not open real learner databases or add Cloud Sync payloads.
+Genuine production AppData access requires verified production identity.
+Synthetic account shortcuts never authorize real production persistence.
 """
 
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Optional
 
 import config
 from languages import is_supported_language
 from learning_runtime import (
+    AUTHORIZED_READINESS_SEGMENT,
+    AUTHORIZED_RELEASE_SEGMENT,
     LearningRuntimeMode,
     resolve_learning_runtime_mode,
     synthetic_readiness_root_ok,
+    validate_release_rc_data_root,
 )
 from practice_store import refuse_practice_data_root
+
+# Retired / unauthorized trial roots must never become production or 20d3 RC persistence.
+_RETIRED_TRIAL_SEGMENTS = (
+    "20d1-candidate",
+    AUTHORIZED_READINESS_SEGMENT,
+)
 
 
 @dataclass(frozen=True)
@@ -39,6 +47,12 @@ def _active_environment_label() -> str:
         return str(getattr(identity, "runtime_environment", "") or "")
     except Exception:
         return ""
+
+
+def _path_has_segment(path: str, segment: str) -> bool:
+    parts = os.path.normpath(path).replace("/", os.sep).split(os.sep)
+    needle = segment.lower()
+    return any(part.lower() == needle for part in parts if part)
 
 
 def evaluate_practice_persistence(
@@ -82,7 +96,6 @@ def evaluate_practice_persistence(
     if code and not is_supported_language(code):
         return _decision(False, f"unsupported study language for practice persistence: {code!r}")
 
-    # Reject stale account / language / data-root bindings against live config.
     try:
         active_root = os.path.abspath(config.data_dir())
         if os.path.normcase(os.path.abspath(root)) != os.path.normcase(active_root):
@@ -92,7 +105,7 @@ def evaluate_practice_persistence(
         if signed and live_signed and settings_uid != uid:
             return _decision(False, "captured account id does not match the active session")
         if signed and not live_signed:
-            # Synthetic account fixture seam (no live token): settings user id must match.
+            # Synthetic account fixture seam — readiness/dev only. Never production.
             readiness = mode in (
                 LearningRuntimeMode.PRODUCTION_READY,
                 LearningRuntimeMode.ISOLATED_RC,
@@ -107,8 +120,43 @@ def evaluate_practice_persistence(
             live_code = str(config.active_code() or "").strip().lower()
             if live_code and live_code != code:
                 return _decision(False, "captured language does not match the active study language")
+        identity = config.environment_identity()
     except Exception as error:
         return _decision(False, f"practice persistence identity check failed: {error}")
+
+    if mode == LearningRuntimeMode.PRODUCTION:
+        from learning_runtime import authorize_genuine_production
+
+        ok_prod, prod_detail = authorize_genuine_production()
+        if not ok_prod:
+            return _decision(False, prod_detail)
+        if not getattr(identity, "is_production", False):
+            return _decision(False, "production persistence requires verified production identity")
+        for segment in _RETIRED_TRIAL_SEGMENTS + (AUTHORIZED_RELEASE_SEGMENT,):
+            if _path_has_segment(root, segment):
+                return _decision(
+                    False,
+                    f"genuine production persistence refuses trial/RC root segment {segment!r}",
+                )
+        return _decision(True, "genuine production identity AppData persistence", resolved_root=root)
+
+    if mode == LearningRuntimeMode.PRODUCTION_RC:
+        if not getattr(identity, "rc_smoke", False):
+            return _decision(False, "production RC persistence requires rc_smoke identity")
+        for segment in _RETIRED_TRIAL_SEGMENTS:
+            if _path_has_segment(root, segment):
+                return _decision(
+                    False,
+                    f"production RC persistence refuses retired trial root segment {segment!r}",
+                )
+        ok, detail = validate_release_rc_data_root(root)
+        if not ok:
+            return _decision(False, detail)
+        return _decision(
+            True,
+            "authorized 20d3-release production RC data root",
+            resolved_root=detail,
+        )
 
     allowed_modes = {
         LearningRuntimeMode.LOCAL_CANDIDATE: "authorized local candidate isolation",
@@ -129,8 +177,7 @@ def evaluate_practice_persistence(
 
     return _decision(
         False,
-        "practice persistence not authorized for this runtime mode "
-        "(no live production AppData activation in Phase 20.2)",
+        "practice persistence not authorized for this runtime mode",
     )
 
 
@@ -141,7 +188,6 @@ def assert_learning_persistence_allowed(
     user_id: int = 0,
     signed_in: bool = False,
 ) -> PersistenceDecision:
-    """Raise PracticeStoreError-compatible RuntimeError when persistence is refused."""
     decision = evaluate_practice_persistence(
         data_root,
         language_code=language_code,
@@ -154,5 +200,5 @@ def assert_learning_persistence_allowed(
 
 
 def cloud_sync_supported_for_new_records() -> bool:
-    """Phase 20.2 does not introduce Cloud Sync for practice/sentence skill rows."""
+    """Practice/Sentence skill rows remain device-local (no new sync payloads)."""
     return False

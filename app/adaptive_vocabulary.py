@@ -26,8 +26,11 @@ from vocab_identity import entry_id
 from practice_record import POLICY_ID, parse_practice_time, practice_start_level
 
 STEP_DOWN_FAILURES = 2
-# Soft cap used only to prefer another planned word. It never removes a word.
+# Soft cap used only to prefer another planned word after a failure.
 PRESENTATION_CAP = 48
+# Hard bound: after this many presentations without independent completion,
+# the word is deferred (not completed) so the session cannot loop forever.
+DEFER_AFTER_PRESENTATIONS = 48
 # Compact study content width. The window minimum is 480; this stays inside it.
 STUDY_CONTENT_WIDTH = 420
 MAX_MASK_ROWS = 4
@@ -138,6 +141,7 @@ class _WordState:
     consecutive_failures: int = 0
     assist_depth: int = 1
     completed: bool = False
+    deferred: bool = False
     presentations: int = 0
 
 
@@ -152,6 +156,7 @@ class _Pending:
 class SessionCounters:
     planned: int = 0
     words_completed: int = 0
+    words_deferred: int = 0
     independent_answered: int = 0
     independent_session_correct: int = 0
     independent_mastered: int = 0
@@ -587,6 +592,18 @@ class AdaptiveVocabularySession:
     def finished(self) -> bool:
         return self.counters.planned > 0 and self.counters.words_completed >= self.counters.planned
 
+    @property
+    def exhausted(self) -> bool:
+        """True when no cards remain, including deferred-out unfinished words."""
+        return not self._order and self._card is None
+
+    @property
+    def incomplete_exhausted(self) -> bool:
+        """Session ended without full independent completion after some progress or deferral."""
+        if not self.exhausted or self.finished or self.counters.planned <= 0:
+            return False
+        return self.counters.words_deferred > 0 or self.counters.words_completed > 0
+
     def current_card(self) -> Optional[ExerciseCard]:
         return self._card
 
@@ -606,8 +623,27 @@ class AdaptiveVocabularySession:
         """True once, and only after every planned word has an independent session success."""
         if self.abandoned or not self.finished or self._completion_taken:
             return False
+        if self.counters.words_deferred:
+            return False
         self._completion_taken = True
         return True
+
+    def defer_current_word(self) -> SubmitResult:
+        """Leave the front word unfinished. Does not count as completed or mastery."""
+        if self._pending is not None or self._card is None or self.abandoned:
+            return SubmitResult("ignored")
+        vid = self._card.vocab_id
+        self._defer_word(vid)
+        self._rebuild()
+        return SubmitResult(
+            "deferred",
+            success=False,
+            feedback=config.ui(
+                "Từ này để lúc khác. Nó chưa được tính hoàn thành.",
+                "This word is left for later. It does not count as completed.",
+            ),
+            session_finished=self.finished,
+        )
 
     def submit(self, answer: str = "", choice_index: Optional[int] = None) -> SubmitResult:
         if self._pending is not None or self._card is None or self.abandoned:
@@ -858,15 +894,18 @@ class AdaptiveVocabularySession:
         if pending.action == "complete":
             if not state.completed:
                 state.completed = True
+                state.deferred = False
                 self.counters.words_completed += 1
             self._order = deque(vid for vid in self._order if vid != pending.vocab_id)
             finished_now = self.finished
         elif pending.action == "advance":
+            # Stay on the same word after a correct assisted/recognition step so a
+            # cooperative learner reaches independent recall without an interleaved
+            # multi-word detour that leaves the completion counter at 0/N.
             if state.level < len(LADDER) - 1:
                 state.level += 1
             state.consecutive_failures = 0
             state.assist_depth = 1
-            self._rotate(pending.vocab_id)
         elif pending.action == "fail":
             state.consecutive_failures += 1
             if LADDER[state.level] == GUIDED_TYPING:
@@ -875,9 +914,21 @@ class AdaptiveVocabularySession:
                 state.level -= 1
                 state.consecutive_failures = 0
                 state.assist_depth = 1
-            self._rotate(pending.vocab_id)
+            if state.presentations >= DEFER_AFTER_PRESENTATIONS:
+                self._defer_word(pending.vocab_id)
+            else:
+                self._rotate(pending.vocab_id)
         self._rebuild()
         return SubmitResult("advanced", success=pending.action != "fail", session_finished=finished_now)
+
+    def _defer_word(self, vocab_id: str) -> None:
+        state = self._states.get(vocab_id)
+        if state is None or state.completed:
+            return
+        if not state.deferred:
+            state.deferred = True
+            self.counters.words_deferred += 1
+        self._order = deque(vid for vid in self._order if vid != vocab_id)
 
     def _rotate(self, vocab_id: str) -> None:
         if len(self._order) > 1 and self._order[0] == vocab_id:

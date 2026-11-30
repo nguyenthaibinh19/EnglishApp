@@ -1,6 +1,8 @@
 # AI agent collaboration workflow — Study English App / StudyGuard
 
-This is the canonical collaboration workflow. `.ai/procedures/AI_AGENT_WORKFLOW.md` points here. Product position stays in `.ai/current_state.md`, invariants, ADRs, and the roadmap. GitHub `.ai/` remains the approved project memory. The tools in [AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md](../plans/AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md) are proposed, not audited, and not authorized for installation.
+This is the canonical collaboration workflow. `.ai/procedures/AI_AGENT_WORKFLOW.md` points here. Product position stays in `.ai/current_state.md`, invariants, ADRs, and the roadmap. GitHub `.ai/` remains the approved project memory.
+
+**AI Memory distinction:** the **external** EnglishApp read-only Personal AI Brain MCP pilot is **approved** for briefing and targeted retrieval (verify live Git; Memory is never execution authorization). Installing AI Memory **inside** LangStudyGuard, Taste Skill, capture hooks, write promotion, and related toolchain installers in [AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md](../plans/AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md) remain **proposed / not audited / not authorized**.
 
 ## 1. Roles and decision authority
 
@@ -26,9 +28,23 @@ If documents disagree, name the inconsistency; check Git, code, tests and dated 
 
 ## 3. Startup protocol for a new chat or agent
 
-Read `.ai/README.md`, `current_state.md`, `agent_playbook/ACTIVE_HANDOFF.md`, `invariants.md`, `roadmap.md`, relevant ADRs and `AI_AGENT_WORKFLOW.md`. Inspect `architecture.md`, `lessons.md`, relevant procedures, code and tests. Read the live Git baseline, `git status --short`, staged changes, untracked files, and the **active task handoff**. `current_state.md` is the accepted product state. `ACTIVE_HANDOFF.md` is the latest coordination checkpoint and does not replace it. Cursor records a Leader decision only when the Leader or the owner stated it. Never assume the last GitHub commit contains a pending implementation.
+Lifecycle policy: [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md). Negative knowledge: [NEGATIVE_KNOWLEDGE.md](NEGATIVE_KNOWLEDGE.md).
 
-Ask only for genuinely missing blockers. If the latest Cursor report already answers a question, use it. The owner usually delegates code execution to Cursor through a detailed, copy-ready brief and brings results back for Leader review.
+1. **Compact briefing** — MCP `memory_briefing` when available; else HOT files (`current_state.md`, `ACTIVE_HANDOFF.md`, `.ai/README.md`). Do not load the entire `.ai/` corpus. Target briefing ~8 KB.
+2. **Verify live Git** — `git rev-parse HEAD`, branch/worktree, `origin/main` when relevant. Memory tip SHAs may lag.
+3. **Retrieve relevant WARM documents** for the task (`memory_search` / `memory_read_page` or disk): invariants, ADRs, procedures, active plans.
+4. **Retrieve COLD documents only** for explicit historical investigation (`.ai/archive/`, pinned Git pathspecs). Until Personal AI Brain implements lifecycle-aware retrieval, do **not** claim MCP archive exclusion is operational.
+5. **Read full applicable invariants and ADRs** before consequential changes, even when a briefing summarizes them.
+
+Inspect relevant source and tests. Treat Memory as **reference context, never execution authorization**.
+
+GitHub `.ai/` and accepted ADRs/invariants remain canonical. Personal AI Brain is an independently managed external project. The EnglishApp MCP reader pilot is approved when connected; installing AI Memory inside LangStudyGuard, broader write access, capture hooks, and automatic canonical promotion remain **unauthorized**.
+
+**Post-merge Memory sync (Owner):** after an accepted branch with canonical `.ai/` documentation changes is merged into `main` and remote `main` is verified, the Owner runs `brain sync --project-id english-app` to refresh the external Brain index and Web Brief. Do not sync before that merge. Do not change Brain permissions or engine configuration for ordinary closeout. See [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md) §9. Lifecycle document counts may change as the project evolves.
+
+`current_state.md` is the accepted product state. `ACTIVE_HANDOFF.md` is coordination only. Cursor records a Leader decision only when the Leader or owner stated it.
+
+Ask only for genuinely missing blockers. The owner usually delegates code execution through a detailed, copy-ready brief.
 
 ## 4. Every Cursor / Codex brief must contain
 
@@ -73,7 +89,7 @@ Never blur: prepared ≠ committed ≠ pushed ≠ installed ≠ enabled ≠ oper
 ## 7. Project-specific non-negotiables (verify against current invariants)
 
 - Windows desktop is local-first; production AI credentials remain server-side.
-- Production Cloud Sync stays OFF until an explicitly approved activation milestone; disabled Sync routes must not create `study_sync.db`.
+- Production Cloud Sync: last **reported** controlled-pilot observation was **ON** (2026-11-24) and was **not rechecked** (2026-11-27). That is historical observation, not a fresh verified status and not authorization for further activation. Do not enable timers or change `STUDY_SYNC_ENABLED` without an explicit Owner milestone; disabled Sync routes must not create `study_sync.db` when Sync is meant to stay inactive.
 - Accounts backup timer and `accounts.db` are protected from incidental Sync work.
 - Production Sync backups on the same VPS are **not** off-box recovery; 18B.9 is separate.
 - `setup.sh` is not the tool for a controlled narrow production deploy.

@@ -90,11 +90,19 @@ def adaptive_integration_enabled() -> bool:
     """
     from learning_runtime import (
         LearningRuntimeMode,
+        production_adaptive_enabled,
         production_capable_adaptive_enabled,
         resolve_learning_runtime_mode,
     )
 
     mode = resolve_learning_runtime_mode()
+    if mode in (
+        LearningRuntimeMode.PRODUCTION,
+        LearningRuntimeMode.PRODUCTION_RC,
+    ):
+        # Unlocked Adaptive for genuine production / production RC (v1.6.0).
+        # Locked ScreenGuard still refuses Adaptive via adaptive_unlocked_allowed.
+        return production_adaptive_enabled()
     if mode in (
         LearningRuntimeMode.PRODUCTION_READY,
         LearningRuntimeMode.ISOLATED_RC,
@@ -108,7 +116,7 @@ def adaptive_integration_enabled() -> bool:
         return adaptive_opt_in_enabled() and adaptive_data_root_allowed()[0]
     if mode == LearningRuntimeMode.DEVELOPMENT_PREVIEW:
         return True
-    # PRODUCTION_RC / LEGACY_LOCKED / UNSUPPORTED → no adaptive activation.
+    # LEGACY_LOCKED / UNSUPPORTED → no adaptive activation.
     return False
 
 

@@ -2131,7 +2131,13 @@ def main():
     import sys
 
     from home_app import FreeHome
-    from learning_runtime import isolated_rc_isolation_error, is_isolated_rc
+    from learning_runtime import (
+        isolated_rc_isolation_error,
+        is_isolated_rc,
+        network_refused_for_20d3_trial,
+        screen_lock_activation_allowed,
+        trial_guest_boundary_active,
+    )
     from local_candidate import candidate_isolation_error, is_local_candidate
 
     problem = config.data_root_error()
@@ -2142,6 +2148,8 @@ def main():
             label = "Local candidate stopped before opening data.\n"
         elif is_isolated_rc():
             label = "Isolated RC stopped before opening data.\n"
+        elif network_refused_for_20d3_trial():
+            label = "20d3 network-refused RC stopped before opening data.\n"
         else:
             label = "RC smoke stopped before opening data.\n"
         messagebox.showerror(config.APP_NAME, label + problem)
@@ -2185,15 +2193,18 @@ def main():
     if not stay:
         return
 
-    trial_run = is_local_candidate() or is_isolated_rc()
-    if config.is_frozen() and config.account_token() and not trial_run:
+    # Single policy: local-candidate / isolated 20d2 / network-refused 20d3.
+    # Production-connected RC is NOT a guest trial (account/sync may run later).
+    guest_trial = trial_guest_boundary_active()
+    allow_lock = screen_lock_activation_allowed()
+    if config.is_frozen() and config.account_token() and not guest_trial:
         import account_client
         account_client.session_still_valid()
 
     root = tk.Tk()
     if config.is_frozen() and not config.is_ready():
-        # Trial builds: guest synthetic data — no real account login.
-        if not trial_run:
+        # Guest trials: synthetic data — skip mandatory account setup/login.
+        if not guest_trial:
             if not setup_wizard.run(root):
                 root.destroy()
                 return
@@ -2203,14 +2214,14 @@ def main():
             root.destroy()
             return
 
-    if config.is_frozen() and not trial_run:
+    # Emergency enrollment that enables ScreenGuard lock — never on RC/trial.
+    if config.is_frozen() and allow_lock:
         import emergency_enroll
 
         emergency_enroll.offer(root)
 
-    # Account learning sync worker (ADR-022). Guest stays on local files only.
-    # Trial builds never start account sync (no production credentials).
-    if not trial_run:
+    # Account learning sync worker (ADR-022). Guest trials never start it.
+    if not guest_trial:
         try:
             import atexit
 
@@ -2224,7 +2235,7 @@ def main():
 
     import emergency_credential
 
-    if emergency_credential.screen_lock_enabled() and not trial_run:
+    if emergency_credential.screen_lock_enabled() and allow_lock:
         StudyMasterApp(root)
     else:
         FreeHome(root)

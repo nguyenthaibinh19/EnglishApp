@@ -17,6 +17,8 @@ def _clear_phase20_runtime_markers(monkeypatch):
         "LG_LOCKED_ADAPTIVE_READY",
         "LG_LOCAL_CANDIDATE",
         "LG_SENTENCE_SIMULATED_AI",
+        "LG_20D3_NETWORK_REFUSED",
+        "LG_RC_SMOKE",
     ):
         monkeypatch.delenv(name, raising=False)
 
