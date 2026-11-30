@@ -4,14 +4,14 @@ Rolling HOT coordination for continuous Leader recovery. Product position: [curr
 
 ## 1. Canonical vs active
 
-- **Canonical main (verified):** `5b53d239c95905c3f09aee117b19b610eac536ef`
-- **Active branch / revision:** `main` @ same SHA (no open Phase 20.3B implementation branch)
+- **Canonical main (verified content tip):** `93ef8a945d2d9935088b4d1de082a0709af69298` (handoff V1 package; product closeout under it: `5b53d239…`). Confirm `origin/main` after any stamp refresh.
+- **Active branch / revision:** `main` (no open Phase 20.3B implementation branch)
 - **Canonical ≠ Memory tip:** Personal AI Brain is orientation only; verify live Git.
 
 ## 2. Active task and scope
 
-- **Task:** Continuous Leader handoff & Memory-first onboarding V1 (documentation governance) — delivery tag `APP_CONTINUOUS_LEADER_HANDOFF_V1_READY_FOR_REVIEW`.
-- **Exact scope:** playbook/protocol docs only; no application source, tests, EXE, or Phase 20.3B start.
+- **Task:** Continuous Leader handoff V1 delivered — Leader review of `APP_CONTINUOUS_LEADER_HANDOFF_V1_READY_FOR_REVIEW`.
+- **Exact scope:** documentation governance only; no application source, tests, EXE, or Phase 20.3B start.
 - **Product gate:** Phase **20.3A CLOSED**; Phase **20.3B NOT STARTED**.
 
 ## 3. Latest Leader / Owner decisions
@@ -35,7 +35,7 @@ Rolling HOT coordination for continuous Leader recovery. Product position: [curr
 
 ## 6. Local / uncommitted work
 
-- None expected on clean `main` at baseline before this docs commit; report `git status` if dirty.
+- None on clean `main` after docs tip; report `git status` if dirty.
 
 ## 7. Evidence
 
