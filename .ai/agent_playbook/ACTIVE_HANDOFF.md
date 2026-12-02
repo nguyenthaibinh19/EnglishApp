@@ -1,4 +1,4 @@
-# Active handoff
+﻿# Active handoff
 
 Rolling HOT coordination for continuous Leader recovery. Product position: [current_state.md](../current_state.md). Protocol: [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md). Permanent kickoff: [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md). Lifecycle: [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md).
 
@@ -8,7 +8,7 @@ Rolling HOT coordination for continuous Leader recovery. Product position: [curr
 - **Active branch:** `phase20.3b/production-connected-validation` (PR [#46](https://github.com/nguyenthaibinh19/EnglishApp/pull/46))
 - **Verified R2 tip:** `4fabbfe170986e2e2099366a21a3ba48e11820b9`
 - **R2 implementation SHA:** `b7a7c44f01efa9453899bbdf00ff0df7704a141f`
-- **R3 tip:** (see latest push after this handoff update)
+- **R3 tip:** `5c90c955f8e778e3fe5e07dbfef50c93bdc9f539`
 - **Canonical ≠ Memory tip:** Personal AI Brain is orientation only. Layer 4 may remain stale (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`).
 
 ## 2. Active task and scope
