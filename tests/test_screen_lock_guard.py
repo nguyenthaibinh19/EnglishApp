@@ -297,6 +297,9 @@ def test_existing_startup_shortcut_stays_and_upgrade_does_not_lock(tmp_path, mon
     installed = tmp_path / "Local" / "langstudyguard" / "langstudyguard.exe"
     installed.parent.mkdir(parents=True)
     installed.write_bytes(b"installed")
+    prod_data = tmp_path / "Roaming" / "langstudyguard"
+    prod_data.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("LG_DATA_DIR", str(prod_data))
     monkeypatch.setattr(install.config, "is_frozen", lambda: True)
     monkeypatch.setattr(install.config, "installed_exe", lambda: str(installed))
     monkeypatch.setattr(

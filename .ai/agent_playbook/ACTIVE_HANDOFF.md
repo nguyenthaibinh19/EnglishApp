@@ -1,64 +1,65 @@
-# Active handoff
+﻿# Active handoff
 
 Rolling HOT coordination for continuous Leader recovery. Product position: [current_state.md](../current_state.md). Protocol: [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md). Permanent kickoff: [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md). Lifecycle: [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md).
 
 ## 1. Canonical vs active
 
-- **Canonical main (verified before this closeout):** `18d7054cb3d423c994ca6873ed4d2ce97aa37d24`. Confirm `origin/main` after this docs tip.
-- **Active branch / revision:** `main` (no open application implementation branch; Phase 20.3B not started)
-- **Canonical ≠ Memory tip:** Personal AI Brain / Web Brief is orientation only; verify live Git. Layer 4 checkpoints may remain stale even after sync — see [AI_MEMORY_EVALUATION.md](AI_MEMORY_EVALUATION.md) finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`.
+- **Canonical main (verified):** `e6419d0a95875df3bf119a6076e954555cb4d8ee`
+- **Active branch:** `phase20.3b/production-connected-validation` (PR [#46](https://github.com/nguyenthaibinh19/EnglishApp/pull/46))
+- **Verified R2 tip:** `4fabbfe170986e2e2099366a21a3ba48e11820b9`
+- **R2 implementation SHA:** `b7a7c44f01efa9453899bbdf00ff0df7704a141f`
+- **R3 tip:** `5c90c955f8e778e3fe5e07dbfef50c93bdc9f539`
+- **Canonical ≠ Memory tip:** Personal AI Brain is orientation only. Layer 4 may remain stale (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`).
 
 ## 2. Active task and scope
 
-- **Task:** Genuine Leader handoff V1 documentation closeout — evaluation + stale negative-knowledge correction + Antigravity Layer 4 feedback.
-- **Leader transition:** **Completed.** Previous Leader: `APP_GENUINE_LEADER_HANDOFF_V1_ACCEPTED` (after reviewing the genuine onboarding report). Owner transferred Leader / Architect / Reviewer responsibility to the **new ChatGPT conversation** (now active).
-- **Product gate:** Phase **20.3A CLOSED**; Continuous Leader handoff V1 **CLOSED**; Phase **20.3B NOT STARTED**. Public release **v1.5.0**.
+- **Task:** Phase 20.3B activation-safety preflight **R3** (D1–D8 independent-QA-driven corrections). Delivery: `APP_20D3B_ACTIVATION_PREFLIGHT_R3_READY_FOR_INDEPENDENT_REVERIFICATION`.
+- **Architect decisions:** `APP_20D3B_R2_INDEPENDENT_QA_ACCEPTED`; `APP_20D3B_ACTIVATION_PREFLIGHT_R3_REQUIRED`.
+- **Exact scope:** D1–D8 implementation + synthetic/independent-probe evidence only. No merge, connected smoke, real auth/sync, upgrade, or EXE replace.
+- **Product gate:** 20.3A CLOSED; Genuine Leader handoff V1 CLOSED; 20.3B connected validation **NOT STARTED**.
 
 ## 3. Latest Leader / Owner decisions
 
-- **Previous Leader (genuine handoff):** `APP_GENUINE_LEADER_HANDOFF_V1_ACCEPTED` — Owner-communicated; new ChatGPT Leader is active.
-- **New Leader onboarding:** `APP_LEADER_ONBOARDING_ACCEPTED`.
-- **Architect (handoff protocol V1):** `APP_CONTINUOUS_LEADER_HANDOFF_V1_ARCHITECT_ACCEPTED_CLOSED` (baseline `3f0498e…` / tip under `18d7054…`).
-- **Leader/Architect (20.3A):** `APP_20D3A_ARCHITECT_ACCEPTED_CLOSED` / `APP_20D3A_CLOSED_PRODUCTION_RC` (PR [#45](https://github.com/nguyenthaibinh19/EnglishApp/pull/45) merge `81b53d7…`).
-- **Owner Adaptive:** `APP_20D3A_ADAPTIVE_OWNER_TRIAL_ACCEPTED`.
-- **Knowledge lifecycle:** `APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`.
+- Independent Codex QA accepted as evidence (not milestone acceptance).
+- Accepted architecture preserved (independent frozen anchor, exact mode roots, F2/F4, Sync event-first).
+- Deferred: `APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED` (Gate 3; not an R2 activation regression).
 
 ## 4. Pending corrections / review
 
-- This documentation closeout awaits review acceptance of `APP_GENUINE_LEADER_HANDOFF_V1_DOCUMENTATION_CLOSEOUT_READY_FOR_REVIEW`.
-- No open Adaptive or 20.3A source corrections.
-- Negative knowledge stale 20.3A “pending review” wording corrected in this checkpoint.
+- Independent Codex **re-verification** of R3 against original 41 probes.
+- Architect acceptance only after independent re-verification.
+- Connected smoke / controlled upgrade remain Owner-gated afterward.
 
 ## 5. Blockers / unresolved risks
 
-- Public release remains **v1.5.0**; proposed **v1.6.0** merged unreleased.
-- Production-connected RC / real upgrade / installed EXE / Startup / lock: **Owner-gated** (20.3B).
-- **18B.9 PAUSED**; **18B.10B–E NOT AUTHORIZED**.
-- Layer 4 Brain Active Execution Context may contradict closed milestones after canonical sync (Antigravity finding recorded; no Brain repair in this task).
+- Public release **v1.5.0**; proposed **v1.6.0** merged unreleased.
+- Production-connected RC / real upgrade / EXE / Startup / lock: **not authorized**.
+- Actual frozen EXE behavior: **not yet verified** (synthetic frozen metadata only).
+- Real Windows file/dir symlink privilege: **UNVERIFIED** (junctions verified).
+- Upgrade/rollback reader closure: **UNVERIFIED** (deferred Gate 3).
+- Host-admin / fully compromised process remains **out of threat model**.
 
 ## 6. Local / uncommitted work
 
-- Docs closeout only until pushed; report `git status` if dirty thereafter.
+- Report `git status` if dirty after R3 push.
 
 ## 7. Evidence
 
-- Genuine handoff eval: [AI_MEMORY_EVALUATION.md](AI_MEMORY_EVALUATION.md) (2026-11-30 observation)
-- Handoff protocol: [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) · [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md)
-- 20.3A: [PHASE-20.3-production-activation-checklist.md](../plans/PHASE-20.3-production-activation-checklist.md) · PR #45
-- 20.3B (not started): [PHASE-20.3B-production-connected-validation-checklist.md](../plans/PHASE-20.3B-production-connected-validation-checklist.md)
-- Final RC build identity: `2306d62b6923139b70fcc24e783b5fac057c6d7e`
-- Web Brief ownership / path: [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) §6
+- Checklist: [PHASE-20.3B-production-connected-validation-checklist.md](../plans/PHASE-20.3B-production-connected-validation-checklist.md)
+- Original R2 QA (preserved): `D:\EnglishApp\qa-evidence\APP_20D3B_R2`
+- R3 runner (harness-only; probes byte-identical): `D:\EnglishApp\qa-evidence\APP_20D3B_R3`
+- Independent R3 probe result: **34 passed / 7 skipped / 0 failed**
+- PR: https://github.com/nguyenthaibinh19/EnglishApp/pull/46
 
 ## 8. Authorized / unauthorized
 
-**Authorized now:** documentation closeout under `.ai/`; preparation of a **bounded** Phase 20.3B Owner/Architect brief (draft/planning only when separately requested). Leader task-specific technical review when Owner assigns work.
-
-**Unauthorized:** Phase 20.3B live activation or implementation; app source/test/EXE changes; deploy; VPS; production AppData; Startup; public release; Brain engine/permission changes; inventing Owner/Leader decisions. This handoff does **not** authorize live activation.
+**Authorized now:** Independent Codex re-verification of R3; then Architect acceptance.
+**Unauthorized:** Merge; production-connected execution; real learner AppData; Brain engine changes; inventing decisions.
 
 ## 9. Next permitted action / STOP
 
-1. Prepare a bounded Phase 20.3B Owner/Architect brief when the Owner requests it (no activation from this checkpoint).
-2. Owner may run `brain sync --project-id english-app` if Memory document index lags; do **not** assume sync fixes Layer 4 checkpoint staleness.
-3. Resume 18B.9 or other deferred work only under a new Owner brief.
+1. Independent Codex re-verifies R3 against original probes.
+2. Architect accepts or requires further correction.
+3. Connected smoke / upgrade only under a **new** Owner/Architect brief.
 
-**STOP:** No Phase 20.3B start/activation from this checkpoint. No secrets/learner data in chat. Onboarding ≠ implementation authorization. Web Brief ≠ authorization.
+**STOP:** No merge or production-connected activation from this checkpoint.

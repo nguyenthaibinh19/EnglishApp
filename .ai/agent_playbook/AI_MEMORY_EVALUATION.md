@@ -255,3 +255,48 @@ Genuine continuity evaluation is **accepted**. Further technical review effectiv
 5. Preserve historical checkpoints rather than silently rewriting their evidence.
 
 **EnglishApp scope note:** Do not claim that another `brain sync` necessarily resolves Layer 4 staleness. No Brain engine or permission changes in this documentation checkpoint.
+
+### Follow-up (2026-11-30) — Owner sync after genuine handoff closeout
+
+- Owner performed another `brain sync --project-id english-app`.
+- New Web Brief measured by ChatGPT: **8052 bytes**.
+- New canonical briefing SHA: `e6419d0a9587` (matches live GitHub main).
+- Reported stale startup files: **0**.
+- Updated safety boundaries correctly describe Phase 20.3B preparation.
+- Layer 4 remains stale at `chk_6b15668ee6194965`.
+- Canonical sync verified; Layer 4 checkpoint freshness **still failed**.
+- Existing finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` **reproduced**.
+- Remains feedback for Antigravity — **not** an EnglishApp phase or implementation blocker.
+- Cursor MCP `memory_briefing` during 20.3B preflight also showed the same stale Layer 4 checkpoint while `source_commit_sha` matched `e6419d0a9587`.
+
+### Phase 20.3B activation-safety preflight (Cursor session)
+
+- Agent/model: Cursor Composer; review branch `phase20.3b/production-connected-validation` from main `e6419d0a9587`.
+- MCP briefing used for orientation only; live Git + full ADRs/source/tests governed implementation.
+- Brain engine/permissions: **unchanged**.
+
+### Phase 20.3B activation-safety R1 technical review observation
+
+- Architect decision: `APP_20D3B_ACTIVATION_PREFLIGHT_CHANGES_REQUIRED` on PR #46 HEAD `4be7a7adeb5f…`.
+- Leader findings B1–B4 implemented by Cursor with synthetic pytest evidence (not ChatGPT-executed tests).
+- F2 fallback removal and F4 sync documentation remain accepted.
+- No measured token savings claimed. No Brain engine/permission changes.
+- Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` preserved.
+
+### Phase 20.3B activation-safety R2 technical review observation
+
+- Architect decision recorded: `APP_20D3B_ACTIVATION_PREFLIGHT_R1_CHANGES_REQUIRED` on verified R1 HEAD `d013e874f58a…`.
+- Real-task correction: dangling-link `lstat` inspection, full genuine-production authorization before migrate/settings, unified startup refusal, synthetic frozen-EXE anchor tests, smoke success classification.
+- Focused synthetic pytest used for safety gates; full-suite residual failures classified against baseline (not claimed as clean PASS).
+- Accepted architecture (B1/B2/F2/F4) preserved; no Adaptive/SRS/sync redesign.
+- No measured token savings claimed. No Brain engine/permission changes. No separate Memory phase started.
+- Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` preserved.
+
+### Phase 20.3B activation-safety R3 / independent QA continuity observation
+
+- Architect: `APP_20D3B_R2_INDEPENDENT_QA_ACCEPTED` + `APP_20D3B_ACTIVATION_PREFLIGHT_R3_REQUIRED` on verified tip `4fabbfe…` / implementation `b7a7c44…`.
+- Real-task Leader/Developer/QA loop: Codex independent probes (15 failed safety assertions) drove D1–D8 corrections; original probe file kept byte-identical; R3 harness only adapted source pinning.
+- R3 independent re-run (developer): 34 passed / 7 skipped / 0 failed. Junctions verified; symlink privilege UNVERIFIED; actual frozen EXE UNVERIFIED.
+- Deferred Gate 3 finding preserved: `APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED`.
+- QA agreement is **not** proof of Personal AI Brain token savings or engine effectiveness.
+- No Brain engine/permission changes. Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` preserved.

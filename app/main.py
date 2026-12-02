@@ -4,8 +4,12 @@ Từ vựng luôn bắt buộc. Bài đọc và các phần sau này chỉ bắt
 Xong hết các phần đang bật mới đóng được app.
 """
 
+import json
+import os
 import traceback
+import uuid
 import tkinter as tk
+from datetime import datetime, timezone
 from tkinter import messagebox, ttk
 
 import config
@@ -29,6 +33,90 @@ from study_session import (
     StudySession,
     build_study_session,
 )
+
+DIAGNOSTICS_EVIDENCE_BASENAME = "diagnostics_evidence.json"
+
+
+def _diagnostics_nonce() -> str:
+    return (os.environ.get("LG_DIAGNOSTICS_NONCE") or "").strip() or uuid.uuid4().hex
+
+
+def _write_diagnostics_evidence(payload: dict) -> str:
+    """Machine-readable diagnostics contract (no secrets / learner content)."""
+    try:
+        root = config.data_dir()
+    except Exception:
+        root = os.environ.get("TEMP") or os.environ.get("TMP") or "."
+    path = os.path.join(root, DIAGNOSTICS_EVIDENCE_BASENAME)
+    try:
+        os.makedirs(root, exist_ok=True)
+    except OSError:
+        pass
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    return path
+
+
+def write_diagnostics_success_evidence(*, lines: list[str]) -> str:
+    nonce = _diagnostics_nonce()
+    identity = config.environment_identity()
+    mode = "unknown"
+    anchor = ""
+    data_root = ""
+    try:
+        from learning_runtime import (
+            authorized_release_rc_base,
+            resolve_learning_runtime_mode,
+        )
+
+        mode = str(resolve_learning_runtime_mode().value)
+        ok_anchor, anchor_detail = authorized_release_rc_base()
+        anchor = anchor_detail if ok_anchor else ""
+    except Exception:
+        pass
+    try:
+        data_root = config.data_dir()
+    except Exception as error:
+        data_root = f"unavailable:{error}"
+    payload = {
+        "schema": "langstudyguard.diagnostics_evidence.v1",
+        "status": "ok",
+        "nonce": nonce,
+        "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "build_channel": getattr(identity, "build_channel", ""),
+        "runtime_environment": getattr(identity, "runtime_environment", ""),
+        "version": getattr(identity, "version", ""),
+        "commit_sha": getattr(identity, "commit_sha", ""),
+        "rc_smoke": bool(getattr(identity, "rc_smoke", False)),
+        "runtime_mode": mode,
+        "verified_rc_anchor": anchor,
+        "resolved_data_root": data_root,
+        "diagnostics_completed": True,
+        "line_count": len(lines),
+    }
+    return _write_diagnostics_evidence(payload)
+
+
+def write_diagnostics_failure_evidence(*, reason: str) -> str:
+    nonce = _diagnostics_nonce()
+    payload = {
+        "schema": "langstudyguard.diagnostics_evidence.v1",
+        "status": "refused",
+        "nonce": nonce,
+        "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "diagnostics_completed": False,
+        "refusal_reason": str(reason or "activation refused")[:500],
+    }
+    try:
+        identity = config.environment_identity()
+        payload["build_channel"] = getattr(identity, "build_channel", "")
+        payload["runtime_environment"] = getattr(identity, "runtime_environment", "")
+        payload["version"] = getattr(identity, "version", "")
+        payload["commit_sha"] = getattr(identity, "commit_sha", "")
+    except Exception:
+        pass
+    return _write_diagnostics_evidence(payload)
 
 
 class StudyMasterApp:
@@ -2125,6 +2213,28 @@ def run_diagnostics():
         out(f"\nĐã ghi: {report}")
     except Exception:
         pass
+    try:
+        evidence = write_diagnostics_success_evidence(lines=lines)
+        out(f"Diagnostics evidence: {evidence}")
+    except Exception as error:
+        out(f"Diagnostics evidence write failed: {type(error).__name__}")
+        raise SystemExit(3) from error
+
+
+def _stop_before_startup(message: str) -> None:
+    """Show refusal UI and exit nonzero for --check diagnostics."""
+    import sys
+
+    root = tk.Tk()
+    root.withdraw()
+    messagebox.showerror(config.APP_NAME, message)
+    root.destroy()
+    try:
+        write_diagnostics_failure_evidence(reason=message)
+    except Exception:
+        pass
+    if "--check" in sys.argv:
+        raise SystemExit(2)
 
 
 def main():
@@ -2135,15 +2245,16 @@ def main():
         isolated_rc_isolation_error,
         is_isolated_rc,
         network_refused_for_20d3_trial,
+        production_rc_isolation_error,
         screen_lock_activation_allowed,
+        startup_activation_refusal,
         trial_guest_boundary_active,
     )
     from local_candidate import candidate_isolation_error, is_local_candidate
 
+    # Fail closed before install.prepare / settings / stores / network.
     problem = config.data_root_error()
     if problem:
-        root = tk.Tk()
-        root.withdraw()
         if is_local_candidate():
             label = "Local candidate stopped before opening data.\n"
         elif is_isolated_rc():
@@ -2152,32 +2263,30 @@ def main():
             label = "20d3 network-refused RC stopped before opening data.\n"
         else:
             label = "RC smoke stopped before opening data.\n"
-        messagebox.showerror(config.APP_NAME, label + problem)
-        root.destroy()
+        _stop_before_startup(label + problem)
         return
 
     candidate_problem = candidate_isolation_error()
     if candidate_problem:
-        root = tk.Tk()
-        root.withdraw()
-        messagebox.showerror(
-            config.APP_NAME,
-            "Local candidate stopped before opening data.\n" + candidate_problem,
+        _stop_before_startup(
+            "Local candidate stopped before opening data.\n" + candidate_problem
         )
-        root.destroy()
         return
 
     isolated_problem = isolated_rc_isolation_error()
     if isolated_problem:
-        root = tk.Tk()
-        root.withdraw()
-        messagebox.showerror(
-            config.APP_NAME,
-            "Isolated RC stopped before opening data.\n" + isolated_problem,
+        _stop_before_startup(
+            "Isolated RC stopped before opening data.\n" + isolated_problem
         )
-        root.destroy()
         return
 
+    # Unified RC / conflicting-claim refusal (same decision as runtime classifier).
+    startup_problem = startup_activation_refusal() or production_rc_isolation_error()
+    if startup_problem:
+        _stop_before_startup(
+            "Production RC stopped before opening data.\n" + startup_problem
+        )
+        return
     if "--check" in sys.argv:
         run_diagnostics()
         return
