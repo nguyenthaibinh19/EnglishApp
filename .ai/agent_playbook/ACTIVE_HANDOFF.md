@@ -5,8 +5,9 @@ Rolling HOT coordination for continuous Leader recovery. Product position: [curr
 ## 1. Canonical vs active
 
 - **Canonical main (verified):** `e6419d0a95875df3bf119a6076e954555cb4d8ee`
-- **Active branch / revision:** `phase20.3b/production-connected-validation` @ R2 corrections (PR [#46](https://github.com/nguyenthaibinh19/EnglishApp/pull/46))
+- **Active branch / revision:** `phase20.3b/production-connected-validation` @ `b7a7c44f01efa9453899bbdf00ff0df7704a141f` (PR [#46](https://github.com/nguyenthaibinh19/EnglishApp/pull/46))
 - **Verified R1 review HEAD:** `d013e874f58a4aef8a8df8e2e430fddca7834fae`
+- **R2 review HEAD:** `b7a7c44f01efa9453899bbdf00ff0df7704a141f`
 - **Canonical ≠ Memory tip:** Personal AI Brain is orientation only. Layer 4 may remain stale (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`).
 
 ## 2. Active task and scope
