@@ -67,27 +67,53 @@ def _path_equal(left: str, right: str) -> bool:
     return bool(a) and a == b
 
 
+# Optional filesystem seams for synthetic tests (None → real OS).
+_ACTIVATION_LSTAT = None
+_ACTIVATION_REALPATH = None
+_ACTIVATION_ISLINK = None
+_ACTIVATION_GET_FILE_ATTRIBUTES = None
+
+
+def _activation_lstat(path: str):
+    fn = _ACTIVATION_LSTAT or os.lstat
+    return fn(path)
+
+
+def _activation_realpath(path: str) -> str:
+    fn = _ACTIVATION_REALPATH or os.path.realpath
+    return fn(path)
+
+
+def _activation_islink(path: str) -> bool:
+    fn = _ACTIVATION_ISLINK or os.path.islink
+    return bool(fn(path))
+
+
+def _activation_get_file_attributes(path: str) -> int:
+    if _ACTIVATION_GET_FILE_ATTRIBUTES is not None:
+        return int(_ACTIVATION_GET_FILE_ATTRIBUTES(path))
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.windll.kernel32
+    kernel.GetFileAttributesW.restype = wintypes.DWORD
+    kernel.GetFileAttributesW.argtypes = [wintypes.LPCWSTR]
+    return int(kernel.GetFileAttributesW(str(path)))
+
+
 def _inspect_path_component(current: str, *, require_directory: bool) -> Optional[str]:
-    """Inspect one path component. Fail closed on inspection errors."""
+    """Inspect an existing filesystem entry. Fail closed on inspection errors."""
     try:
-        if os.path.islink(current):
-            return f"refused symlink/junction component: {current}"
+        if _activation_islink(current):
+            return f"refused symlink/junction/dangling-link component: {current}"
     except OSError as error:
         return f"symlink inspection failed: {error}"
     if os.name == "nt":
         try:
-            import ctypes
-            from ctypes import wintypes
-
-            kernel = ctypes.windll.kernel32
-            kernel.GetFileAttributesW.restype = wintypes.DWORD
-            kernel.GetFileAttributesW.argtypes = [wintypes.LPCWSTR]
-            attrs = kernel.GetFileAttributesW(str(current))
+            attrs = _activation_get_file_attributes(current)
             invalid = 0xFFFFFFFF
             if attrs == invalid:
-                # Distinguish missing path from failed inspection.
-                if not os.path.exists(current):
-                    return None  # genuinely missing — caller decides
+                # Entry is known to exist (caller used lstat). INVALID ⇒ refuse.
                 return f"GetFileAttributesW failed for existing path: {current}"
             if attrs & 0x400:  # FILE_ATTRIBUTE_REPARSE_POINT
                 return f"refused reparse-point component: {current}"
@@ -99,7 +125,7 @@ def _inspect_path_component(current: str, *, require_directory: bool) -> Optiona
             return f"reparse-point inspection failed: {error}"
     else:
         try:
-            if require_directory and os.path.exists(current) and not os.path.isdir(current):
+            if require_directory and not os.path.isdir(current):
                 return f"refused non-directory component where directory required: {current}"
         except OSError as error:
             return f"directory inspection failed: {error}"
@@ -114,9 +140,10 @@ def resolve_activation_path(
 ) -> tuple[bool, str]:
     """Strict activation path resolution (fail closed; no soft realpath fallback).
 
-    Walks each component. Existing ancestors must be real directories (no symlink /
-    junction / reparse). ``INVALID_FILE_ATTRIBUTES`` on an existing path refuses.
-    Genuinely missing final component is allowed only when ``allow_missing_final``.
+    ``lstat`` is authoritative: success means an entry exists and must be inspected
+    (including dangling symlinks). ``exists=False`` alone never authorizes a skip.
+    A missing final leaf is allowed only after ``FileNotFoundError`` and a strictly
+    resolved parent.
     """
     raw = str(path or "").strip()
     if not raw:
@@ -134,47 +161,62 @@ def resolve_activation_path(
         current = os.sep
     else:
         current = ""
+    missing_final = False
     try:
         for index, part in enumerate(parts):
             current = os.path.join(current, part) if current else part
             is_final = index == len(parts) - 1
-            exists = os.path.exists(current)
-            if not exists:
-                # Probe whether the path is missing vs unreadable.
-                try:
-                    os.lstat(current)
-                except FileNotFoundError:
-                    if is_final and allow_missing_final:
-                        continue
-                    return False, f"activation path component missing: {current}"
-                except OSError as error:
-                    return False, f"path component inspection failed: {error}"
+            try:
+                _activation_lstat(current)
+            except FileNotFoundError:
                 if is_final and allow_missing_final:
-                    continue
+                    # Parent (if any) was already inspected; resolve parent strictly.
+                    parent = os.path.dirname(current.rstrip("\\/"))
+                    if parent and parent != current:
+                        try:
+                            parent_resolved = _activation_realpath(parent)
+                        except OSError as error:
+                            return False, f"parent realpath failed: {error}"
+                        if not parent_resolved:
+                            return False, "parent path resolution failed"
+                        problem = _inspect_path_component(
+                            parent_resolved, require_directory=True
+                        )
+                        if problem:
+                            return False, problem
+                        return True, os.path.join(parent_resolved, os.path.basename(current))
+                    missing_final = True
+                    break
                 return False, f"activation path component missing: {current}"
+            except OSError as error:
+                return False, f"path component inspection failed: {error}"
+            # lstat succeeded ⇒ entry exists (may be dangling link) ⇒ inspect.
             problem = _inspect_path_component(
                 current,
                 require_directory=require_directory if is_final else True,
             )
             if problem:
                 return False, problem
+        if missing_final:
+            return True, absolute
         try:
-            resolved = os.path.realpath(absolute)
+            resolved = _activation_realpath(absolute)
         except OSError as error:
             return False, f"realpath failed: {error}"
         if not resolved:
             return False, "path resolution failed"
-        # Re-inspect the resolved tree (no soft fallback).
-        if os.path.exists(resolved):
-            problem = _inspect_path_component(resolved, require_directory=require_directory)
-            if problem:
-                return False, problem
-        elif not allow_missing_final:
+        try:
+            _activation_lstat(resolved)
+        except FileNotFoundError:
             return False, f"resolved activation path missing: {resolved}"
+        except OSError as error:
+            return False, f"resolved path inspection failed: {error}"
+        problem = _inspect_path_component(resolved, require_directory=require_directory)
+        if problem:
+            return False, problem
         return True, resolved
     except OSError as error:
         return False, f"path component inspection failed: {error}"
-
 
 def production_rc_markers_present(*, frozen: Optional[bool] = None) -> bool:
     """Raw RC smoke claims (env/argv/exe) — independent of identity.rc_smoke overlay."""
@@ -579,6 +621,7 @@ def authorize_genuine_production(*, frozen: Optional[bool] = None) -> tuple[bool
 
     ``identity.is_production`` alone is insufficient: also require no identity
     error, frozen process, production build channel, and no trial markers.
+    Does not call ``config.data_dir()`` (avoids authorization recursion).
     """
     import config
 
@@ -586,6 +629,8 @@ def authorize_genuine_production(*, frozen: Optional[bool] = None) -> tuple[bool
         frozen = config.is_frozen()
     if not frozen:
         return False, "genuine production requires a frozen build"
+    if production_rc_markers_present(frozen=frozen):
+        return False, "production RC markers refuse genuine production privileges"
     if isolated_rc_markers_present(frozen=frozen):
         return False, "isolated RC markers refuse genuine production privileges"
     if _env_flag(ENV_PRODUCTION_ADAPTIVE) or _env_flag(ENV_20D3_NETWORK_REFUSED):
@@ -623,24 +668,61 @@ def authorize_genuine_production(*, frozen: Optional[bool] = None) -> tuple[bool
 
 
 def production_rc_isolation_error() -> str:
-    """Non-empty when raw RC markers are present but activation is unauthorized.
+    """Complete production-RC activation refusal for startup boundaries.
 
-    Uses raw markers (env/argv/exe), not only ``identity.rc_smoke``, because
-    identity resolution can clear the overlay on error.
+    Aligns with ``resolve_learning_runtime_mode`` conflict checks. Uses raw
+    markers (env/argv/exe), not only ``identity.rc_smoke``, because identity
+    resolution can clear the overlay on error. Network-refused outside an
+    authorized RC runtime is also refused here so it cannot fall through.
     """
-    if not production_rc_markers_present():
-        return ""
-    ok, detail = validate_release_rc_data_root()
-    if not ok:
-        return detail
+    frozen = bool(getattr(sys, "frozen", False))
     try:
         import config
 
-        identity = config.environment_identity()
+        has_rc = production_rc_markers_present(frozen=frozen)
+        try:
+            identity_probe = config.environment_identity()
+            identity_rc = bool(getattr(identity_probe, "rc_smoke", False))
+        except Exception:
+            identity_probe = None
+            identity_rc = False
+        # Network-refused only with raw RC markers or an identity.rc_smoke fixture.
+        if network_refused_for_20d3_trial() and not has_rc and not identity_rc:
+            return (
+                "LG_20D3_NETWORK_REFUSED is only valid with production RC markers "
+                "inside an authorized RC runtime"
+            )
+        conflict = _conflicting_activation_claims(frozen=frozen)
+        if conflict and (
+            has_rc
+            or identity_rc
+            or network_refused_for_20d3_trial()
+            or "production_rc_smoke" in conflict
+        ):
+            return conflict
+        if not has_rc:
+            return ""
+        if conflict:
+            return conflict
+        ok, detail = validate_release_rc_data_root()
+        if not ok:
+            return detail
+        identity = (
+            identity_probe
+            if identity_probe is not None
+            else config.environment_identity()
+        )
     except Exception as error:
-        return f"production RC identity unavailable: {error}"
+        return f"production RC activation inspection failed: {error}"
     if str(getattr(identity, "identity_error", "") or "").strip():
         return f"production RC refused identity error: {identity.identity_error}"
+    channel = str(getattr(identity, "build_channel", "") or "").strip().lower()
+    runtime = str(getattr(identity, "runtime_environment", "") or "").strip().lower()
+    if channel != "production" or runtime != "production":
+        return (
+            "production RC refused invalid build/runtime identity "
+            f"(got {channel!r}/{runtime!r})"
+        )
     if not getattr(identity, "rc_smoke", False):
         return (
             "production RC markers present but identity.rc_smoke is cleared; "
@@ -648,6 +730,22 @@ def production_rc_isolation_error() -> str:
         )
     return ""
 
+
+def startup_activation_refusal() -> str:
+    """Unified early-startup refusal (conflicts + RC isolation). Empty when clear."""
+    frozen = bool(getattr(sys, "frozen", False))
+    try:
+        conflict = _conflicting_activation_claims(frozen=frozen)
+    except Exception as error:
+        return f"activation claim inspection failed: {error}"
+    if conflict:
+        return conflict
+    try:
+        return production_rc_isolation_error() or ""
+    except Exception as error:
+        if production_rc_markers_present(frozen=frozen) or network_refused_for_20d3_trial():
+            return f"production RC activation inspection failed: {error}"
+        return ""
 
 def production_connected_rc_active() -> bool:
     """ADR-025 production-connected RC (account allowed) — not network-refused trial."""

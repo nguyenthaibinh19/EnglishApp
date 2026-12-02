@@ -1,13 +1,22 @@
 # Phase 20.3B — Production-connected validation and controlled upgrade
 
-Status: **ACTIVATION-SAFETY PREFLIGHT R1 IN REVIEW** on `phase20.3b/production-connected-validation` (PR #46).
-Architect decision: `APP_20D3B_ACTIVATION_PREFLIGHT_CHANGES_REQUIRED` (F2/F4 accepted; F1/F3 partial → B1–B4).
+Status: **ACTIVATION-SAFETY PREFLIGHT R2 READY FOR REVIEW** on `phase20.3b/production-connected-validation` (PR #46).
+Architect decision recorded: `APP_20D3B_ACTIVATION_PREFLIGHT_R1_CHANGES_REQUIRED` (accepted architecture preserved; R2 corrects implementation).
 Live production-connected execution remains **NOT STARTED** / Owner-gated.
 
 Predecessor: Phase 20.3A **CLOSED** (`APP_20D3A_ARCHITECT_ACCEPTED_CLOSED`, PR #45 merge `81b53d7b8d592fe8bdc418cfb9b444a4b230d273`).
 Genuine Leader handoff V1: **CLOSED** (`APP_GENUINE_LEADER_HANDOFF_V1_CLOSED`).
 
 Public release remains **v1.5.0**. Proposed **v1.6.0** is merged unreleased. This checklist is **not** public-release authorization.
+
+## Accepted architecture (do not redesign)
+
+| Decision | Meaning |
+|----------|---------|
+| B1 | Independent frozen EXE layout anchor + launcher `LG_AUTHORIZED_RC_ROOT` confirmation |
+| B2 | Exact mode-specific roots (`data` vs `data-connected`) |
+| F2 | No generic connected-RC fallback |
+| F4 | Preserve automatic account sync architecture (not executed in preflight) |
 
 ## Activation prerequisite (blocking before live work)
 
@@ -33,7 +42,7 @@ Do **not** rely only on directory-name segments or two freely rewritten env vars
 - Recovery / incident roots (`LanguageGuard-Recovery` and aliases)
 - Unauthorized overlapping path aliases / symlink / junction / reparse redirects
 
-### Architect findings (preflight → R1)
+### Architect findings (preflight → R1 → R2)
 
 | ID | Finding | Result |
 |----|---------|--------|
@@ -41,17 +50,24 @@ Do **not** rely only on directory-name segments or two freely rewritten env vars
 | F2 | Connected RC generic fallback | **Accepted** at source-review (kept). |
 | F3 | Genuine production unrestricted roots | Partial; **B3** validates destination before legacy migration. |
 | F4 | Auto account sync after login | **Accepted** documentation (behavior preserved; not executed). |
-| B1 | Independent trusted RC root anchor | **Corrected:** frozen `dist/` EXE parent + `LG_AUTHORIZED_RC_ROOT` must match; decoy dual-env rewrite refused; `LG_TEST_RC_ANCHOR` non-frozen only. |
-| B2 | Mode-specific exact data roots | **Corrected:** network-refused=`data`, connected=`data-connected`; cross-mode refused. |
-| B3 | Validate before migration | **Corrected:** `validate_genuine_production_data_root` before `_migrate_user_data`; legacy source reparse-checked; refused activation skips settings read. |
-| B4 | Strict activation path resolution | **Corrected:** fail-closed resolver; INVALID attributes refuse; no soft realpath fallback; missing final under validated parent allowed. |
+| B1 | Independent trusted RC root anchor | **Accepted architecture** (R1). |
+| B2 | Mode-specific exact data roots | **Accepted architecture** (R1). |
+| B3 / B3.1 | Validate before migration | R1 destination validation preserved; **R2:** full `authorize_genuine_production` before migration/settings; refused mode skips both; import-time `SETTINGS_FILE` cannot bypass. |
+| B4 / B4.1 | Strict activation path resolution | R1 soft gaps; **R2:** `lstat` authoritative (dangling link inspected); parent strict realpath for missing leaf; seams for inspection/realpath failures; no redirected-path equality authorization. |
+| B5 | Startup refusal unification | **R2:** `production_rc_isolation_error` / `startup_activation_refusal` enforce conflicts, network-refused-outside-RC, invalid identity, missing anchor, helper exceptions. |
+
+### Corrected implementation vs unverified frozen behavior
+
+- **Corrected (synthetic):** dangling-link control flow, complete production authorization order, unified startup refusal, frozen EXE-layout unit tests, smoke success classification, launcher mkdir ordering.
+- **UNVERIFIED on this host without SeCreateSymbolicLink:** real Windows dangling directory symlink / file symlink creation (injected seams covered; see R2 pytest skips).
+- **Still required before connected activation:** actual frozen RC build + Owner-authorized isolated smoke evidence (distinct from historical 20.3A JSON). Do not replace Phase 20.3A accepted EXE.
 
 ### Startup validation order
 
-1. Module import / identity resolution (fail closed on identity errors).
-2. `config.reload()` — raw RC markers / candidate / isolated-RC isolation errors set `_DATA_ROOT_ERROR` and clear tokens **before** `_read_settings()` (exceptions on RC markers do not fall through).
-3. Genuine frozen production: validate exact AppData **before** DutchGuard migration / mkdir.
-4. `main()` re-checks isolation **before** `install.prepare()`, UI, sync, or network.
+1. Module import / identity resolution (fail closed on identity errors; `SETTINGS_FILE` empty on activation refusal).
+2. `config.reload()` — raw RC markers / candidate / isolated-RC / unified RC isolation errors set `_DATA_ROOT_ERROR` and clear tokens **before** `_read_settings()`.
+3. Genuine frozen production: full `authorize_genuine_production` **before** DutchGuard migration / mkdir.
+4. `main()` — `startup_activation_refusal` / isolation checks **before** `install.prepare()`, UI, sync, or network.
 
 ## Checklist (Owner-gated)
 
@@ -60,6 +76,7 @@ Do **not** rely only on directory-name segments or two freely rewritten env vars
 - [x] Activation-safety brief authorized local exact-root work (this branch)
 - [x] Verified remote main baseline `e6419d0a95875df3bf119a6076e954555cb4d8ee`
 - [x] Exact RC / production root policy implemented + synthetic tests
+- [x] R2 B4.1 / B3.1 / B5 / frozen-anchor / smoke-tool corrections
 - [ ] New Owner/Architect brief explicitly authorizes **production-connected** RC smoke and/or controlled upgrade
 - [ ] Protected-path before snapshot on the Owner machine (production AppData, installed EXE, Startup)
 

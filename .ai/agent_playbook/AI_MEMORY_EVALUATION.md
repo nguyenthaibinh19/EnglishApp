@@ -282,3 +282,12 @@ Genuine continuity evaluation is **accepted**. Further technical review effectiv
 - F2 fallback removal and F4 sync documentation remain accepted.
 - No measured token savings claimed. No Brain engine/permission changes.
 - Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` preserved.
+
+### Phase 20.3B activation-safety R2 technical review observation
+
+- Architect decision recorded: `APP_20D3B_ACTIVATION_PREFLIGHT_R1_CHANGES_REQUIRED` on verified R1 HEAD `d013e874f58a…`.
+- Real-task correction: dangling-link `lstat` inspection, full genuine-production authorization before migrate/settings, unified startup refusal, synthetic frozen-EXE anchor tests, smoke success classification.
+- Focused synthetic pytest used for safety gates; full-suite residual failures classified against baseline (not claimed as clean PASS).
+- Accepted architecture (B1/B2/F2/F4) preserved; no Adaptive/SRS/sync redesign.
+- No measured token savings claimed. No Brain engine/permission changes. No separate Memory phase started.
+- Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` preserved.

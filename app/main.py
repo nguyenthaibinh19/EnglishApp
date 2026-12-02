@@ -2137,6 +2137,7 @@ def main():
         network_refused_for_20d3_trial,
         production_rc_isolation_error,
         screen_lock_activation_allowed,
+        startup_activation_refusal,
         trial_guest_boundary_active,
     )
     from local_candidate import candidate_isolation_error, is_local_candidate
@@ -2180,17 +2181,17 @@ def main():
         root.destroy()
         return
 
-    production_rc_problem = production_rc_isolation_error()
-    if production_rc_problem:
+    # Unified RC / conflicting-claim refusal (same decision as runtime classifier).
+    startup_problem = startup_activation_refusal() or production_rc_isolation_error()
+    if startup_problem:
         root = tk.Tk()
         root.withdraw()
         messagebox.showerror(
             config.APP_NAME,
-            "Production RC stopped before opening data.\n" + production_rc_problem,
+            "Production RC stopped before opening data.\n" + startup_problem,
         )
         root.destroy()
         return
-
     if "--check" in sys.argv:
         run_diagnostics()
         return

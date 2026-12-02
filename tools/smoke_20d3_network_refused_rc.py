@@ -2,6 +2,11 @@
 
 Exercises --check launch, protected-path before/after, and records what the
 frozen GUI cannot automate. Never touches installed v1.5.0 or production AppData.
+
+Phase 20.3B R2: strict path validation before any data-directory creation;
+protected-path mismatch and activation refusal cannot report success; process
+alive alone is not initialization. Writes distinct preflight-R2 evidence so
+historical Phase 20.3A evidence remains untouched.
 """
 
 from __future__ import annotations
@@ -21,7 +26,8 @@ sys.path.insert(0, str(ROOT / "app"))
 RC_ROOT = Path(r"D:\EnglishApp\.local\20d3-release")
 DATA = RC_ROOT / "data"
 EXE = RC_ROOT / "dist" / "langstudyguard-rc.exe"
-EVIDENCE = RC_ROOT / "network-refused-smoke-evidence.json"
+# Distinct from historical Phase 20.3A network-refused-smoke-evidence.json
+EVIDENCE = RC_ROOT / "network-refused-smoke-evidence-preflight-r2.json"
 MANIFEST = RC_ROOT / "build_manifest.json"
 
 
@@ -90,15 +96,88 @@ def _snapshot_protected() -> dict:
     }
 
 
+def _looks_like_activation_refusal(stdout: str, stderr: str) -> bool:
+    blob = f"{stdout or ''}\n{stderr or ''}".lower()
+    needles = (
+        "stopped before opening data",
+        "activation",
+        "refused",
+        "conflicting runtime",
+        "lg_authorized_rc_root",
+        "independent rc anchor",
+    )
+    return any(n in blob for n in needles)
+
+
+def validate_layout_before_data_creation(
+    rc_root: Path, exe: Path
+) -> tuple[bool, str]:
+    """Strict path inspection before mkdir. Basename/EXE exists alone is insufficient."""
+    from learning_runtime import resolve_activation_path
+
+    if rc_root.name.lower() != "20d3-release":
+        return False, f"RC_ROOT basename must be 20d3-release, got {rc_root.name}"
+    ok_root, root_detail = resolve_activation_path(
+        str(rc_root), allow_missing_final=False, require_directory=True
+    )
+    if not ok_root:
+        return False, f"RC_ROOT invalid: {root_detail}"
+    ok_exe, exe_detail = resolve_activation_path(
+        str(exe), allow_missing_final=False, require_directory=False
+    )
+    if not ok_exe:
+        return False, f"EXE path invalid: {exe_detail}"
+    if not Path(exe_detail).is_file():
+        return False, f"EXE is not a file: {exe_detail}"
+    dist = Path(exe_detail).parent
+    if dist.name.lower() != "dist":
+        return False, f"EXE must live under .../20d3-release/dist/ (got {dist})"
+    if dist.parent.resolve() != Path(root_detail).resolve():
+        return False, "EXE layout does not match validated RC_ROOT"
+    return True, root_detail
+
+
+def classify_smoke_success(
+    *,
+    check_ok: bool,
+    protected_unchanged: bool,
+    activation_refusal: bool,
+    still_running: bool,
+) -> dict:
+    """Process-alive and activation refusal never count as successful diagnostics."""
+    successful_diagnostics = bool(
+        check_ok and protected_unchanged and not activation_refusal
+    )
+    return {
+        "diagnostics_check_ok": check_ok,
+        "protected_paths_unchanged": protected_unchanged,
+        "activation_refusal_detected": activation_refusal,
+        "process_still_running_after_8s": still_running,
+        "successful_diagnostics": successful_diagnostics,
+        "successful_initialization_claimed": False,
+        "activation_refusal_or_error_dialog": (
+            "detected_in_check_output" if activation_refusal else "manual_owner_observe"
+        ),
+        "actual_gui_interaction": "manual_owner",
+        "note": (
+            "Process-still-running is not successful initialization. "
+            "Activation refusal and protected-path mismatch cannot count as success. "
+            "Owner must distinguish Home load vs activation refusal dialog."
+        ),
+    }
+
+
 def main() -> int:
-    if RC_ROOT.name.lower() != "20d3-release":
-        print(f"REFUSED: RC_ROOT basename must be 20d3-release, got {RC_ROOT.name}", file=sys.stderr)
+    ok_layout, layout_detail = validate_layout_before_data_creation(RC_ROOT, EXE)
+    if not ok_layout:
+        print(f"REFUSED LAYOUT: {layout_detail}", file=sys.stderr)
+        print(
+            "Do not create data roots before the authorized EXE layout validates.",
+            file=sys.stderr,
+        )
         return 2
-    if not EXE.is_file():
-        print(f"MISSING EXE: {EXE}", file=sys.stderr)
-        print("Do not create data roots before the authorized EXE layout exists.", file=sys.stderr)
-        return 2
-    # Create data only after EXE/layout validation.
+
+    # Create data only after strict ROOT/EXE validation.
     DATA.mkdir(parents=True, exist_ok=True)
 
     before = _snapshot_protected()
@@ -107,7 +186,6 @@ def main() -> int:
     env["LG_DATA_DIR"] = str(DATA)
     env["LG_RC_SMOKE"] = "1"
     env["LG_20D3_NETWORK_REFUSED"] = "1"
-    # Clear synthetic readiness / isolated markers / non-frozen test seam.
     for key in (
         "LG_PRODUCTION_ADAPTIVE_READY",
         "LG_20D2_ISOLATED_RC",
@@ -148,27 +226,28 @@ def main() -> int:
         manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
 
     check_ok = check.returncode == 0
-    # Distinguish diagnostics vs initialization vs refusal vs mere process life.
-    outcome = {
-        "diagnostics_check_ok": check_ok,
-        "process_still_running_after_8s": still_running,
-        "gui_exit_code_if_exited": gui_exit,
-        "successful_initialization_claimed": False,
-        "activation_refusal_or_error_dialog": "manual_owner_observe",
-        "actual_gui_interaction": "manual_owner",
-        "note": (
-            "Process-still-running is not successful initialization. "
-            "Owner must distinguish Home load vs activation refusal dialog."
-        ),
-    }
+    protected_unchanged = before == after
+    activation_refusal = (not check_ok) and _looks_like_activation_refusal(
+        check.stdout or "", check.stderr or ""
+    )
+    outcome = classify_smoke_success(
+        check_ok=check_ok,
+        protected_unchanged=protected_unchanged,
+        activation_refusal=activation_refusal,
+        still_running=still_running,
+    )
+    success = bool(outcome["successful_diagnostics"])
 
     evidence = {
-        "tag": "APP_20D3A_NETWORK_REFUSED_SMOKE",
+        "tag": "APP_20D3B_NETWORK_REFUSED_SMOKE_PREFLIGHT_R2",
         "recorded_at": _utc(),
         "note": (
-            "Network-refused trial only. NOT a successful live production-connected smoke."
+            "Network-refused trial / tooling check only. "
+            "NOT a successful live production-connected smoke. "
+            "Distinct evidence file — historical Phase 20.3A JSON preserved."
         ),
         "authorized_rc_root": str(RC_ROOT),
+        "layout_validation": layout_detail,
         "exe": str(EXE),
         "exe_sha256": _sha256(EXE),
         "exe_size": EXE.stat().st_size,
@@ -178,10 +257,11 @@ def main() -> int:
         "check_stdout_tail": (check.stdout or "")[-2000:],
         "check_stderr_tail": (check.stderr or "")[-2000:],
         "gui_brief_launch_running_after_8s": still_running,
+        "gui_exit_code_if_exited": gui_exit,
         "outcome_classification": outcome,
         "protected_before": before,
         "protected_after": after,
-        "protected_unchanged": before == after,
+        "protected_unchanged": protected_unchanged,
         "frozen_gui_verification": {
             "home_and_vocabulary": "manual_owner",
             "unlocked_adaptive_completion": "manual_owner",
@@ -208,8 +288,24 @@ def main() -> int:
         ),
     }
     EVIDENCE.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"ok": check.returncode == 0, "evidence": str(EVIDENCE)}, indent=2))
-    return 0 if check.returncode == 0 else 1
+    print(
+        json.dumps(
+            {
+                "ok": success,
+                "protected_unchanged": protected_unchanged,
+                "activation_refusal": activation_refusal,
+                "evidence": str(EVIDENCE),
+            },
+            indent=2,
+        )
+    )
+    if not protected_unchanged:
+        print("FAIL: protected paths changed during smoke.", file=sys.stderr)
+        return 1
+    if activation_refusal:
+        print("FAIL: activation refusal is not successful diagnostics.", file=sys.stderr)
+        return 1
+    return 0 if success else 1
 
 
 if __name__ == "__main__":

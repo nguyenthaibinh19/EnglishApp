@@ -32,24 +32,59 @@ def resource_dir() -> str:
     return os.path.join(BASE_DIR, "data")
 
 
+def _is_unsafe_migration_entry(path: str) -> bool:
+    """True for symlink / junction / reparse entries (do not follow during migrate)."""
+    try:
+        if os.path.islink(path):
+            return True
+    except OSError:
+        return True
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel = ctypes.windll.kernel32
+            kernel.GetFileAttributesW.restype = wintypes.DWORD
+            kernel.GetFileAttributesW.argtypes = [wintypes.LPCWSTR]
+            attrs = int(kernel.GetFileAttributesW(str(path)))
+            if attrs == 0xFFFFFFFF:
+                return True
+            if attrs & 0x400:  # FILE_ATTRIBUTE_REPARSE_POINT
+                return True
+        except Exception:
+            return True
+    return False
+
+
 def _migrate_user_data(old: str, new: str):
-    """Chép dữ liệu từ thư mục DutchGuard sang langstudyguard, không ghi đè file đã có."""
-    if os.path.normcase(old) == os.path.normcase(new) or not os.path.isdir(old):
+    """Copy legacy DutchGuard → langstudyguard without overwrite or link-following.
+
+    Caller must already have completed genuine-production authorization. Skips
+    symlink/junction/reparse entries. Never overwrites existing canonical files
+    (including dangling destinations via ``lexists``).
+    """
+    if os.path.normcase(old) == os.path.normcase(new):
+        return
+    if not os.path.isdir(old) or _is_unsafe_migration_entry(old):
+        return
+    if os.path.lexists(new) and _is_unsafe_migration_entry(new):
         return
     os.makedirs(new, exist_ok=True)
     for name in os.listdir(old):
         source = os.path.join(old, name)
         dest = os.path.join(new, name)
-        if os.path.exists(dest):
+        if os.path.lexists(dest):
+            continue
+        if _is_unsafe_migration_entry(source):
             continue
         try:
             if os.path.isdir(source):
-                shutil.copytree(source, dest)
+                shutil.copytree(source, dest, symlinks=False)
             else:
                 shutil.copy2(source, dest)
         except OSError:
             continue
-
 
 def environment_identity():
     """Resolved build/runtime identity (cached)."""
@@ -103,15 +138,15 @@ def data_dir() -> str:
             raise app_environment.EnvironmentIdentityError(detail)
         return app_environment.assert_data_root_allowed(detail, identity=identity)
     if explicit:
-        # Genuine production may only use the exact AppData location.
+        # Genuine production requires the full authorization decision, not root-only.
         if (
             identity.runtime_environment == app_environment.ENV_PRODUCTION
             and not identity.identity_error
             and not identity.rc_smoke
         ):
-            from learning_runtime import validate_genuine_production_data_root
+            from learning_runtime import authorize_genuine_production
 
-            ok, detail = validate_genuine_production_data_root(explicit)
+            ok, detail = authorize_genuine_production(frozen=is_frozen())
             if not ok:
                 raise app_environment.EnvironmentIdentityError(detail)
             return detail
@@ -126,12 +161,12 @@ def data_dir() -> str:
             and not identity.rc_smoke
         ):
             from learning_runtime import (
+                authorize_genuine_production,
                 resolve_activation_path,
-                validate_genuine_production_data_root,
             )
 
-            # Validate destination and identity before any migration or mkdir.
-            ok, detail = validate_genuine_production_data_root(current)
+            # Full genuine-production authorization before migration or settings.
+            ok, detail = authorize_genuine_production(frozen=True)
             if not ok:
                 raise app_environment.EnvironmentIdentityError(detail)
             legacy = os.path.join(root, "DutchGuard")
@@ -148,8 +183,7 @@ def data_dir() -> str:
         # RC / non-production frozen paths must never touch production AppData.
         if identity.rc_smoke or identity.is_non_production or identity.identity_error:
             return app_environment.assert_data_root_allowed(current, identity=identity)
-        return current
-    # Source development keeps repo-root data. Staging from source uses AppData.
+        return current    # Source development keeps repo-root data. Staging from source uses AppData.
     if identity.runtime_environment == app_environment.ENV_DEVELOPMENT:
         return BASE_DIR
     root = os.environ.get("APPDATA") or os.path.expanduser("~")
@@ -202,7 +236,8 @@ UPDATE_REPO = "nguyenthaibinh19/EnglishApp"
 
 try:
     SETTINGS_FILE = os.path.join(data_dir(), "settings.json")
-except app_environment.EnvironmentIdentityError:
+except Exception:
+    # Activation refusal / identity errors must not leave a usable settings path.
     SETTINGS_FILE = ""
 READING_DIR = os.path.join(resource_dir(), "Reading")
 STARTER_VOCAB_FILE = os.path.join(resource_dir(), "vocab.json")
@@ -213,8 +248,10 @@ def _refresh_settings_path() -> None:
     global SETTINGS_FILE
     # Tests may monkeypatch SETTINGS_FILE to a temp path; honor an explicit LG_DATA_DIR
     # or recompute from data_dir() when using the default layout.
-    SETTINGS_FILE = os.path.join(data_dir(), "settings.json")
-
+    try:
+        SETTINGS_FILE = os.path.join(data_dir(), "settings.json")
+    except Exception:
+        SETTINGS_FILE = ""
 
 # .env chỉ dùng khi chạy source. Bản .exe đọc settings.json trong reload().
 if not is_frozen():
@@ -676,13 +713,17 @@ def reload():
             OPENAI_API_KEY = ""
             return
     except Exception as error:
-        from learning_runtime import production_rc_markers_present
+        # Packaged staging subsets may omit learning_runtime — do not hard-crash reload.
+        try:
+            from learning_runtime import production_rc_markers_present
 
-        if production_rc_markers_present():
-            _DATA_ROOT_ERROR = f"production RC isolation check failed: {error}"
-            ACCOUNT_TOKEN = ""
-            OPENAI_API_KEY = ""
-            return
+            if production_rc_markers_present():
+                _DATA_ROOT_ERROR = f"production RC isolation check failed: {error}"
+                ACCOUNT_TOKEN = ""
+                OPENAI_API_KEY = ""
+                return
+        except Exception:
+            pass
 
     raw_rc = False
     try:

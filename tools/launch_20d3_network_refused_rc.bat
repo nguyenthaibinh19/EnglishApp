@@ -3,6 +3,7 @@ REM Phase 20.3A network-refused production-shaped RC trial.
 REM NOT a successful live production-connected smoke.
 REM Does NOT touch installed v1.5.0, Startup, ScreenGuard lock, or production AppData.
 REM Trust: frozen EXE under ROOT\dist is the independent RC anchor; LG_AUTHORIZED_RC_ROOT confirms it.
+REM Phase 20.3B R2: validate EXE + ROOT layout BEFORE creating data directories.
 
 set "ROOT=D:\EnglishApp\.local\20d3-release"
 set "DATA=%ROOT%\data"
@@ -14,6 +15,12 @@ if /I not "%ROOT_BASE%"=="20d3-release" (
   exit /b 1
 )
 
+if not exist "%ROOT%" (
+  echo Missing ROOT: %ROOT%
+  echo Do not create data roots before the authorized EXE layout exists.
+  exit /b 1
+)
+
 if not exist "%EXE%" (
   echo Missing EXE: %EXE%
   echo Build with build_20d3_production_rc.bat first.
@@ -21,6 +28,14 @@ if not exist "%EXE%" (
   exit /b 1
 )
 
+for %%I in ("%EXE%") do set "EXE_DIR=%%~dpI"
+for %%I in ("%EXE_DIR%\.") do set "DIST_NAME=%%~nxI"
+if /I not "%DIST_NAME%"=="dist" (
+  echo Refused: EXE must live under ROOT\dist\
+  exit /b 1
+)
+
+REM Data directory created only after ROOT/EXE layout checks above.
 if not exist "%DATA%" mkdir "%DATA%"
 
 set "LG_AUTHORIZED_RC_ROOT=%ROOT%"
