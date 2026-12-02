@@ -13,7 +13,7 @@
 | **Knowledge lifecycle V1** | **Architect-accepted closed** (`APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`). |
 | **Continuous Leader handoff V1** | **Architect-accepted closed** (`APP_CONTINUOUS_LEADER_HANDOFF_V1_ARCHITECT_ACCEPTED_CLOSED`). Permanent kickoff: [LEADER_ONBOARDING_PROMPT.md](agent_playbook/LEADER_ONBOARDING_PROMPT.md). |
 | **Genuine Leader transition** | **CLOSED** — `APP_GENUINE_LEADER_HANDOFF_V1_CLOSED` / docs closeout accepted. New ChatGPT Leader is active. |
-| **Phase 20.3B** | **Activation-safety preflight R2 ready for review** (PR #46; `APP_20D3B_ACTIVATION_PREFLIGHT_R1_CHANGES_REQUIRED` → R2 corrections). Production-connected execution **NOT STARTED**. [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md). |
+| **Phase 20.3B** | **Activation-safety preflight R3 ready for independent re-verification** (PR #46; `APP_20D3B_R2_INDEPENDENT_QA_ACCEPTED` + `APP_20D3B_ACTIVATION_PREFLIGHT_R3_REQUIRED`). Production-connected execution **NOT STARTED**. [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md). |
 
 ## Architecture & operations (short)
 
@@ -49,7 +49,7 @@
 
 ## Next authorized action
 
-1. Architect reviews activation-safety preflight R2 (`APP_20D3B_ACTIVATION_PREFLIGHT_R2_READY_FOR_REVIEW`).
+1. Independent Codex re-verifies R3; then Architect acceptance (`APP_20D3B_ACTIVATION_PREFLIGHT_R3_READY_FOR_INDEPENDENT_REVERIFICATION`).
 2. Only under a **new** brief: production-connected RC smoke and/or controlled upgrade.
 3. Public release / installed EXE replacement remain separately Owner/Architect-gated.
 

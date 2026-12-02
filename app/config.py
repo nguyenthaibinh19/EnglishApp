@@ -33,7 +33,7 @@ def resource_dir() -> str:
 
 
 def _is_unsafe_migration_entry(path: str) -> bool:
-    """True for symlink / junction / reparse entries (do not follow during migrate)."""
+    """True for symlink / junction / reparse / uninspectable entries (no-follow)."""
     try:
         if os.path.islink(path):
             return True
@@ -57,34 +57,97 @@ def _is_unsafe_migration_entry(path: str) -> bool:
     return False
 
 
-def _migrate_user_data(old: str, new: str):
-    """Copy legacy DutchGuard → langstudyguard without overwrite or link-following.
+def _migrate_user_data(old: str, new: str) -> dict:
+    """Bounded no-follow legacy migration. Never follows nested junctions/symlinks.
 
-    Caller must already have completed genuine-production authorization. Skips
-    symlink/junction/reparse entries. Never overwrites existing canonical files
-    (including dangling destinations via ``lexists``).
+    Caller must already have completed genuine-production authorization.
+    Inspects every source descendant. Skips unsafe / uninspectable entries and
+    never overwrites existing canonical destinations (``lexists``). Returns a
+    status dict; unsafe skips mean migration is incomplete, not silently OK.
     """
+    status = {
+        "complete": False,
+        "copied_files": 0,
+        "skipped_unsafe": [],
+        "skipped_existing": 0,
+        "refused": "",
+    }
     if os.path.normcase(old) == os.path.normcase(new):
-        return
+        status["complete"] = True
+        return status
     if not os.path.isdir(old) or _is_unsafe_migration_entry(old):
-        return
+        status["refused"] = "unsafe_or_missing_legacy_source"
+        return status
     if os.path.lexists(new) and _is_unsafe_migration_entry(new):
-        return
-    os.makedirs(new, exist_ok=True)
-    for name in os.listdir(old):
-        source = os.path.join(old, name)
-        dest = os.path.join(new, name)
-        if os.path.lexists(dest):
-            continue
-        if _is_unsafe_migration_entry(source):
+        status["refused"] = "unsafe_canonical_destination"
+        return status
+    try:
+        os.makedirs(new, exist_ok=True)
+    except OSError:
+        status["refused"] = "canonical_destination_create_failed"
+        return status
+    if _is_unsafe_migration_entry(new):
+        status["refused"] = "canonical_destination_became_unsafe"
+        return status
+
+    def _rel_report(path: str) -> str:
+        try:
+            return os.path.relpath(path, old).replace("\\", "/")
+        except Exception:
+            return os.path.basename(path)
+
+    stack = [(old, new)]
+    while stack:
+        src_dir, dst_dir = stack.pop()
+        if _is_unsafe_migration_entry(src_dir) or _is_unsafe_migration_entry(dst_dir):
+            status["skipped_unsafe"].append(_rel_report(src_dir))
             continue
         try:
-            if os.path.isdir(source):
-                shutil.copytree(source, dest, symlinks=False)
-            else:
-                shutil.copy2(source, dest)
+            with os.scandir(src_dir) as entries:
+                children = list(entries)
         except OSError:
+            status["skipped_unsafe"].append(_rel_report(src_dir))
             continue
+        for entry in children:
+            source = entry.path
+            dest = os.path.join(dst_dir, entry.name)
+            try:
+                if _is_unsafe_migration_entry(source):
+                    status["skipped_unsafe"].append(_rel_report(source))
+                    continue
+                is_dir = entry.is_dir(follow_symlinks=False)
+                is_file = entry.is_file(follow_symlinks=False)
+            except OSError:
+                status["skipped_unsafe"].append(_rel_report(source))
+                continue
+            if os.path.lexists(dest):
+                if _is_unsafe_migration_entry(dest):
+                    status["skipped_unsafe"].append(_rel_report(source))
+                    continue
+                status["skipped_existing"] += 1
+                if is_dir and os.path.isdir(dest) and not _is_unsafe_migration_entry(dest):
+                    stack.append((source, dest))
+                continue
+            try:
+                if is_dir:
+                    os.mkdir(dest)
+                    if _is_unsafe_migration_entry(dest):
+                        status["skipped_unsafe"].append(_rel_report(source))
+                        try:
+                            os.rmdir(dest)
+                        except OSError:
+                            pass
+                        continue
+                    stack.append((source, dest))
+                elif is_file:
+                    shutil.copy2(source, dest)
+                    status["copied_files"] += 1
+                else:
+                    status["skipped_unsafe"].append(_rel_report(source))
+            except OSError:
+                status["skipped_unsafe"].append(_rel_report(source))
+    status["complete"] = not status["skipped_unsafe"] and not status["refused"]
+    return status
 
 def environment_identity():
     """Resolved build/runtime identity (cached)."""
@@ -657,6 +720,42 @@ def data_root_error() -> str:
     return _DATA_ROOT_ERROR
 
 
+def raw_activation_claim_present() -> bool:
+    """Lightweight activation-claim detection without importing learning_runtime.
+
+    Used so claimed RC/trial activation cannot fall through to settings when
+    policy helpers are unavailable. Legitimate staging subsets with no claims
+    remain compatible.
+    """
+    argv = sys.argv
+    if "--rc-smoke" in argv or "--20d2-isolated-rc" in argv:
+        return True
+    for name in (
+        "LG_RC_SMOKE",
+        "LG_20D3_NETWORK_REFUSED",
+        "LG_20D2_ISOLATED_RC",
+        "LG_LOCAL_CANDIDATE",
+        "LG_PRODUCTION_ADAPTIVE_READY",
+        "LG_LOCKED_ADAPTIVE_READY",
+    ):
+        if _env_bool(name, False):
+            return True
+    if is_frozen():
+        name = os.path.basename(sys.executable).lower()
+        if name.startswith("langstudyguard-rc") or name.startswith(
+            "langstudyguard-20d2-rc"
+        ):
+            return True
+    return False
+
+
+def _refuse_activation_before_settings(detail: str) -> None:
+    global _DATA_ROOT_ERROR, ACCOUNT_TOKEN, OPENAI_API_KEY
+    _DATA_ROOT_ERROR = str(detail or "activation refused")
+    ACCOUNT_TOKEN = ""
+    OPENAI_API_KEY = ""
+
+
 def reload():
     """Đọc API key từ settings.json (bản .exe) hoặc .env (lúc dev).
 
@@ -677,61 +776,69 @@ def reload():
     if not is_frozen():
         load_dotenv()
 
+    claimed = raw_activation_claim_present()
+
     # Candidate / isolated-RC markers with invalid isolation must fail before settings open.
     try:
         from local_candidate import candidate_isolation_error
 
         isolation = candidate_isolation_error()
         if isolation:
-            _DATA_ROOT_ERROR = isolation
-            ACCOUNT_TOKEN = ""
-            OPENAI_API_KEY = ""
+            _refuse_activation_before_settings(isolation)
             return
-    except Exception:
-        pass
+    except Exception as error:
+        if claimed:
+            _refuse_activation_before_settings(
+                f"activation policy unavailable while activation claimed: {error}"
+            )
+            return
     try:
         from learning_runtime import isolated_rc_isolation_error
 
         isolation = isolated_rc_isolation_error()
         if isolation:
-            _DATA_ROOT_ERROR = isolation
-            ACCOUNT_TOKEN = ""
-            OPENAI_API_KEY = ""
+            _refuse_activation_before_settings(isolation)
             return
-    except Exception:
-        pass
+    except Exception as error:
+        if claimed:
+            _refuse_activation_before_settings(
+                f"activation policy unavailable while activation claimed: {error}"
+            )
+            return
     try:
-        from learning_runtime import (
-            production_rc_isolation_error,
-            production_rc_markers_present,
-        )
+        from learning_runtime import production_rc_isolation_error
 
         isolation = production_rc_isolation_error()
         if isolation:
-            _DATA_ROOT_ERROR = isolation
-            ACCOUNT_TOKEN = ""
-            OPENAI_API_KEY = ""
+            _refuse_activation_before_settings(isolation)
             return
     except Exception as error:
-        # Packaged staging subsets may omit learning_runtime — do not hard-crash reload.
-        try:
-            from learning_runtime import production_rc_markers_present
+        # Claimed activation + failed/missing policy must refuse before settings.
+        # Legitimate no-claim staging subsets may omit learning_runtime.
+        if claimed:
+            _refuse_activation_before_settings(
+                f"activation policy unavailable while activation claimed: {error}"
+            )
+            return
 
-            if production_rc_markers_present():
-                _DATA_ROOT_ERROR = f"production RC isolation check failed: {error}"
-                ACCOUNT_TOKEN = ""
-                OPENAI_API_KEY = ""
-                return
-        except Exception:
-            pass
-
-    raw_rc = False
+    raw_rc = claimed and (
+        _env_bool("LG_RC_SMOKE", False)
+        or "--rc-smoke" in sys.argv
+        or (
+            is_frozen()
+            and os.path.basename(sys.executable).lower().startswith("langstudyguard-rc")
+        )
+    )
     try:
         from learning_runtime import production_rc_markers_present
 
-        raw_rc = production_rc_markers_present()
-    except Exception:
-        raw_rc = False
+        raw_rc = bool(production_rc_markers_present()) or raw_rc
+    except Exception as error:
+        if claimed:
+            _refuse_activation_before_settings(
+                f"activation marker probe unavailable while activation claimed: {error}"
+            )
+            return
 
     if (
         identity.rc_smoke

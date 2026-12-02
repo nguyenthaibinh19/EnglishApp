@@ -28,6 +28,7 @@ class LearningRuntimeMode(str, Enum):
 
 AUTHORIZED_READINESS_SEGMENT = "20d2-readiness"
 AUTHORIZED_RELEASE_SEGMENT = "20d3-release"
+AUTHORIZED_CANDIDATE_SEGMENT = "20d1-candidate"
 ISOLATED_RC_EXE_PREFIX = "langstudyguard-20d2-rc"
 ENV_PRODUCTION_ADAPTIVE = "LG_PRODUCTION_ADAPTIVE_READY"
 ENV_LOCKED_ADAPTIVE_READY = "LG_LOCKED_ADAPTIVE_READY"
@@ -48,6 +49,13 @@ RELEASE_RC_NETWORK_DATA = "data"
 RELEASE_RC_CONNECTED_DATA = "data-connected"
 # Product feature gate for unlocked Adaptive on production / production RC.
 PRODUCTION_ADAPTIVE_PRODUCT_ENABLED = True
+# Forbidden ancestry for Phase 20.3 release trees (checklist / ADR-025).
+FORBIDDEN_RELEASE_ANCESTRY_SEGMENTS = (
+    AUTHORIZED_CANDIDATE_SEGMENT,
+    AUTHORIZED_READINESS_SEGMENT,
+    "LanguageGuard-Recovery",
+    "langstudyguard-rc",
+)
 
 
 def _env_flag(name: str) -> bool:
@@ -79,9 +87,13 @@ def _activation_lstat(path: str):
     return fn(path)
 
 
-def _activation_realpath(path: str) -> str:
-    fn = _ACTIVATION_REALPATH or os.path.realpath
-    return fn(path)
+def _activation_realpath(path: str, *, strict: bool = True) -> str:
+    """Resolve path. Existing paths/parents use strict OS resolution by default."""
+    if _ACTIVATION_REALPATH is not None:
+        return _ACTIVATION_REALPATH(path)
+    if strict:
+        return os.path.realpath(path, strict=True)
+    return os.path.realpath(path)
 
 
 def _activation_islink(path: str) -> bool:
@@ -174,11 +186,15 @@ def resolve_activation_path(
                     parent = os.path.dirname(current.rstrip("\\/"))
                     if parent and parent != current:
                         try:
-                            parent_resolved = _activation_realpath(parent)
+                            parent_resolved = _activation_realpath(parent, strict=True)
                         except OSError as error:
                             return False, f"parent realpath failed: {error}"
                         if not parent_resolved:
                             return False, "parent path resolution failed"
+                        try:
+                            _activation_lstat(parent_resolved)
+                        except OSError as error:
+                            return False, f"parent inspection failed: {error}"
                         problem = _inspect_path_component(
                             parent_resolved, require_directory=True
                         )
@@ -200,7 +216,7 @@ def resolve_activation_path(
         if missing_final:
             return True, absolute
         try:
-            resolved = _activation_realpath(absolute)
+            resolved = _activation_realpath(absolute, strict=True)
         except OSError as error:
             return False, f"realpath failed: {error}"
         if not resolved:
@@ -217,6 +233,20 @@ def resolve_activation_path(
         return True, resolved
     except OSError as error:
         return False, f"path component inspection failed: {error}"
+
+
+def refuse_forbidden_release_ancestry(path: str) -> Optional[str]:
+    """Refuse release trees under retired/protected ancestry segments."""
+    raw = str(path or "").strip()
+    if not raw:
+        return "empty activation path"
+    parts = [part for part in raw.replace("/", os.sep).split(os.sep) if part]
+    lowered = [part.lower() for part in parts]
+    for segment in FORBIDDEN_RELEASE_ANCESTRY_SEGMENTS:
+        needle = segment.lower()
+        if any(part == needle for part in lowered):
+            return f"refused forbidden release ancestry segment {segment!r}: {raw}"
+    return None
 
 def production_rc_markers_present(*, frozen: Optional[bool] = None) -> bool:
     """Raw RC smoke claims (env/argv/exe) — independent of identity.rc_smoke overlay."""
@@ -236,7 +266,9 @@ def independent_release_rc_anchor(*, frozen: Optional[bool] = None) -> tuple[boo
     """Independent Phase 20.3 RC base anchor (not derived from LG_DATA_DIR alone).
 
     Frozen layout (portable): ``<20d3-release>/dist/<langstudyguard-rc*.exe>``.
-    The anchor is the parent of ``dist``. ``LG_AUTHORIZED_RC_ROOT`` must match.
+    Validates the complete executable path (existing regular file), ``dist``, and
+    release-base ancestors. Anchor is derived only after that layout validates.
+    ``LG_AUTHORIZED_RC_ROOT`` must match.
 
     Non-frozen synthetic tests may set ``LG_TEST_RC_ANCHOR``; that seam is
     ignored for frozen activation. Two freely rewritten env vars alone never
@@ -249,7 +281,15 @@ def independent_release_rc_anchor(*, frozen: Optional[bool] = None) -> tuple[boo
             exe = os.path.abspath(sys.executable)
         except OSError as error:
             return False, f"frozen RC executable path unavailable: {error}"
-        dist_dir = os.path.dirname(exe)
+        # Full EXE path first — missing EXE / redirected dist must refuse here.
+        ok_exe, exe_resolved = resolve_activation_path(
+            exe, allow_missing_final=False, require_directory=False
+        )
+        if not ok_exe:
+            return False, f"frozen RC executable invalid: {exe_resolved}"
+        if not os.path.isfile(exe_resolved):
+            return False, f"frozen RC executable is not a regular file: {exe_resolved}"
+        dist_dir = os.path.dirname(exe_resolved)
         if os.path.normcase(os.path.basename(dist_dir)) != os.path.normcase(
             RELEASE_RC_DIST_DIR
         ):
@@ -257,7 +297,12 @@ def independent_release_rc_anchor(*, frozen: Optional[bool] = None) -> tuple[boo
                 "frozen RC executable must live under "
                 f".../{AUTHORIZED_RELEASE_SEGMENT}/{RELEASE_RC_DIST_DIR}/"
             )
-        candidate = os.path.dirname(dist_dir)
+        ok_dist, dist_resolved = resolve_activation_path(
+            dist_dir, allow_missing_final=False, require_directory=True
+        )
+        if not ok_dist:
+            return False, f"frozen RC dist directory invalid: {dist_resolved}"
+        candidate = os.path.dirname(dist_resolved)
         ok, resolved = resolve_activation_path(candidate, allow_missing_final=False)
         if not ok:
             return False, f"independent RC anchor invalid: {resolved}"
@@ -267,6 +312,9 @@ def independent_release_rc_anchor(*, frozen: Optional[bool] = None) -> tuple[boo
                 f"independent RC anchor basename must be {AUTHORIZED_RELEASE_SEGMENT!r} "
                 f"(got {base_name!r}): {resolved}"
             )
+        forbidden = refuse_forbidden_release_ancestry(resolved)
+        if forbidden:
+            return False, forbidden
         return True, resolved
 
     raw = (os.environ.get(ENV_TEST_RC_ANCHOR) or "").strip()
@@ -284,6 +332,9 @@ def independent_release_rc_anchor(*, frozen: Optional[bool] = None) -> tuple[boo
             f"LG_TEST_RC_ANCHOR basename must be {AUTHORIZED_RELEASE_SEGMENT!r} "
             f"(got {base_name!r}): {resolved}"
         )
+    forbidden = refuse_forbidden_release_ancestry(resolved)
+    if forbidden:
+        return False, forbidden
     return True, resolved
 
 
@@ -292,6 +343,9 @@ def authorized_release_rc_base(*, frozen: Optional[bool] = None) -> tuple[bool, 
     ok_anchor, anchor = independent_release_rc_anchor(frozen=frozen)
     if not ok_anchor:
         return False, anchor
+    forbidden = refuse_forbidden_release_ancestry(anchor)
+    if forbidden:
+        return False, forbidden
     raw = (os.environ.get(ENV_AUTHORIZED_RC_ROOT) or "").strip()
     if not raw:
         return False, (
@@ -301,6 +355,9 @@ def authorized_release_rc_base(*, frozen: Optional[bool] = None) -> tuple[bool, 
     ok_env, env_base = resolve_activation_path(raw, allow_missing_final=False)
     if not ok_env:
         return False, f"LG_AUTHORIZED_RC_ROOT invalid: {env_base}"
+    forbidden_env = refuse_forbidden_release_ancestry(env_base)
+    if forbidden_env:
+        return False, forbidden_env
     if not _path_equal(env_base, anchor):
         return False, (
             "LG_AUTHORIZED_RC_ROOT does not match the independent RC anchor "
@@ -308,7 +365,6 @@ def authorized_release_rc_base(*, frozen: Optional[bool] = None) -> tuple[bool, 
             "decoy tree cannot authorize activation."
         )
     return True, anchor
-
 
 def expected_release_rc_data_root(base: str) -> str:
     """Exact mode-specific data root under the authorized RC base."""
@@ -388,6 +444,9 @@ def validate_release_rc_data_root(path: str = None) -> tuple[bool, str]:
     ok_base, base = authorized_release_rc_base()
     if not ok_base:
         return False, base
+    forbidden_base = refuse_forbidden_release_ancestry(base)
+    if forbidden_base:
+        return False, forbidden_base
     expected = expected_release_rc_data_root(base)
     ok_expected, expected_resolved = resolve_activation_path(
         expected, allow_missing_final=True
@@ -397,6 +456,9 @@ def validate_release_rc_data_root(path: str = None) -> tuple[bool, str]:
     ok_path, resolved = resolve_activation_path(root, allow_missing_final=True)
     if not ok_path:
         return False, resolved
+    forbidden_data = refuse_forbidden_release_ancestry(resolved)
+    if forbidden_data:
+        return False, forbidden_data
     if not _path_equal(resolved, expected_resolved):
         mode = (
             "network-refused"

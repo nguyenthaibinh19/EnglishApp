@@ -3,6 +3,7 @@ REM Phase 20.3 — production-connected RC smoke (Owner authorization REQUIRED).
 REM Copy to a private local name, set credentials out-of-band, then run.
 REM Do NOT commit real tokens. Do NOT point LG_DATA_DIR at production AppData.
 REM Trust: frozen EXE under ROOT\dist is the independent RC anchor; LG_AUTHORIZED_RC_ROOT confirms it.
+REM Phase 20.3B R3: do NOT create data-connected here — app creates only after authorization.
 
 set "ROOT=D:\EnglishApp\.local\20d3-release"
 set "DATA=%ROOT%\data-connected"
@@ -14,13 +15,26 @@ if /I not "%ROOT_BASE%"=="20d3-release" (
   exit /b 1
 )
 
+if not exist "%ROOT%" (
+  echo Missing ROOT: %ROOT%
+  echo Do not create data-connected before the authorized EXE layout exists.
+  exit /b 1
+)
+
 if not exist "%EXE%" (
   echo Missing EXE: %EXE%
   echo Do not create data-connected before the authorized EXE layout exists.
   exit /b 1
 )
 
-if not exist "%DATA%" mkdir "%DATA%"
+for %%I in ("%EXE%") do set "EXE_DIR=%%~dpI"
+for %%I in ("%EXE_DIR%\.") do set "DIST_NAME=%%~nxI"
+if /I not "%DIST_NAME%"=="dist" (
+  echo Refused: EXE must live under ROOT\dist\
+  exit /b 1
+)
+
+REM No mkdir for DATA — application path creates after activation authorization.
 
 set "LG_AUTHORIZED_RC_ROOT=%ROOT%"
 set "LG_DATA_DIR=%DATA%"
@@ -30,10 +44,12 @@ set "LG_20D3_NETWORK_REFUSED="
 REM Owner supplies ACCOUNT credentials via the RC UI — do not embed tokens here.
 REM Connected RC is not a guest trial: successful login may auto-start account sync.
 REM Do not set LG_TEST_RC_ANCHOR for frozen launches.
+REM Conflicting synthetic readiness markers must not be set.
 
 echo === Owner-authorized production-connected RC smoke ===
 echo EXE: %EXE%
 echo Authorized RC root: %ROOT%
 echo Data: %DATA%
+echo NOTE: Data directory is not created by this launcher.
 echo Updater remains blocked under RC smoke. No Startup / ScreenGuard lock activation.
 start "" "%EXE%" --rc-smoke

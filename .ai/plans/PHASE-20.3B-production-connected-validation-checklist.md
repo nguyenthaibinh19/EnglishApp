@@ -1,121 +1,80 @@
 # Phase 20.3B — Production-connected validation and controlled upgrade
 
-Status: **ACTIVATION-SAFETY PREFLIGHT R2 READY FOR REVIEW** on `phase20.3b/production-connected-validation` (PR #46).
-Architect decision recorded: `APP_20D3B_ACTIVATION_PREFLIGHT_R1_CHANGES_REQUIRED` (accepted architecture preserved; R2 corrects implementation).
+Status: **ACTIVATION-SAFETY PREFLIGHT R3 READY FOR INDEPENDENT RE-VERIFICATION** (PR #46).
+Architect: `APP_20D3B_R2_INDEPENDENT_QA_ACCEPTED` + `APP_20D3B_ACTIVATION_PREFLIGHT_R3_REQUIRED`.
 Live production-connected execution remains **NOT STARTED** / Owner-gated.
 
-Predecessor: Phase 20.3A **CLOSED** (`APP_20D3A_ARCHITECT_ACCEPTED_CLOSED`, PR #45 merge `81b53d7b8d592fe8bdc418cfb9b444a4b230d273`).
-Genuine Leader handoff V1: **CLOSED** (`APP_GENUINE_LEADER_HANDOFF_V1_CLOSED`).
+Predecessor: Phase 20.3A **CLOSED**. Genuine Leader handoff V1: **CLOSED**.
 
-Public release remains **v1.5.0**. Proposed **v1.6.0** is merged unreleased. This checklist is **not** public-release authorization.
+Public release remains **v1.5.0**. Proposed **v1.6.0** is merged unreleased.
+
+## Reviewed revisions
+
+| Role | SHA |
+|------|-----|
+| Canonical main | `e6419d0a95875df3bf119a6076e954555cb4d8ee` |
+| R2 implementation | `b7a7c44f01efa9453899bbdf00ff0df7704a141f` |
+| Verified R2 tip | `4fabbfe170986e2e2099366a21a3ba48e11820b9` |
 
 ## Accepted architecture (do not redesign)
 
-| Decision | Meaning |
-|----------|---------|
-| B1 | Independent frozen EXE layout anchor + launcher `LG_AUTHORIZED_RC_ROOT` confirmation |
-| B2 | Exact mode-specific roots (`data` vs `data-connected`) |
-| F2 | No generic connected-RC fallback |
-| F4 | Preserve automatic account sync architecture (not executed in preflight) |
+Independent frozen EXE-layout anchor + matching launcher confirmation; exact mode roots (`data` / `data-connected`); local-candidate / isolated RC / network-refused RC / connected RC / genuine-production separation; event-first account Sync; local-only Practice/Sentence Skill; stable vocabulary identity / current SRS; existing install and ScreenGuard boundaries.
 
-## Activation prerequisite (blocking before live work)
+## Independent QA (Codex) — accepted as evidence, not milestone acceptance
 
-Before settings or stores open on any live activation path, startup must validate **exact resolved roots**:
+Evidence directory (preserved, unmodified): `D:\EnglishApp\qa-evidence\APP_20D3B_R2`
 
-| Role | Exact authorized root (confirm at runtime) |
-|------|---------------------------------------------|
-| Phase 20.3 RC independent anchor | Frozen EXE layout `…/20d3-release/dist/<langstudyguard-rc*.exe>` (portable). Non-frozen synthetic seam: `LG_TEST_RC_ANCHOR` only (ignored when frozen). |
-| Phase 20.3 RC launcher confirmation | `LG_AUTHORIZED_RC_ROOT` must **match** the independent anchor (not sole evidence). |
-| Phase 20.3 RC data (network-refused) | Exact `LG_DATA_DIR` = `<anchor>/data` |
-| Phase 20.3 RC data (connected) | Exact `LG_DATA_DIR` = `<anchor>/data-connected` |
-| Ordinary production AppData | Exact resolved `%APPDATA%\langstudyguard` when `authorize_genuine_production` succeeds |
+| Run | Result |
+|-----|--------|
+| 41 independent probes (R2 delivery) | 19 passed / 15 failed / 7 skipped / 0 errors |
+| Focused existing tests | 149 passed / 1 failed / 3 skipped |
 
-Do **not** rely only on directory-name segments or two freely rewritten env vars. Containment alone is insufficient — mode-specific exact equality is required. Cross-mode `data` ↔ `data-connected`, base, `dist`, and unrelated children are refused. Connected RC has **no** generic fallback.
+Confirmed defects D1–D8 drove R3. Probe assertions were **not** weakened.
 
-**Trust model / limitations:** Independent anchor comes from the verified frozen RC executable path. Owner launchers confirm with `LG_AUTHORIZED_RC_ROOT` and create mode data dirs only after EXE layout checks. Does **not** claim protection against an administrator or malicious process with full host control. No cryptographic signing; no hardcoded Owner workstation path in portable `app/` code.
+## R3 dispositions (D1–D8)
 
-**Preserve / never activate as production:**
+| ID | Severity | Disposition |
+|----|----------|-------------|
+| D1 | P1 | Bounded no-follow recursive legacy migration; nested junction skip; incomplete when unsafe skipped |
+| D2 | P1 | Full frozen EXE + dist + ancestry validation before deriving anchor |
+| D3 | P1 | Forbidden ancestry (`20d1-candidate`, `20d2-readiness`, `LanguageGuard-Recovery`, `langstudyguard-rc`) on anchor/data |
+| — | — | Strict `os.path.realpath(..., strict=True)` for existing paths/parents; permission-denied OS bypass remains **UNVERIFIED** |
+| D4 | P1 | `config.raw_activation_claim_present()` independent of `learning_runtime`; claimed+policy failure refuses before settings |
+| D5 | P2 | B5 replaced with actual `main()` + real call-site sentinels |
+| D6 | P1 | Machine-readable `diagnostics_evidence.json` + nonzero `--check` refusal exit |
+| D7 | P1 | Launchers + smoke: **no** pre-auth mkdir; smoke validates full policy first |
+| D8 | P2 | Protected-path manifest with per-file hashes; incomplete ≠ unchanged |
 
-- `.local\20d1-candidate\`
-- `.local\20d2-readiness\`
-- Prior / retired RC AppData (`%APPDATA%\langstudyguard-rc`)
-- Recovery / incident roots (`LanguageGuard-Recovery` and aliases)
-- Unauthorized overlapping path aliases / symlink / junction / reparse redirects
+## Independent probe re-run (R3 corrected source)
 
-### Architect findings (preflight → R1 → R2)
+Harness: `D:\EnglishApp\qa-evidence\APP_20D3B_R3` (probes **byte-identical** to R2; source pin + `run_qa_r3.py` documented).
 
-| ID | Finding | Result |
-|----|---------|--------|
-| F1 | Path-segment-only RC auth | Partial after V1; **B1** requires independent EXE-layout anchor + matching env confirmation. |
-| F2 | Connected RC generic fallback | **Accepted** at source-review (kept). |
-| F3 | Genuine production unrestricted roots | Partial; **B3** validates destination before legacy migration. |
-| F4 | Auto account sync after login | **Accepted** documentation (behavior preserved; not executed). |
-| B1 | Independent trusted RC root anchor | **Accepted architecture** (R1). |
-| B2 | Mode-specific exact data roots | **Accepted architecture** (R1). |
-| B3 / B3.1 | Validate before migration | R1 destination validation preserved; **R2:** full `authorize_genuine_production` before migration/settings; refused mode skips both; import-time `SETTINGS_FILE` cannot bypass. |
-| B4 / B4.1 | Strict activation path resolution | R1 soft gaps; **R2:** `lstat` authoritative (dangling link inspected); parent strict realpath for missing leaf; seams for inspection/realpath failures; no redirected-path equality authorization. |
-| B5 | Startup refusal unification | **R2:** `production_rc_isolation_error` / `startup_activation_refusal` enforce conflicts, network-refused-outside-RC, invalid identity, missing anchor, helper exceptions. |
+**Result: 34 passed / 7 skipped / 0 failed / 0 errors**
 
-### Corrected implementation vs unverified frozen behavior
+Skips: actual OS symlink privilege unavailable (file/dir); exclusive-handle strict realpath case; platform limits. Actual Windows **junctions** exercised and passing (including D1 nested junction).
 
-- **Corrected (synthetic):** dangling-link control flow, complete production authorization order, unified startup refusal, frozen EXE-layout unit tests, smoke success classification, launcher mkdir ordering.
-- **UNVERIFIED on this host without SeCreateSymbolicLink:** real Windows dangling directory symlink / file symlink creation (injected seams covered; see R2 pytest skips).
-- **Still required before connected activation:** actual frozen RC build + Owner-authorized isolated smoke evidence (distinct from historical 20.3A JSON). Do not replace Phase 20.3A accepted EXE.
+Evidence classes: actual Windows filesystem (junctions); injected seams; mocked subprocess; synthetic frozen metadata. **Actual frozen executable behavior: not yet verified.**
 
-### Startup validation order
+## Deferred Gate 3
 
-1. Module import / identity resolution (fail closed on identity errors; `SETTINGS_FILE` empty on activation refusal).
-2. `config.reload()` — raw RC markers / candidate / isolated-RC / unified RC isolation errors set `_DATA_ROOT_ERROR` and clear tokens **before** `_read_settings()`.
-3. Genuine frozen production: full `authorize_genuine_production` **before** DutchGuard migration / mkdir.
-4. `main()` — `startup_activation_refusal` / isolation checks **before** `install.prepare()`, UI, sync, or network.
+`APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED` — Codex found `ModuleNotFoundError: text_utils` in v1.5.0 reader path after archive-context fix. Not established as R2 activation regression. **Do not expand R3 into upgrade implementation.**
 
-## Checklist (Owner-gated)
+## Regression (R3 developer environment)
 
-### 1. Preflight
+- Adjacent activation/staging/install/env: **passed**
+- Full suite: **1198 passed / 26 skipped / 9 failed / 0 errors** (Tcl errors cleared in this env; remaining 9 are locale/UI/`sentence_window` — not fixed in R3)
+- R2 baseline retained for comparison: 1185 / 26 / 9 / 11
 
-- [x] Activation-safety brief authorized local exact-root work (this branch)
-- [x] Verified remote main baseline `e6419d0a95875df3bf119a6076e954555cb4d8ee`
-- [x] Exact RC / production root policy implemented + synthetic tests
-- [x] R2 B4.1 / B3.1 / B5 / frozen-anchor / smoke-tool corrections
-- [ ] New Owner/Architect brief explicitly authorizes **production-connected** RC smoke and/or controlled upgrade
-- [ ] Protected-path before snapshot on the Owner machine (production AppData, installed EXE, Startup)
+## Checklist gates
 
-### 2. Production-connected RC validation (future brief)
-
-- [ ] Launch via Owner-authorized connected procedure (`tools/launch_20d3_production_connected_rc.bat.example` → private launcher with `LG_AUTHORIZED_RC_ROOT`)
-- [ ] Dedicated test account; authentication only when explicitly authorized
-- [ ] Explicitly distinguish authorized server **reads** vs **writes** after login (F4)
-- [ ] Existing vocabulary sync behavior preserved (no practice/sentence sync payloads)
-- [ ] ScreenGuard lock / emergency enrollment / production updater / Startup registration remain off for RC
-- [ ] Adaptive Vocabulary remains finite and Owner-acceptable under connected isolation
-
-### 3. Controlled upgrade / rollback acceptance (prepare — do not run yet)
-
-Synthetic probe reference: `app/upgrade_v150_v160.py` (fixtures only; no production AppData).
-
-Before any Owner-authorized upgrade gate, record:
-
-- [ ] Backup scope and integrity verification (production AppData)
-- [ ] Guest and account separation preserved
-- [ ] Vocabulary UUID preservation
-- [ ] Vocabulary, Progress/SRS, AttemptHistory, and account outbox preservation
-- [ ] Preferences and language settings preservation
-- [ ] Idempotent migration
-- [ ] SQLite integrity and compatibility
-- [ ] v1.5.0 rollback-reader compatibility (`V150_TAG` / `154bf03c…` readers)
-- [ ] Treatment of new practice / sentence local files during rollback (`practice_records.db`, `sentence_skill_records.db` — local-only; ignorable by v1.5.0 readers)
-- [ ] Explicit distinction: **local file rollback ≠ remote server write rollback**
-
-Do **not** claim reverting local files rolls back remote sync events.
-
-### 4. After validation (still separately gated)
-
-- [ ] Public release brief (if seeking release)
-- [ ] Installed EXE / Startup replacement only under explicit Owner authorization
+- [x] Independent QA report accepted
+- [x] R3 D1–D8 corrections + original probe re-run
+- [ ] Independent Codex re-verification of R3
+- [ ] Architect preflight acceptance
+- [ ] Owner brief for production-connected RC / upgrade
+- [ ] Actual frozen RC build + isolated smoke (distinct evidence; preserve 20.3A binaries)
 
 ## STOP
 
-- No live backend/credentials/learner data without the authorizing connected brief.
-- No VPS operations, force-push, or AI Memory engine/permission changes from this checklist alone.
-- Merge of 20.3A / Leader handoff closeout does **not** satisfy connected validation.
-- This preflight does **not** authorize merge to main or production-connected execution.
+No merge; no production-connected launch; no real learner AppData; no Brain engine changes from this checklist alone.
+Independent re-verification remains required before preflight acceptance.

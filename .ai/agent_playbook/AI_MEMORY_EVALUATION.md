@@ -291,3 +291,12 @@ Genuine continuity evaluation is **accepted**. Further technical review effectiv
 - Accepted architecture (B1/B2/F2/F4) preserved; no Adaptive/SRS/sync redesign.
 - No measured token savings claimed. No Brain engine/permission changes. No separate Memory phase started.
 - Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` preserved.
+
+### Phase 20.3B activation-safety R3 / independent QA continuity observation
+
+- Architect: `APP_20D3B_R2_INDEPENDENT_QA_ACCEPTED` + `APP_20D3B_ACTIVATION_PREFLIGHT_R3_REQUIRED` on verified tip `4fabbfe…` / implementation `b7a7c44…`.
+- Real-task Leader/Developer/QA loop: Codex independent probes (15 failed safety assertions) drove D1–D8 corrections; original probe file kept byte-identical; R3 harness only adapted source pinning.
+- R3 independent re-run (developer): 34 passed / 7 skipped / 0 failed. Junctions verified; symlink privilege UNVERIFIED; actual frozen EXE UNVERIFIED.
+- Deferred Gate 3 finding preserved: `APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED`.
+- QA agreement is **not** proof of Personal AI Brain token savings or engine effectiveness.
+- No Brain engine/permission changes. Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` preserved.

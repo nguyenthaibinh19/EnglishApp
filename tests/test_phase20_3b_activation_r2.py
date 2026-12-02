@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -526,90 +527,111 @@ def test_b5_authorization_helper_exception_refuses(monkeypatch, tmp_path):
     )
 
 
-def test_b5_startup_boundary_sentinels_for_refused_mode(monkeypatch, tmp_path):
-    """Fail-if-called sentinels for settings/migration/store/network/updater/startup."""
+def test_b5_actual_main_sentinels_on_conflicting_claim(monkeypatch, tmp_path):
+    """Real main() + real call sites; nonexistent APIs must fail setup (raising=True)."""
+    import types
+    from unittest.mock import MagicMock
+
+    import account_client
+    import account_sync_bootstrap
+    import emergency_enroll
+    import install
+    import language_setup
+    import main as main_mod
+    import practice_store
+    import sentence_skill_store
+    import setup_wizard
+    import study_data
+    import ui_common
+    import updater
+
     _clear_activation_env(monkeypatch)
     base = _release_base(tmp_path)
+    (base / "dist").mkdir(parents=True, exist_ok=True)
+    exe = base / "dist" / "langstudyguard-rc.exe"
+    exe.write_bytes(b"MZ")
     data = base / "data"
     data.mkdir()
     monkeypatch.setenv("LG_TEST_RC_ANCHOR", str(base))
     monkeypatch.setenv("LG_AUTHORIZED_RC_ROOT", str(base))
     monkeypatch.setenv("LG_DATA_DIR", str(data))
     monkeypatch.setenv("LG_RC_SMOKE", "1")
+    monkeypatch.setenv("LG_20D3_NETWORK_REFUSED", "1")
     monkeypatch.setenv("LG_PRODUCTION_ADAPTIVE_READY", "1")
-    monkeypatch.setattr(config, "is_frozen", lambda: True)
     monkeypatch.setattr(config, "environment_identity", lambda: _rc_identity())
     app_environment.reset_identity_cache()
 
-    hits = []
+    home = types.ModuleType("home_app")
+    home.FreeHome = MagicMock(name="FreeHome")
+    monkeypatch.setitem(sys.modules, "home_app", home)
 
-    def fail(name):
+    hits = []
+    dialogs = []
+
+    def bomb(name):
         def _(*a, **k):
             hits.append(name)
-            raise AssertionError(f"{name} must not run")
+            raise AssertionError(f"FORBIDDEN_STARTUP_CALL:{name}")
 
         return _
 
-    monkeypatch.setattr(config, "_migrate_user_data", fail("migration"))
-    monkeypatch.setattr(config, "_read_settings", fail("settings_access"))
+    for mod, name in (
+        (config, "_migrate_user_data"),
+        (config, "_read_settings"),
+        (install, "prepare"),
+        (install, "register_startup"),
+        (account_client, "session_still_valid"),
+        (account_sync_bootstrap, "maybe_start_account_sync"),
+        (updater, "updates_allowed"),
+        (updater, "prompt_if_needed"),
+        (emergency_enroll, "offer"),
+        (ui_common, "ScreenGuard"),
+        (study_data, "open_study_data"),
+        (practice_store, "open_guest_store"),
+        (practice_store, "open_account_store"),
+        (sentence_skill_store, "open_guest_sentence_skill_store"),
+        (sentence_skill_store, "open_account_sentence_skill_store"),
+        (setup_wizard, "run"),
+        (language_setup, "run"),
+    ):
+        assert hasattr(mod, name), f"missing real API {mod.__name__}.{name}"
+        monkeypatch.setattr(mod, name, bomb(f"{mod.__name__}.{name}"))
+    home.FreeHome = bomb("home_app.FreeHome")
+    monkeypatch.setattr(main_mod.tk, "Tk", lambda: MagicMock())
+    monkeypatch.setattr(main_mod.messagebox, "showerror", lambda *a, **k: dialogs.append(a))
+    monkeypatch.setattr(config, "_DATA_ROOT_ERROR", "")
 
-    import install
-
-    monkeypatch.setattr(install, "prepare", fail("installation_preparation"))
-
-    try:
-        import practice_store
-
-        monkeypatch.setattr(
-            practice_store, "open_store", fail("store_creation"), raising=False
-        )
-    except Exception:
-        pass
-
-    try:
-        import account_client
-
-        monkeypatch.setattr(
-            account_client, "session_still_valid", fail("account_authentication"), raising=False
-        )
-    except Exception:
-        pass
-
-    try:
-        import account_sync_bootstrap
-
-        monkeypatch.setattr(
-            account_sync_bootstrap,
-            "bootstrap_account_sync",
-            fail("account_sync"),
-            raising=False,
-        )
-    except Exception:
-        pass
-
-    try:
-        import updater
-
-        monkeypatch.setattr(updater, "check_for_updates", fail("updater"), raising=False)
-    except Exception:
-        pass
-
-    # Startup registration / emergency enrollment / ScreenGuard
-    try:
-        import screen_lock
-
-        monkeypatch.setattr(
-            screen_lock, "enroll_emergency", fail("emergency_enrollment"), raising=False
-        )
-    except Exception:
-        pass
-
-    refusal = lr.startup_activation_refusal()
-    assert refusal
     config.reload()
     assert config.data_root_error()
-    # Ordinary startup must not proceed past refusal — sentinels untouched.
+    assert "config._read_settings" not in hits
+    assert main_mod.main() is None
+    assert dialogs
     assert hits == []
+
+
+def test_d1_nested_junction_must_not_copy_external(tmp_path):
+    old = tmp_path / "legacy"
+    new = tmp_path / "canonical"
+    (old / "nested").mkdir(parents=True)
+    (old / "nested" / "safe").write_text("safe", encoding="utf-8")
+    external = tmp_path / "external"
+    external.mkdir()
+    sentinel = external / "sentinel.txt"
+    sentinel.write_text("EXTERNAL_QA_SENTINEL", encoding="utf-8")
+    redirect = old / "nested" / "redirect"
+    created = subprocess.run(
+        ["cmd.exe", "/d", "/c", "mklink", "/J", str(redirect), str(external)],
+        capture_output=True,
+        text=True,
+    )
+    if created.returncode != 0:
+        pytest.skip("junction unavailable: " + created.stderr + created.stdout)
+    status = config._migrate_user_data(str(old), str(new))
+    assert (new / "nested" / "safe").read_text(encoding="utf-8") == "safe"
+    assert not (new / "nested" / "redirect" / "sentinel.txt").exists()
+    assert sentinel.read_text(encoding="utf-8") == "EXTERNAL_QA_SENTINEL"
+    assert status["skipped_unsafe"]
+    assert status["complete"] is False
 
 
 def _load_smoke_module():
@@ -733,8 +755,10 @@ def test_smoke_classify_protected_mismatch_not_success():
     out = smoke.classify_smoke_success(
         check_ok=True,
         protected_unchanged=False,
+        protected_complete=True,
         activation_refusal=False,
         still_running=True,
+        diagnostics_evidence_ok=True,
     )
     assert out["successful_diagnostics"] is False
     assert out["successful_initialization_claimed"] is False
@@ -743,10 +767,12 @@ def test_smoke_classify_protected_mismatch_not_success():
 def test_smoke_classify_activation_refusal_not_success():
     smoke = _load_smoke_module()
     out = smoke.classify_smoke_success(
-        check_ok=False,
+        check_ok=True,
         protected_unchanged=True,
+        protected_complete=True,
         activation_refusal=True,
         still_running=True,
+        diagnostics_evidence_ok=False,
     )
     assert out["successful_diagnostics"] is False
 
@@ -756,11 +782,26 @@ def test_smoke_classify_process_alive_alone_not_initialization():
     out = smoke.classify_smoke_success(
         check_ok=True,
         protected_unchanged=True,
+        protected_complete=True,
         activation_refusal=False,
         still_running=True,
+        diagnostics_evidence_ok=True,
     )
     assert out["successful_diagnostics"] is True
     assert out["successful_initialization_claimed"] is False
+
+
+def test_smoke_classify_missing_diagnostics_evidence_not_success():
+    smoke = _load_smoke_module()
+    out = smoke.classify_smoke_success(
+        check_ok=True,
+        protected_unchanged=True,
+        protected_complete=True,
+        activation_refusal=False,
+        still_running=True,
+        diagnostics_evidence_ok=False,
+    )
+    assert out["successful_diagnostics"] is False
 
 
 def test_smoke_layout_validation_before_mkdir(tmp_path):
