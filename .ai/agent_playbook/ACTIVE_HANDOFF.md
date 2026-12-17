@@ -8,6 +8,7 @@ Rolling HOT coordination for continuous Leader recovery. Product position: [curr
 - **Active branch:** `phase20.3b/production-connected-validation` (PR [#46](https://github.com/nguyenthaibinh19/EnglishApp/pull/46))
 - **Verified R3 tip (R4 base):** `b073bdf621508461bc032df6d024f913ce38cc73`
 - **R3 implementation SHA:** `5c90c955f8e778e3fe5e07dbfef50c93bdc9f539`
+- **R4 implementation SHA:** `cd490bce3c2dbcb1774677e7df43c217016e445a`
 - **Canonical ≠ Memory tip:** Personal AI Brain is orientation only. Layer 4 may remain stale (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`).
 
 ## 2. Active task and scope

@@ -15,6 +15,7 @@ Public release remains **v1.5.0**. Proposed **v1.6.0** is merged unreleased.
 | Canonical main | `e6419d0a95875df3bf119a6076e954555cb4d8ee` |
 | R3 implementation | `5c90c955f8e778e3fe5e07dbfef50c93bdc9f539` |
 | Verified R3 tip (R4 base) | `b073bdf621508461bc032df6d024f913ce38cc73` |
+| R4 implementation | `cd490bce3c2dbcb1774677e7df43c217016e445a` |
 
 ## Accepted architecture (do not redesign)
 
