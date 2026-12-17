@@ -6,27 +6,27 @@ Rolling HOT coordination for continuous Leader recovery. Product position: [curr
 
 - **Canonical main (verified):** `e6419d0a95875df3bf119a6076e954555cb4d8ee`
 - **Active branch:** `phase20.3b/production-connected-validation` (PR [#46](https://github.com/nguyenthaibinh19/EnglishApp/pull/46))
-- **Verified R2 tip:** `4fabbfe170986e2e2099366a21a3ba48e11820b9`
-- **R2 implementation SHA:** `b7a7c44f01efa9453899bbdf00ff0df7704a141f`
-- **R3 tip:** `5c90c955f8e778e3fe5e07dbfef50c93bdc9f539`
+- **Verified R3 tip (R4 base):** `b073bdf621508461bc032df6d024f913ce38cc73`
+- **R3 implementation SHA:** `5c90c955f8e778e3fe5e07dbfef50c93bdc9f539`
 - **Canonical ≠ Memory tip:** Personal AI Brain is orientation only. Layer 4 may remain stale (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`).
 
 ## 2. Active task and scope
 
-- **Task:** Phase 20.3B activation-safety preflight **R3** (D1–D8 independent-QA-driven corrections). Delivery: `APP_20D3B_ACTIVATION_PREFLIGHT_R3_READY_FOR_INDEPENDENT_REVERIFICATION`.
-- **Architect decisions:** `APP_20D3B_R2_INDEPENDENT_QA_ACCEPTED`; `APP_20D3B_ACTIVATION_PREFLIGHT_R3_REQUIRED`.
-- **Exact scope:** D1–D8 implementation + synthetic/independent-probe evidence only. No merge, connected smoke, real auth/sync, upgrade, or EXE replace.
+- **Task:** Phase 20.3B activation-safety preflight **R4** (A–D contract completion from independent R3). Delivery: `APP_20D3B_ACTIVATION_PREFLIGHT_R4_READY_FOR_INDEPENDENT_REVERIFICATION`.
+- **Architect decisions:** `APP_20D3B_R3_INDEPENDENT_REVERIFICATION_ACCEPTED`; `APP_20D3B_ACTIVATION_PREFLIGHT_R4_REQUIRED`.
+- **Exact scope:** A–D implementation + synthetic/independent-probe evidence only. No merge, connected smoke, real auth/sync, upgrade, or EXE replace.
 - **Product gate:** 20.3A CLOSED; Genuine Leader handoff V1 CLOSED; 20.3B connected validation **NOT STARTED**.
 
 ## 3. Latest Leader / Owner decisions
 
-- Independent Codex QA accepted as evidence (not milestone acceptance).
+- Independent Codex R3 re-verification accepted as QA evidence (not milestone acceptance).
+- D2–D5 accepted within executed R3 scope; R4 does not reopen them except to prevent regression.
 - Accepted architecture preserved (independent frozen anchor, exact mode roots, F2/F4, Sync event-first).
-- Deferred: `APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED` (Gate 3; not an R2 activation regression).
+- Deferred: `APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED` (Gate 3; not an R4 activation regression).
 
 ## 4. Pending corrections / review
 
-- Independent Codex **re-verification** of R3 against original 41 probes.
+- Independent re-verification of R4 against the established 62-probe acceptance contract.
 - Architect acceptance only after independent re-verification.
 - Connected smoke / controlled upgrade remain Owner-gated afterward.
 
@@ -41,24 +41,25 @@ Rolling HOT coordination for continuous Leader recovery. Product position: [curr
 
 ## 6. Local / uncommitted work
 
-- Report `git status` if dirty after R3 push.
+- Report `git status` if dirty after R4 push.
 
 ## 7. Evidence
 
 - Checklist: [PHASE-20.3B-production-connected-validation-checklist.md](../plans/PHASE-20.3B-production-connected-validation-checklist.md)
-- Original R2 QA (preserved): `D:\EnglishApp\qa-evidence\APP_20D3B_R2`
-- R3 runner (harness-only; probes byte-identical): `D:\EnglishApp\qa-evidence\APP_20D3B_R3`
-- Independent R3 probe result: **34 passed / 7 skipped / 0 failed**
+- Original R2 / R3 / R3_INDEPENDENT QA (preserved): under `D:\EnglishApp\qa-evidence\`
+- R4 harness: `D:\EnglishApp\qa-evidence\APP_20D3B_R4`
+- Probe hashes: original41 `e668a6a7…`; completion21 `da1e6813…`
+- Combined acceptance: **55 passed / 0 failed / 7 skipped**
 - PR: https://github.com/nguyenthaibinh19/EnglishApp/pull/46
 
 ## 8. Authorized / unauthorized
 
-**Authorized now:** Independent Codex re-verification of R3; then Architect acceptance.
+**Authorized now:** Independent re-verification of R4; then Architect acceptance.
 **Unauthorized:** Merge; production-connected execution; real learner AppData; Brain engine changes; inventing decisions.
 
 ## 9. Next permitted action / STOP
 
-1. Independent Codex re-verifies R3 against original probes.
+1. Independent agent re-verifies R4 against original41 + completion21 (62-probe contract).
 2. Architect accepts or requires further correction.
 3. Connected smoke / upgrade only under a **new** Owner/Architect brief.
 

@@ -300,3 +300,12 @@ Genuine continuity evaluation is **accepted**. Further technical review effectiv
 - Deferred Gate 3 finding preserved: `APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED`.
 - QA agreement is **not** proof of Personal AI Brain token savings or engine effectiveness.
 - No Brain engine/permission changes. Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` preserved.
+
+### Phase 20.3B activation-safety R4 contract completion observation
+
+- Architect: `APP_20D3B_R3_INDEPENDENT_REVERIFICATION_ACCEPTED` + `APP_20D3B_ACTIVATION_PREFLIGHT_R4_REQUIRED` on verified tip `b073bdf…` / R3 implementation `5c90c95…`.
+- Independent R3 results accepted as QA evidence: original41 34/0/7; completion21 9/12/0; findings A–D required.
+- R4 corrections: diagnostics identity validator (A); TEMP-only refusal evidence (B); no-follow incomplete snapshot (C); incomplete-migration caller propagation (D).
+- Both probe hashes preserved; R4 harness separate. Combined acceptance (developer): **55 passed / 0 failed / 7 skipped**.
+- Deferred Gate 3 reader finding preserved. Actual frozen / production-connected: **NOT STARTED**.
+- No Brain engine/permission changes. Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` preserved.

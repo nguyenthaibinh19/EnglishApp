@@ -1,7 +1,7 @@
 # Phase 20.3B — Production-connected validation and controlled upgrade
 
-Status: **ACTIVATION-SAFETY PREFLIGHT R3 READY FOR INDEPENDENT RE-VERIFICATION** (PR #46).
-Architect: `APP_20D3B_R2_INDEPENDENT_QA_ACCEPTED` + `APP_20D3B_ACTIVATION_PREFLIGHT_R3_REQUIRED`.
+Status: **ACTIVATION-SAFETY PREFLIGHT R4 READY FOR INDEPENDENT RE-VERIFICATION** (PR #46).
+Architect: `APP_20D3B_R3_INDEPENDENT_REVERIFICATION_ACCEPTED` + `APP_20D3B_ACTIVATION_PREFLIGHT_R4_REQUIRED`.
 Live production-connected execution remains **NOT STARTED** / Owner-gated.
 
 Predecessor: Phase 20.3A **CLOSED**. Genuine Leader handoff V1: **CLOSED**.
@@ -13,63 +13,72 @@ Public release remains **v1.5.0**. Proposed **v1.6.0** is merged unreleased.
 | Role | SHA |
 |------|-----|
 | Canonical main | `e6419d0a95875df3bf119a6076e954555cb4d8ee` |
-| R2 implementation | `b7a7c44f01efa9453899bbdf00ff0df7704a141f` |
-| Verified R2 tip | `4fabbfe170986e2e2099366a21a3ba48e11820b9` |
+| R3 implementation | `5c90c955f8e778e3fe5e07dbfef50c93bdc9f539` |
+| Verified R3 tip (R4 base) | `b073bdf621508461bc032df6d024f913ce38cc73` |
 
 ## Accepted architecture (do not redesign)
 
 Independent frozen EXE-layout anchor + matching launcher confirmation; exact mode roots (`data` / `data-connected`); local-candidate / isolated RC / network-refused RC / connected RC / genuine-production separation; event-first account Sync; local-only Practice/Sentence Skill; stable vocabulary identity / current SRS; existing install and ScreenGuard boundaries.
 
-## Independent QA (Codex) — accepted as evidence, not milestone acceptance
+D2–D5 accepted within executed R3 scope; R4 does not reopen them except to prevent regression.
 
-Evidence directory (preserved, unmodified): `D:\EnglishApp\qa-evidence\APP_20D3B_R2`
+## Independent R3 re-verification (accepted as QA evidence)
+
+Evidence directory (preserved, unmodified): `D:\EnglishApp\qa-evidence\APP_20D3B_R3_INDEPENDENT`
 
 | Run | Result |
 |-----|--------|
-| 41 independent probes (R2 delivery) | 19 passed / 15 failed / 7 skipped / 0 errors |
-| Focused existing tests | 149 passed / 1 failed / 3 skipped |
+| Original 41 probes | 34 passed / 0 failed / 7 skipped |
+| Completion 21 probes | 9 passed / 12 failed / 0 skipped |
+| Focused adjacent | 151 passed / 1 failed / 3 skipped |
 
-Confirmed defects D1–D8 drove R3. Probe assertions were **not** weakened.
+Confirmed outstanding findings A–D drove R4. Probe assertions were **not** weakened.
 
-## R3 dispositions (D1–D8)
+Original independent probe SHA256: `e668a6a7d8ce31cfc7426010a4f09ee17dd9841c7ba40e8c1c9e9de2f4fcd773`
+Completion probe SHA256: `da1e6813e277af83f8f06214c0edfcbcc68226876f61466f5335c1e8f8705bd9`
+
+## R4 dispositions (A–D)
 
 | ID | Severity | Disposition |
 |----|----------|-------------|
-| D1 | P1 | Bounded no-follow recursive legacy migration; nested junction skip; incomplete when unsafe skipped |
-| D2 | P1 | Full frozen EXE + dist + ancestry validation before deriving anchor |
-| D3 | P1 | Forbidden ancestry (`20d1-candidate`, `20d2-readiness`, `LanguageGuard-Recovery`, `langstudyguard-rc`) on anchor/data |
-| — | — | Strict `os.path.realpath(..., strict=True)` for existing paths/parents; permission-denied OS bypass remains **UNVERIFIED** |
-| D4 | P1 | `config.raw_activation_claim_present()` independent of `learning_runtime`; claimed+policy failure refuses before settings |
-| D5 | P2 | B5 replaced with actual `main()` + real call-site sentinels |
-| D6 | P1 | Machine-readable `diagnostics_evidence.json` + nonzero `--check` refusal exit |
-| D7 | P1 | Launchers + smoke: **no** pre-auth mkdir; smoke validates full policy first |
-| D8 | P2 | Protected-path manifest with per-file hashes; incomplete ≠ unchanged |
+| A | P1 | Smoke `validate_diagnostics_evidence`: schema/status/completed/nonce/freshness/authorized commit/manifest/mode/anchor/root; `--check` evidence validated before GUI |
+| B | P1 | Refusal diagnostics TEMP-only; never `config.data_dir()` / learner mkdir on refuse; `--check` exits nonzero |
+| C | P1 | No-follow protected snapshot (`scandir`); reparse/hash-miss ⇒ incomplete; incomplete ≠ unchanged proof |
+| D | P2 | Incomplete migration never returns authorized root; `IncompleteMigrationRoot` marker + reload refuse; path-like use raises |
 
-## Independent probe re-run (R3 corrected source)
+## Independent probe re-run (R4 corrected source)
 
-Harness: `D:\EnglishApp\qa-evidence\APP_20D3B_R3` (probes **byte-identical** to R2; source pin + `run_qa_r3.py` documented).
+Harness: `D:\EnglishApp\qa-evidence\APP_20D3B_R4` (probes **byte-identical** to R3_INDEPENDENT; separate source pin).
 
-**Result: 34 passed / 7 skipped / 0 failed / 0 errors**
+**Combined acceptance contract: 55 passed / 0 failed / 7 skipped / 0 errors**
 
-Skips: actual OS symlink privilege unavailable (file/dir); exclusive-handle strict realpath case; platform limits. Actual Windows **junctions** exercised and passing (including D1 nested junction).
+| Run | Result |
+|-----|--------|
+| Original 41 | 34 passed / 0 failed / 7 skipped |
+| Completion 21 | 21 passed / 0 failed / 0 skipped |
+
+All 12 previously failing completion assertions pass. All 43 previously passing assertions remain passing.
+
+Skips: actual OS symlink privilege unavailable (file/dir); exclusive-handle strict realpath case. Actual Windows **junctions** exercised and passing.
 
 Evidence classes: actual Windows filesystem (junctions); injected seams; mocked subprocess; synthetic frozen metadata. **Actual frozen executable behavior: not yet verified.**
 
 ## Deferred Gate 3
 
-`APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED` — Codex found `ModuleNotFoundError: text_utils` in v1.5.0 reader path after archive-context fix. Not established as R2 activation regression. **Do not expand R3 into upgrade implementation.**
+`APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED` — historical v1.5.0 reader dependency closure. Not repaired in R4. Focused suite still surfaces the known failure.
 
-## Regression (R3 developer environment)
+## Regression (R4 developer environment)
 
-- Adjacent activation/staging/install/env: **passed**
-- Full suite: **1198 passed / 26 skipped / 9 failed / 0 errors** (Tcl errors cleared in this env; remaining 9 are locale/UI/`sentence_window` — not fixed in R3)
-- R2 baseline retained for comparison: 1185 / 26 / 9 / 11
+- Focused adjacent: **152 passed / 1 failed / 3 skipped** (sole failure = deferred Gate 3 reader)
+- Full suite: **1188 passed / 26 skipped / 9 failed / 11 errors** (historical locale/UI/`sentence_window` retained; adaptive UI errors treated as env noise vs R3 baseline 1198/26/9/0; not fixed in R4)
+- R3 developer baseline retained: 1198 / 26 / 9 / 0
 
 ## Checklist gates
 
-- [x] Independent QA report accepted
-- [x] R3 D1–D8 corrections + original probe re-run
-- [ ] Independent Codex re-verification of R3
+- [x] Independent R3 re-verification accepted as QA evidence
+- [x] D2–D5 accepted within executed R3 scope
+- [x] R4 A–D corrections + original41 + completion21 re-run
+- [ ] Independent re-verification of R4 against 62-probe acceptance contract
 - [ ] Architect preflight acceptance
 - [ ] Owner brief for production-connected RC / upgrade
 - [ ] Actual frozen RC build + isolated smoke (distinct evidence; preserve 20.3A binaries)

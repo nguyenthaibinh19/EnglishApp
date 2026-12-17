@@ -241,17 +241,89 @@ def data_dir() -> str:
                     raise app_environment.EnvironmentIdentityError(
                         f"legacy DutchGuard migration source refused: {legacy_detail}"
                     )
-                _migrate_user_data(legacy_detail, detail)
+                migrate_status = _migrate_user_data(legacy_detail, detail)
+                if migrate_status.get("refused") or not migrate_status.get(
+                    "complete", True
+                ):
+                    # Incomplete/refused migration is not silent success.
+                    # Never return the authorized production root. Direct callers
+                    # observe a non-root refuse marker; reload()/main refuse via
+                    # the existing EnvironmentIdentityError startup path.
+                    return _refuse_incomplete_migration_root(detail, migrate_status)
             return detail
         # RC / non-production frozen paths must never touch production AppData.
         if identity.rc_smoke or identity.is_non_production or identity.identity_error:
             return app_environment.assert_data_root_allowed(current, identity=identity)
-        return current    # Source development keeps repo-root data. Staging from source uses AppData.
+        return current
+    # Source development keeps repo-root data. Staging from source uses AppData.
     if identity.runtime_environment == app_environment.ENV_DEVELOPMENT:
         return BASE_DIR
     root = os.environ.get("APPDATA") or os.path.expanduser("~")
     current = os.path.join(root, identity.data_folder)
     return app_environment.assert_data_root_allowed(current, identity=identity)
+
+
+_INCOMPLETE_MIGRATION_PREFIX = "__LG_INCOMPLETE_MIGRATION_REFUSED__:"
+
+
+class IncompleteMigrationRoot:
+    """Non-authorized refuse marker. Never equals the production data root.
+
+    Direct callers observe ``result != authorized_root``. Path-like use
+    (makedirs/open via ``os.fspath``) fail-closes via EnvironmentIdentityError.
+    reload() maps this marker onto the existing startup-refusal path.
+    """
+
+    __slots__ = ("_message", "_marker")
+
+    def __init__(self, message: str, authorized_root: str = "") -> None:
+        self._message = str(message or "legacy DutchGuard migration incomplete")
+        marker = f"{_INCOMPLETE_MIGRATION_PREFIX}{self._message}"
+        if os.path.normcase(marker) == os.path.normcase(str(authorized_root or "")):
+            marker = marker + ":refused"
+        self._marker = marker
+
+    def __str__(self) -> str:
+        return self._marker
+
+    def __repr__(self) -> str:
+        return f"IncompleteMigrationRoot({self._message!r})"
+
+    def __eq__(self, other: object) -> bool:
+        # Never compare equal to an authorized filesystem root string.
+        if isinstance(other, IncompleteMigrationRoot):
+            return self._marker == other._marker
+        return False
+
+    def __hash__(self) -> int:
+        return hash(self._marker)
+
+    def __fspath__(self) -> str:
+        raise app_environment.EnvironmentIdentityError(self._message)
+
+
+def _refuse_incomplete_migration_root(
+    authorized_root: str, migrate_status: dict
+) -> IncompleteMigrationRoot:
+    """Observable incomplete-migration outcome that is never the authorized root."""
+    msg = (
+        "legacy DutchGuard migration incomplete; "
+        f"skipped_unsafe={migrate_status.get('skipped_unsafe')!r}; "
+        f"refused={migrate_status.get('refused')!r}"
+    )
+    return IncompleteMigrationRoot(msg, authorized_root=authorized_root)
+
+
+def incomplete_migration_refusal_message(path: object) -> str:
+    """Return the incomplete-migration diagnostic when ``path`` is a refuse marker."""
+    if isinstance(path, IncompleteMigrationRoot):
+        return path._message
+    raw = str(path or "")
+    if raw.startswith(_INCOMPLETE_MIGRATION_PREFIX):
+        return raw[len(_INCOMPLETE_MIGRATION_PREFIX) :] or (
+            "legacy DutchGuard migration incomplete"
+        )
+    return ""
 
 
 def install_dir() -> str:
@@ -847,7 +919,7 @@ def reload():
         or getattr(identity, "isolated_rc", False)
     ):
         try:
-            data_dir()
+            resolved_root = data_dir()
         except app_environment.EnvironmentIdentityError as error:
             _DATA_ROOT_ERROR = str(error)
             ACCOUNT_TOKEN = ""
@@ -860,6 +932,12 @@ def reload():
                 OPENAI_API_KEY = ""
                 return
             raise
+        migrate_refuse = incomplete_migration_refusal_message(resolved_root)
+        if migrate_refuse:
+            _DATA_ROOT_ERROR = migrate_refuse
+            ACCOUNT_TOKEN = ""
+            OPENAI_API_KEY = ""
+            return
     elif (
         identity.runtime_environment == app_environment.ENV_PRODUCTION
         and not identity.identity_error
@@ -868,9 +946,15 @@ def reload():
         and is_frozen()
     ):
         try:
-            data_dir()
+            resolved_root = data_dir()
         except app_environment.EnvironmentIdentityError as error:
             _DATA_ROOT_ERROR = str(error)
+            ACCOUNT_TOKEN = ""
+            OPENAI_API_KEY = ""
+            return
+        migrate_refuse = incomplete_migration_refusal_message(resolved_root)
+        if migrate_refuse:
+            _DATA_ROOT_ERROR = migrate_refuse
             ACCOUNT_TOKEN = ""
             OPENAI_API_KEY = ""
             return

@@ -41,24 +41,56 @@ def _diagnostics_nonce() -> str:
     return (os.environ.get("LG_DIAGNOSTICS_NONCE") or "").strip() or uuid.uuid4().hex
 
 
-def _write_diagnostics_evidence(payload: dict) -> str:
-    """Machine-readable diagnostics contract (no secrets / learner content)."""
-    try:
-        root = config.data_dir()
-    except Exception:
-        root = os.environ.get("TEMP") or os.environ.get("TMP") or "."
+def _path_looks_like_learner_or_protected_root(path: str) -> bool:
+    """True when a path must not receive refusal-diagnostic writes."""
+    raw = os.path.normcase(os.path.abspath(str(path or "")).rstrip("\\/"))
+    if not raw:
+        return True
+    parts = [part for part in raw.replace("/", os.sep).split(os.sep) if part]
+    protected = {
+        "langstudyguard",
+        "langstudyguard-rc",
+        "dutchguard",
+        "languageguard-recovery",
+        "20d3-release",
+        "20d2-readiness",
+        "20d1-candidate",
+    }
+    return any(part in protected for part in parts)
+
+
+def _refusal_diagnostics_destination() -> str:
+    """Safe TEMP-only channel for refusal evidence. Never uses config.data_dir()."""
+    for key in ("LG_DIAGNOSTICS_TEMP", "TEMP", "TMP"):
+        raw = (os.environ.get(key) or "").strip()
+        if not raw:
+            continue
+        try:
+            abs_root = os.path.abspath(raw)
+        except OSError:
+            continue
+        if _path_looks_like_learner_or_protected_root(abs_root):
+            continue
+        return abs_root
+    return ""
+
+
+def _write_diagnostics_to_root(root: str, payload: dict) -> str:
+    if not root:
+        return ""
     path = os.path.join(root, DIAGNOSTICS_EVIDENCE_BASENAME)
     try:
         os.makedirs(root, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        return path
     except OSError:
-        pass
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2, sort_keys=True)
-        handle.write("\n")
-    return path
+        return ""
 
 
 def write_diagnostics_success_evidence(*, lines: list[str]) -> str:
+    """Success diagnostics only — uses already-authorized runtime data_dir."""
     nonce = _diagnostics_nonce()
     identity = config.environment_identity()
     mode = "unknown"
@@ -95,10 +127,19 @@ def write_diagnostics_success_evidence(*, lines: list[str]) -> str:
         "diagnostics_completed": True,
         "line_count": len(lines),
     }
-    return _write_diagnostics_evidence(payload)
+    # Authorized success path only.
+    try:
+        root = config.data_dir()
+    except Exception:
+        root = _refusal_diagnostics_destination()
+    written = _write_diagnostics_to_root(root, payload)
+    if not written:
+        raise OSError("diagnostics evidence write failed")
+    return written
 
 
 def write_diagnostics_failure_evidence(*, reason: str) -> str:
+    """Refusal diagnostics — never calls config.data_dir() or creates learner roots."""
     nonce = _diagnostics_nonce()
     payload = {
         "schema": "langstudyguard.diagnostics_evidence.v1",
@@ -116,7 +157,10 @@ def write_diagnostics_failure_evidence(*, reason: str) -> str:
         payload["commit_sha"] = getattr(identity, "commit_sha", "")
     except Exception:
         pass
-    return _write_diagnostics_evidence(payload)
+    root = _refusal_diagnostics_destination()
+    if not root:
+        return ""
+    return _write_diagnostics_to_root(root, payload)
 
 
 class StudyMasterApp:
@@ -2222,19 +2266,27 @@ def run_diagnostics():
 
 
 def _stop_before_startup(message: str) -> None:
-    """Show refusal UI and exit nonzero for --check diagnostics."""
+    """Show refusal UI and exit nonzero for --check diagnostics.
+
+    Diagnostic write failure must not convert refusal into success. Never
+    creates learner-data roots for refusal evidence.
+    """
     import sys
 
-    root = tk.Tk()
-    root.withdraw()
-    messagebox.showerror(config.APP_NAME, message)
-    root.destroy()
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror(config.APP_NAME, message)
+        root.destroy()
+    except Exception:
+        pass
     try:
         write_diagnostics_failure_evidence(reason=message)
     except Exception:
         pass
     if "--check" in sys.argv:
         raise SystemExit(2)
+    return
 
 
 def main():

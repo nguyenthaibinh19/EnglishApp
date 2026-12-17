@@ -1,11 +1,10 @@
-"""Phase 20.3A/B network-refused production RC smoke tooling.
+"""Phase 20.3 network-refused production RC smoke tooling.
 
-Never touches installed v1.5.0 or production AppData. Phase 20.3B R3:
+Phase 20.3B R4:
+- Full diagnostics identity reconciliation (schema/nonce/freshness/revision/mode/roots).
+- No-follow protected-path manifest; hash failures ⇒ incomplete.
 - No data-directory creation before complete activation authorization.
-- Positive machine-readable diagnostics evidence required for success.
-- Activation refusal / stale / mismatched evidence cannot count as success.
-- Bounded protected-path manifest (hashes) for synthetic validation scope.
-Historical Phase 20.3A evidence JSON is preserved (distinct R2/R3 filenames).
+Historical Phase 20.3A/R2/R3 evidence filenames preserved (distinct R4 output).
 """
 
 from __future__ import annotations
@@ -26,13 +25,34 @@ sys.path.insert(0, str(ROOT / "app"))
 RC_ROOT = Path(r"D:\EnglishApp\.local\20d3-release")
 DATA = RC_ROOT / "data"
 EXE = RC_ROOT / "dist" / "langstudyguard-rc.exe"
-EVIDENCE = RC_ROOT / "network-refused-smoke-evidence-preflight-r3.json"
+EVIDENCE = RC_ROOT / "network-refused-smoke-evidence-preflight-r4.json"
 MANIFEST = RC_ROOT / "build_manifest.json"
 DIAGNOSTICS_EVIDENCE_NAME = "diagnostics_evidence.json"
+DIAGNOSTICS_SCHEMA = "langstudyguard.diagnostics_evidence.v1"
+# Freshness window for diagnostics recorded_at relative to this invocation.
+_DIAG_FRESHNESS_SLACK_SEC = 300
 
 
 def _utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_utc(value: str) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        return datetime.fromisoformat(raw).astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+def _path_equal(left: str, right: str) -> bool:
+    a = os.path.normcase(os.path.abspath(str(left or "")).rstrip("\\/"))
+    b = os.path.normcase(os.path.abspath(str(right or "")).rstrip("\\/"))
+    return bool(a) and a == b
 
 
 def _sha256_file(path: Path) -> str | None:
@@ -83,7 +103,11 @@ def _entry_type(path: Path) -> str:
 
 
 def _snapshot_protected() -> dict:
-    """Bounded protected-path manifest. Incomplete/unreadable ⇒ not proof of unchanged."""
+    """Bounded no-follow protected-path manifest.
+
+    Incomplete/unreadable/reparse/hash-failure ⇒ not proof of unchanged.
+    Never traverses symlink/junction/reparse redirects.
+    """
     appdata = Path(os.environ.get("APPDATA") or "") / "langstudyguard"
     local = Path(os.environ.get("LOCALAPPDATA") or "") / "langstudyguard"
     prod_exe = local / "langstudyguard.exe"
@@ -95,10 +119,10 @@ def _snapshot_protected() -> dict:
         / "Programs"
         / "Startup"
     )
-    entries = []
+    entries: list[dict] = []
     complete = True
 
-    def add_path(path: Path, rel: str) -> None:
+    def add_path(path: Path, rel: str) -> str:
         nonlocal complete
         try:
             et = _entry_type(path)
@@ -112,20 +136,22 @@ def _snapshot_protected() -> dict:
                         "mtime_ns": None,
                     }
                 )
-                if et == "unreadable":
-                    complete = False
-                return
+                # Unsafe or uninspectable protected entries make the manifest incomplete.
+                complete = False
+                return et
             st = path.lstat()
+            digest = _sha256_file(path) if et == "file" else None
             item = {
                 "rel": rel,
                 "type": et,
                 "size": int(st.st_size) if et == "file" else None,
-                "sha256": _sha256_file(path) if et == "file" else None,
+                "sha256": digest,
                 "mtime_ns": int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))),
             }
-            if et == "file" and item["sha256"] is None:
+            if et == "file" and digest is None:
                 complete = False
             entries.append(item)
+            return et
         except OSError:
             complete = False
             entries.append(
@@ -137,50 +163,97 @@ def _snapshot_protected() -> dict:
                     "mtime_ns": None,
                 }
             )
+            return "unreadable"
 
     if appdata.exists():
-        add_path(appdata, ".")
-        try:
-            for path in sorted(appdata.rglob("*")):
-                # Do not follow redirects into nested trees via pathlib resolve.
-                rel = str(path.relative_to(appdata)).replace("\\", "/")
-                add_path(path, rel)
-                if _entry_type(path) in ("symlink", "reparse"):
+        root_type = add_path(appdata, ".")
+        if root_type == "directory":
+            stack = [appdata]
+            while stack:
+                current = stack.pop()
+                try:
+                    with os.scandir(current) as listed:
+                        children = list(listed)
+                except OSError:
+                    complete = False
                     continue
-        except OSError:
+                for entry in children:
+                    path = Path(entry.path)
+                    try:
+                        rel = str(path.relative_to(appdata)).replace("\\", "/")
+                    except ValueError:
+                        complete = False
+                        continue
+                    et = add_path(path, rel)
+                    if et in ("symlink", "reparse", "unreadable"):
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(path)
+                    except OSError:
+                        complete = False
+
+    exe_exists = False
+    exe_digest = None
+    try:
+        exe_exists = prod_exe.is_file()
+    except OSError:
+        complete = False
+    if exe_exists:
+        exe_digest = _sha256_file(prod_exe)
+        if exe_digest is None:
             complete = False
+
     startup_hits = []
     if startup.is_dir():
         try:
-            for path in startup.iterdir():
-                low = path.name.lower()
-                if any(
-                    tok in low
-                    for tok in (
-                        "langstudyguard",
-                        "dutchguard",
-                        "20d3",
-                        "20d2",
-                        "local-candidate",
-                    )
-                ):
+            with os.scandir(startup) as listed:
+                for entry in listed:
+                    low = entry.name.lower()
+                    if not any(
+                        tok in low
+                        for tok in (
+                            "langstudyguard",
+                            "dutchguard",
+                            "20d3",
+                            "20d2",
+                            "local-candidate",
+                        )
+                    ):
+                        continue
+                    path = Path(entry.path)
+                    et = _entry_type(path)
+                    digest = None
+                    size = None
+                    if et == "file":
+                        try:
+                            size = path.stat().st_size
+                        except OSError:
+                            complete = False
+                            et = "unreadable"
+                        digest = _sha256_file(path)
+                        if digest is None:
+                            complete = False
+                    elif et in ("symlink", "reparse", "unreadable"):
+                        complete = False
                     startup_hits.append(
                         {
-                            "name": path.name,
-                            "type": _entry_type(path),
-                            "size": path.stat().st_size if path.is_file() else None,
-                            "sha256": _sha256_file(path),
+                            "name": entry.name,
+                            "type": et,
+                            "size": size,
+                            "sha256": digest,
                         }
                     )
         except OSError:
             complete = False
+
     return {
         "complete": complete,
         "production_appdata": str(appdata),
         "entries": entries,
         "production_exe": str(prod_exe),
-        "production_exe_exists": prod_exe.is_file(),
-        "production_exe_sha256": _sha256_file(prod_exe),
+        "production_exe_exists": exe_exists,
+        "production_exe_sha256": exe_digest,
         "startup_hits": startup_hits,
     }
 
@@ -197,6 +270,69 @@ def _looks_like_activation_refusal(stdout: str, stderr: str) -> bool:
         "independent rc anchor",
     )
     return any(n in blob for n in needles)
+
+
+def _authorized_build_commit(manifest: dict) -> str:
+    """Authorized build/source revision from env or Owner-placed build manifest.
+
+    Never hardcodes a product SHA. Two evidence fields agreeing is insufficient
+    unless the revision is authorized via this channel.
+    """
+    for key in ("LG_AUTHORIZED_BUILD_COMMIT", "LG_EXPECTED_DIAGNOSTICS_COMMIT"):
+        raw = (os.environ.get(key) or "").strip()
+        if raw:
+            return raw
+    return str((manifest or {}).get("commit_sha") or "").strip()
+
+
+def validate_diagnostics_evidence(
+    diag: dict | None,
+    *,
+    nonce: str,
+    expected_anchor: str,
+    expected_data_root: str,
+    expected_commit_sha: str,
+    invocation_started: datetime,
+    check_returncode: int,
+) -> tuple[bool, str]:
+    """Fail-closed diagnostics identity contract for a successful --check."""
+    if not isinstance(diag, dict):
+        return False, "missing diagnostics evidence"
+    if diag.get("schema") != DIAGNOSTICS_SCHEMA:
+        return False, "unexpected diagnostics schema"
+    if diag.get("status") != "ok":
+        return False, f"diagnostics status not ok: {diag.get('status')!r}"
+    if diag.get("diagnostics_completed") is not True:
+        return False, "diagnostics_completed is not true"
+    if str(diag.get("nonce") or "") != str(nonce):
+        return False, "diagnostics nonce mismatch"
+    if check_returncode != 0:
+        return False, "check process status is not success"
+    recorded = _parse_utc(str(diag.get("recorded_at") or ""))
+    if recorded is None:
+        return False, "diagnostics recorded_at missing or malformed"
+    now = datetime.now(timezone.utc)
+    earliest = invocation_started.timestamp() - _DIAG_FRESHNESS_SLACK_SEC
+    latest = now.timestamp() + _DIAG_FRESHNESS_SLACK_SEC
+    if not (earliest <= recorded.timestamp() <= latest):
+        return False, "diagnostics recorded_at outside invocation freshness window"
+    if not expected_commit_sha:
+        return False, "authorized build commit unavailable"
+    if str(diag.get("commit_sha") or "").strip() != expected_commit_sha:
+        return False, "diagnostics commit_sha does not match authorized build revision"
+    if str(diag.get("runtime_mode") or "") != "production_rc":
+        return False, "diagnostics runtime_mode is not production_rc"
+    if str(diag.get("build_channel") or "").strip().lower() != "production":
+        return False, "diagnostics build_channel is not production"
+    if str(diag.get("runtime_environment") or "").strip().lower() != "production":
+        return False, "diagnostics runtime_environment is not production"
+    if diag.get("rc_smoke") is not True:
+        return False, "diagnostics rc_smoke is not true"
+    if not _path_equal(str(diag.get("verified_rc_anchor") or ""), expected_anchor):
+        return False, "diagnostics verified_rc_anchor mismatch"
+    if not _path_equal(str(diag.get("resolved_data_root") or ""), expected_data_root):
+        return False, "diagnostics resolved_data_root mismatch"
+    return True, "ok"
 
 
 def validate_layout_before_data_creation(
@@ -232,7 +368,6 @@ def validate_layout_before_data_creation(
     if dist.parent.resolve() != Path(root_detail).resolve():
         return False, "EXE layout does not match validated RC_ROOT"
     data_path = data if data is not None else (rc_root / "data")
-    # Existing data leaf must not be a redirect; missing leaf is OK (app creates later).
     ok_data, data_detail = resolve_activation_path(
         str(data_path), allow_missing_final=True, require_directory=True
     )
@@ -241,9 +376,6 @@ def validate_layout_before_data_creation(
     forbidden_data = refuse_forbidden_release_ancestry(str(data_path))
     if forbidden_data:
         return False, forbidden_data
-    # Full RC authorization decision. Non-frozen smoke runner uses the synthetic
-    # LG_TEST_RC_ANCHOR seam only for this preflight check; frozen child EXE must
-    # not inherit that seam.
     prev_data = os.environ.get("LG_DATA_DIR")
     prev_root = os.environ.get("LG_AUTHORIZED_RC_ROOT")
     prev_test = os.environ.get("LG_TEST_RC_ANCHOR")
@@ -259,6 +391,7 @@ def validate_layout_before_data_creation(
         if not ok_auth:
             return False, auth_detail
     finally:
+
         def _restore(key: str, previous: str | None) -> None:
             if previous is None:
                 os.environ.pop(key, None)
@@ -305,7 +438,7 @@ def classify_smoke_success(
         "note": (
             "Process-still-running is not successful initialization. "
             "Activation refusal, protected-path mismatch/incomplete snapshot, "
-            "and missing/stale diagnostics evidence cannot count as success."
+            "and missing/stale/mismatched diagnostics evidence cannot count as success."
         ),
     }
 
@@ -320,6 +453,7 @@ def _load_diagnostics_evidence(path: Path) -> dict | None:
 
 
 def main() -> int:
+    invocation_started = datetime.now(timezone.utc)
     nonce = uuid.uuid4().hex
     os.environ["LG_DIAGNOSTICS_NONCE"] = nonce
     os.environ["LG_AUTHORIZED_RC_ROOT"] = str(RC_ROOT)
@@ -344,10 +478,7 @@ def main() -> int:
         )
         return 2
 
-    # Intentionally do NOT mkdir DATA here — application creates after auth.
-
     before = _snapshot_protected()
-    # Explicit incomplete only — mocked synthetic snapshots may omit "complete".
     if before.get("complete") is False:
         print("REFUSED: protected-path baseline snapshot incomplete.", file=sys.stderr)
         return 2
@@ -382,6 +513,29 @@ def main() -> int:
         text=True,
         timeout=120,
     )
+    # Capture and validate --check evidence BEFORE any GUI invocation can overwrite it.
+    diag = _load_diagnostics_evidence(diag_path)
+    manifest = {}
+    if MANIFEST.is_file():
+        try:
+            manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            manifest = {}
+    expected_commit = _authorized_build_commit(manifest)
+    diagnostics_ok, diagnostics_detail = validate_diagnostics_evidence(
+        diag,
+        nonce=nonce,
+        expected_anchor=str(RC_ROOT),
+        expected_data_root=str(DATA),
+        expected_commit_sha=expected_commit,
+        invocation_started=invocation_started,
+        check_returncode=check.returncode,
+    )
+    if expected_commit and str(manifest.get("commit_sha") or "").strip() != expected_commit:
+        diagnostics_ok = False
+        diagnostics_detail = "build manifest commit_sha does not match authorized revision"
+
+    # Optional brief GUI launch — process-alive is not initialization.
     gui = subprocess.Popen(
         [str(EXE), "--rc-smoke"],
         env=env,
@@ -399,32 +553,21 @@ def main() -> int:
             gui.kill()
 
     after = _snapshot_protected()
-    manifest = {}
-    if MANIFEST.is_file():
-        manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-
     check_ok = check.returncode == 0
-    # Refusal detection is independent of exit code.
     activation_refusal = _looks_like_activation_refusal(
         check.stdout or "", check.stderr or ""
     )
+    if diag and diag.get("status") == "refused":
+        activation_refusal = True
+    if not diagnostics_ok and "refused" in diagnostics_detail.lower():
+        activation_refusal = True
+
     protected_complete = (before.get("complete", True) is not False) and (
         after.get("complete", True) is not False
     )
+    # Identical incomplete manifests never establish unchanged proof.
     protected_unchanged = protected_complete and before == after
-
-    diag = _load_diagnostics_evidence(diag_path)
-    diagnostics_evidence_ok = False
-    if diag and diag.get("status") == "ok" and diag.get("diagnostics_completed") is True:
-        if diag.get("nonce") == nonce:
-            diagnostics_evidence_ok = True
-        else:
-            activation_refusal = True
-    if diag and diag.get("status") == "refused":
-        activation_refusal = True
-        diagnostics_evidence_ok = False
-    if not diag:
-        diagnostics_evidence_ok = False
+    diagnostics_evidence_ok = bool(diagnostics_ok) and not activation_refusal
 
     outcome = classify_smoke_success(
         check_ok=check_ok,
@@ -437,12 +580,14 @@ def main() -> int:
     success = bool(outcome["successful_diagnostics"])
 
     evidence = {
-        "tag": "APP_20D3B_NETWORK_REFUSED_SMOKE_PREFLIGHT_R3",
+        "tag": "APP_20D3B_NETWORK_REFUSED_SMOKE_PREFLIGHT_R4",
         "recorded_at": _utc(),
         "diagnostics_nonce": nonce,
+        "diagnostics_validation": diagnostics_detail,
+        "authorized_build_commit": expected_commit,
         "note": (
             "Network-refused tooling check only. NOT live production-connected smoke. "
-            "Distinct evidence file — historical Phase 20.3A/R2 JSON preserved."
+            "Distinct evidence file — historical Phase 20.3A/R2/R3 JSON preserved."
         ),
         "authorized_rc_root": str(RC_ROOT),
         "layout_validation": layout_detail,
@@ -477,6 +622,7 @@ def main() -> int:
                 "protected_unchanged": protected_unchanged,
                 "activation_refusal": activation_refusal,
                 "diagnostics_evidence_ok": diagnostics_evidence_ok,
+                "diagnostics_validation": diagnostics_detail,
                 "evidence": str(EVIDENCE),
             },
             indent=2,
@@ -486,7 +632,10 @@ def main() -> int:
         print("FAIL: activation refusal is not successful diagnostics.", file=sys.stderr)
         return 1
     if not diagnostics_evidence_ok:
-        print("FAIL: missing/stale/mismatched diagnostics evidence.", file=sys.stderr)
+        print(
+            f"FAIL: diagnostics evidence rejected: {diagnostics_detail}",
+            file=sys.stderr,
+        )
         return 1
     if not protected_unchanged or not protected_complete:
         print("FAIL: protected paths changed or snapshot incomplete.", file=sys.stderr)

@@ -634,6 +634,48 @@ def test_d1_nested_junction_must_not_copy_external(tmp_path):
     assert status["complete"] is False
 
 
+def test_d_data_dir_refuses_incomplete_migration(monkeypatch, tmp_path):
+    """data_dir must not return the production root after incomplete migration."""
+    roam = tmp_path / "roam"
+    legacy = roam / "DutchGuard"
+    canonical = roam / "langstudyguard"
+    legacy.mkdir(parents=True)
+    canonical.mkdir()
+    (legacy / "safe").write_text("safe", encoding="utf-8")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret").write_text("external", encoding="utf-8")
+    created = subprocess.run(
+        ["cmd.exe", "/d", "/c", "mklink", "/J", str(legacy / "redirect"), str(outside)],
+        capture_output=True,
+        text=True,
+    )
+    if created.returncode != 0:
+        pytest.skip("junction unavailable: " + created.stderr + created.stdout)
+    monkeypatch.setenv("APPDATA", str(roam))
+    monkeypatch.delenv("LG_DATA_DIR", raising=False)
+    monkeypatch.setattr(config, "is_frozen", lambda: True)
+    monkeypatch.setattr(
+        config,
+        "environment_identity",
+        lambda: _prod_identity(),
+    )
+    monkeypatch.setattr(
+        lr,
+        "authorize_genuine_production",
+        lambda **k: (True, str(canonical)),
+    )
+    app_environment.reset_identity_cache()
+    result = config.data_dir()
+    assert result != str(canonical)
+    assert "incomplete" in str(result).lower()
+    # Path-like use must fail closed; reload must refuse startup.
+    with pytest.raises(app_environment.EnvironmentIdentityError):
+        os.fspath(result)
+    config.reload()
+    assert "incomplete" in (config.data_root_error() or "").lower()
+
+
 def _load_smoke_module():
     import importlib.util
 
