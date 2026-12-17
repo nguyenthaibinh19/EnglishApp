@@ -54,7 +54,7 @@ Phases **1–14** established scheduler separation, language registry, AI abstra
 
 ## Near-term (directional)
 
-1. Complete Architect review of Phase 20.3B **activation-safety preflight**; then Owner/Architect brief for connected smoke / controlled upgrade (public release remains separately gated).
+1. Phase 20.3B activation-safety preflight R4 accepted within its executed contract (unmerged PR #46). Next: Owner/Architect brief for actual frozen RC build and isolated smoke; subsequent connected smoke / controlled upgrade remain gated (public release separately gated).
 2. Owner `brain sync --project-id english-app` if Memory document index lags (does not necessarily refresh Layer 4 checkpoints).
 3. Resume 18B.9 only under a new Owner brief (Drive/OAuth/age provisioning still outstanding).
 4. Optional later product: dictionary enrichment, Reading Lab, Listening analytics (not mastery), website (Antigravity workspace).

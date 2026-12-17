@@ -13,7 +13,7 @@
 | **Knowledge lifecycle V1** | **Architect-accepted closed** (`APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED`). |
 | **Continuous Leader handoff V1** | **Architect-accepted closed** (`APP_CONTINUOUS_LEADER_HANDOFF_V1_ARCHITECT_ACCEPTED_CLOSED`). Permanent kickoff: [LEADER_ONBOARDING_PROMPT.md](agent_playbook/LEADER_ONBOARDING_PROMPT.md). |
 | **Genuine Leader transition** | **CLOSED** — `APP_GENUINE_LEADER_HANDOFF_V1_CLOSED` / docs closeout accepted. New ChatGPT Leader is active. |
-| **Phase 20.3B** | **Activation-safety preflight R4 ready for independent re-verification** (PR #46; `APP_20D3B_R3_INDEPENDENT_REVERIFICATION_ACCEPTED` + `APP_20D3B_ACTIVATION_PREFLIGHT_R4_REQUIRED`). Production-connected execution **NOT STARTED**. [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md). |
+| **Phase 20.3B** | **Activation-safety preflight R4 accepted (bounded contract, unmerged PR #46)** — `APP_20D3B_ACTIVATION_PREFLIGHT_R4_ACCEPTED`; independent 55 pass / 7 UNVERIFIED skips / 0 fail. Actual frozen RC and production-connected execution **NOT STARTED**; Gate 3 rollback reader closure **UNVERIFIED**. [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md). |
 
 ## Architecture & operations (short)
 
@@ -35,9 +35,10 @@
 - **Verified main:** `e6419d0a95875df3bf119a6076e954555cb4d8ee`. Product RC merge under it: PR #45 `81b53d7…`.
 - **Final RC build identity:** source `2306d62b6923139b70fcc24e783b5fac057c6d7e` under `.local\20d3-release\`.
 - **Leader:** new ChatGPT conversation active (`APP_GENUINE_LEADER_HANDOFF_V1_CLOSED`). Kickoff: [LEADER_ONBOARDING_PROMPT.md](agent_playbook/LEADER_ONBOARDING_PROMPT.md).
-- **Active review:** Phase 20.3B activation-safety preflight — exact `LG_AUTHORIZED_RC_ROOT` / genuine AppData pinning.
+- **Accepted preflight:** Phase 20.3B R4 implementation `cd490bce3c2dbcb1774677e7df43c217016e445a`; reviewed tip `557a1925e684c666d3fc59a7320a951eb16cb081` (PR #46, unmerged). Evidence and limits: [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md).
+- **Working model (Owner decision 2026-12-17):** Owner + ChatGPT directly develop; ChatGPT owns official `.ai/` documentation; Cursor optional, Codex selective independent QA. [workflow](agent_playbook/AI_AGENT_WORKFLOW.md).
 - **Owner Memory sync:** `brain sync --project-id english-app` if document index lags; Layer 4 freshness remains a Brain concern.
-- **Next after preflight accept:** Owner/Architect brief for production-connected smoke / controlled upgrade only — [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md).
+- **Next:** Primary developer takeover and read-only recovery of applicable architecture/source/tests; draft a new scoped Owner/Architect brief for actual frozen RC build, isolated smoke and subsequent connected/upgrade gates — [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md).
 - **Coordination:** [ACTIVE_HANDOFF.md](agent_playbook/ACTIVE_HANDOFF.md).
 
 ## Applicable restrictions
@@ -49,8 +50,8 @@
 
 ## Next authorized action
 
-1. Independent re-verification of R4 against the 62-probe acceptance contract; then Architect acceptance (`APP_20D3B_ACTIVATION_PREFLIGHT_R4_READY_FOR_INDEPENDENT_REVERIFICATION`).
-2. Only under a **new** brief: production-connected RC smoke and/or controlled upgrade.
+1. Complete documentation-only takeover checkpoint; recover the applicable code/architecture in a pinned worktree and prepare the next scoped brief.
+2. Only under a **new** Owner/Architect brief: actual frozen RC build and isolated smoke; separately scoped connected smoke and/or controlled upgrade. Do not treat preflight acceptance as execution permission.
 3. Public release / installed EXE replacement remain separately Owner/Architect-gated.
 
 ## Pointers (WARM)

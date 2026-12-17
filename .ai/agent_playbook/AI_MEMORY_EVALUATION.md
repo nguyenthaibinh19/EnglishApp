@@ -309,3 +309,8 @@ Genuine continuity evaluation is **accepted**. Further technical review effectiv
 - Both probe hashes preserved; R4 harness separate. Combined acceptance (developer): **55 passed / 0 failed / 7 skipped**.
 - Deferred Gate 3 reader finding preserved. Actual frozen / production-connected: **NOT STARTED**.
 - No Brain engine/permission changes. Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` preserved.
+
+### Phase 20.3B independent R4 acceptance and developer transition (2026-12-17)
+
+- Architect accepted the established 62-probe R4 contract on reviewed tip `557a1925e684c666d3fc59a7320a951eb16cb081`: 55 pass / 7 UNVERIFIED skips / 0 fail per independent Codex handback. See [checklist](../plans/PHASE-20.3B-production-connected-validation-checklist.md) for precise evidence and limits.
+- Owner + ChatGPT now directly develop and ChatGPT owns project documentation; Cursor optional, Codex selective QA. See [workflow](AI_AGENT_WORKFLOW.md). No Brain engine/permission changes, new Memory benchmark or token savings claim; Layer 4 finding preserved.
