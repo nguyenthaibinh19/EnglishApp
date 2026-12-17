@@ -15,7 +15,7 @@ Related: [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md) (permanent k
 - Active-branch documents describe **pending** work. Do not treat them as accepted canonical decisions until merged/accepted.
 - Personal AI Brain (Web Brief / MCP) is a **retrieval and orientation** layer, not an independent authorization authority. Always verify live Git.
 
-If a decision exists only in an unavailable conversation and was never persisted, **explicitly acknowledge it cannot be reliably recovered**. Cursor must never manufacture Owner or Leader decisions.
+If a decision exists only in an unavailable conversation and was never persisted, **explicitly acknowledge it cannot be reliably recovered**. No agent may manufacture Owner or Leader decisions.
 
 ## 2. Continuous handoff (always-ready)
 
@@ -96,7 +96,7 @@ When the Owner and a **new** ChatGPT conversation perform a real handoff, record
 - Correct identification of active tasks and authorization boundaries  
 - Missing or stale information  
 - Number of necessary Owner clarifications  
-- Ability to review the next real Cursor report  
+- Ability to recover and review the next actual implementation or independent QA report  
 - Actual token telemetry if available; otherwise **N/A**  
 
 Do **not** claim continuity success from a self-generated summary alone. Do **not** run a separate synthetic benchmark in place of the genuine handoff.
@@ -109,8 +109,8 @@ Never paste passwords, tokens, credential URLs, live learner rows, or private id
 
 | Role | Responsibility |
 |------|----------------|
-| **ChatGPT Leader** | Defines onboarding requirements, decision authority, and acceptance criteria |
-| **Cursor** | Maintains canonical `.ai/` documentation and rolling `ACTIVE_HANDOFF.md` |
+| **ChatGPT Leader / Primary Developer** | Defines onboarding and acceptance criteria; maintains official `.ai/` documentation and rolling `ACTIVE_HANDOFF.md` with the Owner |
+| **Cursor (optional support)** | Returns scoped implementation/evidence when requested; no standing documentation ownership |
 | **Personal AI Brain** | Generates the Web Brief from indexed knowledge |
 | **Antigravity** | Maintains the Brain engine and briefing-generation logic |
 | **Owner** | Provides the generated Web Brief to ChatGPT Web when direct MCP access is unavailable; runs post-merge sync |

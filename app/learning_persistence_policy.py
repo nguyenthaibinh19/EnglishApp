@@ -125,7 +125,10 @@ def evaluate_practice_persistence(
         return _decision(False, f"practice persistence identity check failed: {error}")
 
     if mode == LearningRuntimeMode.PRODUCTION:
-        from learning_runtime import authorize_genuine_production
+        from learning_runtime import (
+            authorize_genuine_production,
+            validate_genuine_production_data_root,
+        )
 
         ok_prod, prod_detail = authorize_genuine_production()
         if not ok_prod:
@@ -138,7 +141,14 @@ def evaluate_practice_persistence(
                     False,
                     f"genuine production persistence refuses trial/RC root segment {segment!r}",
                 )
-        return _decision(True, "genuine production identity AppData persistence", resolved_root=root)
+        ok_root, root_detail = validate_genuine_production_data_root(root)
+        if not ok_root:
+            return _decision(False, root_detail)
+        return _decision(
+            True,
+            "genuine production exact AppData persistence",
+            resolved_root=root_detail,
+        )
 
     if mode == LearningRuntimeMode.PRODUCTION_RC:
         if not getattr(identity, "rc_smoke", False):
