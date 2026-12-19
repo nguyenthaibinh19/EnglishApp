@@ -59,6 +59,8 @@ class AdaptiveVocabularyApp:
     ):
         if locked:
             raise AdaptivePreviewRefused("Locked sessions stay on the legacy quiz.")
+        if bridge is not None and getattr(session, "session_purpose", "planned") == "free_review":
+            raise ValueError("Free-review sessions cannot attach a completion bridge.")
         self.window = window
         self.session = session
         self.bridge = bridge
@@ -254,7 +256,9 @@ class AdaptiveVocabularyApp:
         if not self._binding_current():
             self._reject_stale_action()
             return
-        saved = self._persist_practice(result.practice)
+        saved_practice = self._persist_practice(result.practice)
+        saved_history = self._persist_history(getattr(result, "history_entry", None))
+        saved = saved_practice and saved_history
         has_persistence_context = (
             self.bridge is not None
             or self.progress is not None
@@ -281,7 +285,7 @@ class AdaptiveVocabularyApp:
         self._update_progress()
         tone = result.tone or "bad"
         feedback = result.feedback
-        if result.practice is not None and not saved:
+        if (result.practice is not None or getattr(result, "history_entry", None) is not None) and not saved:
             feedback = f"{feedback}\n\n{self._practice_failure_text()}"
         self.shell.show_feedback(
             feedback,
@@ -384,6 +388,33 @@ class AdaptiveVocabularyApp:
             return False
         self.practice_saved += 1
         self._unsaved_notice = ""
+        return True
+
+    def _persist_history(self, entry) -> bool:
+        """Save one device-local exercise-history row for cross-session rotation."""
+        if entry is None:
+            return True
+        if self.practice_persistence == "disabled" and self.practice_store is None:
+            return True
+        if self.practice_persistence == "unavailable" or self.practice_store is None:
+            self.practice_unsaved += 1
+            self._unsaved_notice = self._practice_failure_text()
+            return False
+        appender = getattr(self.practice_store, "append_exercise_history", None)
+        if not callable(appender):
+            return True
+        if not self._binding_current():
+            self.practice_unsaved += 1
+            self._unsaved_notice = _unsaved_practice()
+            return False
+        from practice_store import PracticeStoreError
+
+        try:
+            appender(entry)
+        except PracticeStoreError:
+            self.practice_unsaved += 1
+            self._unsaved_notice = _unsaved_practice()
+            return False
         return True
 
     def _show_unsaved_notice(self) -> None:
@@ -526,10 +557,31 @@ class AdaptiveVocabularyApp:
         self._update_progress()
         self.shell.set_stage("")
         counters = self.session.counters
-        detail = config.ui(
-            f"Đã hoàn thành {counters.words_completed}/{counters.planned} từ trong phiên này.",
-            f"Completed {counters.words_completed}/{counters.planned} words this session.",
-        )
+        if getattr(self.session, "session_purpose", "planned") == "free_review":
+            detail = config.ui(
+                f"Đã ôn tập {counters.words_completed}/{counters.planned} từ "
+                "(vòng ôn tự do — không thay đổi lịch ôn SRS).",
+                f"Reviewed {counters.words_completed}/{counters.planned} words "
+                "(free review — SRS schedule unchanged).",
+            )
+        else:
+            base = config.ui(
+                f"Đã hoàn thành {counters.words_completed}/{counters.planned} từ trong phiên này.",
+                f"Completed {counters.words_completed}/{counters.planned} words this session.",
+            )
+            if counters.independent_answered > 0:
+                extra = config.ui(
+                    f"{counters.independent_mastered}/{counters.independent_answered} "
+                    "lượt tự nhớ độc lập đạt chuẩn thuộc SRS.",
+                    f"{counters.independent_mastered}/{counters.independent_answered} "
+                    "independent recall check(s) met SRS mastery.",
+                )
+            else:
+                extra = config.ui(
+                    "Phiên này luyện nhận diện/hỗ trợ — chưa ghi nhận thuộc SRS độc lập.",
+                    "This round used recognition/assisted practice — no independent SRS mastery recorded.",
+                )
+            detail = f"{base}\n{extra}"
         waiting = _still_waiting(self.bridge)
         if waiting:
             detail = f"{detail}\n\n{waiting}"

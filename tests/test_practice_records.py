@@ -384,10 +384,71 @@ def test_practice_submission_keeps_separate_store(tmp_path):
             choice = session.submit(card.reveal_word)
         assert choice.practice is not None
         assert choice.practice.outcome == "exact"
-        assert choice.write is not None
+        assert choice.write is None
+        assert choice.history_entry is not None
         assert choice.completed_word is True
         store.append(choice.practice)
+        store.append_exercise_history(choice.history_entry)
         assert progress.data["words"] == {}
         assert not list(Path(tmp_path).rglob("account_study.db"))
     finally:
         store.close()
+
+
+def test_exercise_history_is_idempotent_ordered_and_keeps_schema_v1(tmp_path):
+    from practice_record import build_exercise_history_entry
+
+    store = open_guest_store(str(tmp_path), "nl")
+    english = open_guest_store(str(tmp_path), "en")
+    try:
+        version = store._connection.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()[0]
+        assert version == "1"
+        same_ts = "2026-11-27T12:00:00+00:00"
+        e1 = build_exercise_history_entry(
+            exercise_instance_id=uuid.uuid4().hex,
+            session_id=uuid.uuid4().hex,
+            vocab_id=FIETS,
+            language_code="nl",
+            actual_kind="multiple_choice",
+            intended_kind="multiple_choice",
+            review_purpose="planned",
+            occurred_at=same_ts,
+        )
+        e2 = build_exercise_history_entry(
+            exercise_instance_id=uuid.uuid4().hex,
+            session_id=uuid.uuid4().hex,
+            vocab_id=FIETS,
+            language_code="nl",
+            actual_kind="independent_recall",
+            intended_kind="independent_recall",
+            review_purpose="free_review",
+            occurred_at=same_ts,
+        )
+        s1 = store.append_exercise_history(e1)
+        replay = store.append_exercise_history(e1)
+        assert replay.history_id == s1.history_id
+        s2 = store.append_exercise_history(e2)
+        assert s2.history_id > s1.history_id
+        conflict = build_exercise_history_entry(
+            exercise_instance_id=e1.exercise_instance_id,
+            session_id=e1.session_id,
+            vocab_id=e1.vocab_id,
+            language_code=e1.language_code,
+            actual_kind="missing_letters",
+            intended_kind=e1.intended_kind,
+            review_purpose=e1.review_purpose,
+            occurred_at=e1.occurred_at,
+        )
+        with pytest.raises(PracticeStoreError):
+            store.append_exercise_history(conflict)
+        with pytest.raises(PracticeStoreError):
+            english.append_exercise_history(e1)
+        rows = store.exercise_history_for_vocab(FIETS, "nl")
+        assert [r.actual_kind for r in rows] == ["multiple_choice", "independent_recall"]
+        assert [r.review_purpose for r in rows] == ["planned", "free_review"]
+        assert english.exercise_history_for_vocab(FIETS, "en") == []
+    finally:
+        store.close()
+        english.close()

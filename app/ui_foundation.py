@@ -6,8 +6,11 @@ answers, write SRS, or complete a study session.
 
 from __future__ import annotations
 
+import logging
 import tkinter as tk
 from typing import Callable, Optional
+
+_LOGGER = logging.getLogger(__name__)
 
 # Initial palette. Text on the filled primary color is white.
 # Text on the soft fills stays the dark green so contrast holds.
@@ -536,6 +539,55 @@ def ctk_entry(
     return ctk.CTkEntry(parent, **kwargs)
 
 
+def _cleanup_option_menu_dropdown(widget, *, cleaned: dict) -> None:
+    """Idempotent cleanup for CustomTkinter 5.2.2 CTkOptionMenu dropdown leaks.
+
+    In CustomTkinter 5.2.2, ``CTkOptionMenu.destroy()`` unregisters its font and
+    variable trace callbacks, but does not destroy ``_dropdown_menu`` or detach
+    its ``ScalingTracker`` callback when a parent ``Toplevel`` cascades
+    ``<Destroy>``. Keep this private-API compatibility shim localized here.
+    """
+    if cleaned.get("done"):
+        return
+    cleaned["done"] = True
+    try:
+        dropdown = getattr(widget, "_dropdown_menu", None)
+        if dropdown is None:
+            return
+        callback = getattr(dropdown, "_set_scaling", None)
+        if callable(callback):
+            try:
+                from customtkinter.windows.widgets.scaling.scaling_tracker import (
+                    ScalingTracker,
+                )
+
+                ScalingTracker.remove_widget(callback, dropdown)
+                widgets_dict = getattr(ScalingTracker, "window_widgets_dict", None)
+                if isinstance(widgets_dict, dict):
+                    for callbacks in list(widgets_dict.values()):
+                        if not isinstance(callbacks, list):
+                            continue
+                        callbacks[:] = [
+                            cb
+                            for cb in callbacks
+                            if not (
+                                cb == callback
+                                and getattr(cb, "__self__", None) is dropdown
+                            )
+                        ]
+            except (tk.TclError, AttributeError, RuntimeError) as error:
+                _LOGGER.debug("CTK option menu ScalingTracker cleanup skipped: %s", error)
+        try:
+            if dropdown.winfo_exists():
+                dropdown.destroy()
+        except tk.TclError:
+            pass
+    except (tk.TclError, AttributeError, RuntimeError) as error:
+        _LOGGER.debug("CTK option menu dropdown cleanup skipped: %s", error)
+    except Exception as error:
+        _LOGGER.debug("Unexpected CTK option menu cleanup failure: %s", error)
+
+
 def ctk_option_menu(
     parent: tk.Misc,
     *,
@@ -566,33 +618,17 @@ def ctk_option_menu(
     if command is not None:
         kwargs["command"] = command
     menu = ctk.CTkOptionMenu(parent, **kwargs)
+    cleaned = {"done": False}
 
-    # CustomTkinter's DropdownMenu registers a ScalingTracker callback that can
-    # survive parent Toplevel destruction and raise TclError on later scaling
-    # updates. Remove that callback when the option menu is destroyed.
-    def _cleanup_dropdown_scaling(_event=None, widget=menu):
-        try:
-            dropdown = getattr(widget, "_dropdown_menu", None)
-            if dropdown is None:
-                return
-            callback = getattr(dropdown, "_set_scaling", None)
-            if callback is None:
-                return
-            from customtkinter.windows.widgets.scaling.scaling_tracker import (
-                ScalingTracker,
-            )
-
-            ScalingTracker.remove_widget(callback, dropdown)
-            for callbacks in list(ScalingTracker.window_widgets_dict.values()):
-                while callback in callbacks:
-                    callbacks.remove(callback)
-        except Exception:
-            pass
+    def _on_destroy(event=None, widget=menu, state=cleaned):
+        if event is not None and event.widget is not widget:
+            return
+        _cleanup_option_menu_dropdown(widget, cleaned=state)
 
     try:
-        tk.Misc.bind(menu, "<Destroy>", _cleanup_dropdown_scaling, add="+")
-    except (tk.TclError, AttributeError):
-        pass
+        tk.Misc.bind(menu, "<Destroy>", _on_destroy, add="+")
+    except (tk.TclError, AttributeError) as error:
+        _LOGGER.debug("Could not bind CTK option menu destroy cleanup: %s", error)
     return menu
 
 

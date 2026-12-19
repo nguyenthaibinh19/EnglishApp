@@ -204,6 +204,10 @@ class StudyMasterApp:
         # (latest-request-wins). Cleared when discovery finishes.
         self._listening_resolve_code = None
         self._menu_hidden = False
+        self._dict_check_job = None
+        self._preferred_adaptive_job = None
+        self._sync_refresh_job = None
+        self._shell = None
         self.row_status = {}
         self.row_buttons = {}
 
@@ -221,9 +225,9 @@ class StudyMasterApp:
             self.root._study_master = self  # demo / diagnostics handle
         except Exception:
             pass
-        self.root.after(300, self._ensure_missing_dictionaries)
+        self._dict_check_job = self.root.after(300, self._ensure_missing_dictionaries)
         if self.prefer_adaptive:
-            self.root.after(250, self._open_preferred_adaptive)
+            self._preferred_adaptive_job = self.root.after(250, self._open_preferred_adaptive)
 
     def _rebuild_sessions(self):
         """(Re)build StudySession objects for current study languages from plans."""
@@ -270,6 +274,11 @@ class StudyMasterApp:
 
         shell = ctk.CTkFrame(self.root, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
         shell.pack(fill=tk.BOTH, expand=True)
+        self._shell = shell
+        try:
+            tk.Misc.bind(shell, "<Destroy>", self._cancel_pending_jobs, add="+")
+        except (tk.TclError, AttributeError):
+            pass
 
         scroll = ui_foundation.ctk_scrollable(shell)
         scroll.pack(fill=tk.BOTH, expand=True, padx=16, pady=(16, 64))
@@ -596,8 +605,12 @@ class StudyMasterApp:
             self._sync_listening_button(listening_button)
 
     def _ensure_missing_dictionaries(self):
+        self._dict_check_job = None
         try:
             if not self.root.winfo_exists():
+                return
+            shell = getattr(self, "_shell", None)
+            if shell is not None and not shell.winfo_exists():
                 return
         except tk.TclError:
             return
@@ -964,6 +977,21 @@ class StudyMasterApp:
         except Exception:
             pass
 
+    def _cancel_pending_jobs(self, event=None) -> None:
+        shell = getattr(self, "_shell", None)
+        if event is not None and shell is not None and event.widget is not shell:
+            return
+        for attr in ("_dict_check_job", "_preferred_adaptive_job"):
+            job = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if job is None:
+                continue
+            try:
+                self.root.after_cancel(job)
+            except (tk.TclError, ValueError):
+                pass
+        self._cancel_sync_refresh()
+
     def _cancel_sync_refresh(self, _event=None) -> None:
         job = getattr(self, "_sync_refresh_job", None)
         self._sync_refresh_job = None
@@ -1235,14 +1263,21 @@ class StudyMasterApp:
             )
             return
 
+        from adaptive_vocabulary import (
+            SESSION_PURPOSE_FREE_REVIEW,
+            SESSION_PURPOSE_PLANNED,
+        )
+
         generation = int(getattr(self, "_account_generation", 0) or 0)
         identity = capture_identity(code, account_generation=generation)
         practice = open_practice_availability(identity)
+        purpose = SESSION_PURPOSE_FREE_REVIEW if review_only else SESSION_PURPOSE_PLANNED
         built = build_integrated_session(
             self.study_bundle,
             planned_count=planned,
             practice=practice,
             allow_future_fallback=True,
+            session_purpose=purpose,
         )
         if not built.ok:
             if practice.store is not None:
@@ -1269,8 +1304,10 @@ class StudyMasterApp:
                 pass
             practice_store = None
 
-        bound_progress = self.progress
-        bound_attempts = self.attempts
+        # Defense-in-depth: free-review sessions receive no completion bridge and
+        # no authoritative Progress/Attempt writers (domain also enforces write=None).
+        bound_progress = None if review_only else self.progress
+        bound_attempts = None if review_only else self.attempts
         bridge = None if review_only else attach_bridge(session, adaptive_session, locked=False)
         self._suspend_for_activity()
 

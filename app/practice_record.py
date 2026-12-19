@@ -269,3 +269,72 @@ def practice_start_level(
         if record.outcome in SUCCESS_OUTCOMES:
             return _after_success(record.actual_kind)
     return base
+
+
+# Additive device-local exercise history for bounded cross-session rotation.
+# Unlike PracticeRecord v1 (recognition/assisted only), this table also logs
+# rendered independent_recall exercises (including practice-only free review
+# and FUTURE fallback) WITHOUT creating fake LearningAttempts or altering SRS.
+REVIEW_PURPOSES: tuple[str, ...] = ("planned", "future_fallback", "free_review")
+
+
+@dataclass(frozen=True)
+class ExerciseHistoryEntry:
+    """One rendered-and-submitted vocabulary exercise event. No learner answer text."""
+
+    exercise_instance_id: str
+    session_id: str
+    vocab_id: str
+    language_code: str
+    actual_kind: str
+    intended_kind: str
+    review_purpose: str
+    occurred_at: str
+    history_id: int = 0
+
+
+def build_exercise_history_entry(
+    *,
+    exercise_instance_id: str,
+    session_id: str,
+    vocab_id: str,
+    language_code: str,
+    actual_kind: str,
+    intended_kind: str,
+    review_purpose: str,
+    occurred_at: str,
+    history_id: int = 0,
+) -> ExerciseHistoryEntry:
+    entry = ExerciseHistoryEntry(
+        exercise_instance_id=str(exercise_instance_id or "").strip(),
+        session_id=str(session_id or "").strip(),
+        vocab_id=str(vocab_id or "").strip(),
+        language_code=str(language_code or "").strip().lower(),
+        actual_kind=str(actual_kind or "").strip(),
+        intended_kind=str(intended_kind or "").strip(),
+        review_purpose=str(review_purpose or "").strip().lower(),
+        occurred_at=str(occurred_at or "").strip(),
+        history_id=int(history_id or 0),
+    )
+    validate_exercise_history_entry(entry)
+    return entry
+
+
+def validate_exercise_history_entry(entry: ExerciseHistoryEntry) -> None:
+    if not isinstance(entry, ExerciseHistoryEntry):
+        raise PracticeRecordError("exercise history entry is missing")
+    for name in ("exercise_instance_id", "session_id"):
+        if not _event_uuid(getattr(entry, name)):
+            raise PracticeRecordError(f"{name} is not a UUID")
+    if not is_vocab_id(entry.vocab_id):
+        raise PracticeRecordError("vocab_id is not a stable vocabulary UUID")
+    if not is_supported_language(entry.language_code):
+        raise PracticeRecordError("study language is not supported")
+    if entry.actual_kind not in LADDER:
+        raise PracticeRecordError("actual exercise kind is not valid")
+    if entry.intended_kind not in LADDER:
+        raise PracticeRecordError("intended exercise kind is not valid")
+    if entry.review_purpose not in REVIEW_PURPOSES:
+        raise PracticeRecordError("review purpose is not valid")
+    if parse_practice_time(entry.occurred_at) is None:
+        raise PracticeRecordError("occurrence time is not UTC")

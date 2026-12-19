@@ -31,8 +31,10 @@ from app_environment import (
 from languages import is_supported_language
 from practice_record import (
     FORMAT_VERSION,
+    ExerciseHistoryEntry,
     PracticeRecord,
     PracticeRecordError,
+    validate_exercise_history_entry,
     validate_practice_record,
 )
 
@@ -53,6 +55,18 @@ _COLUMNS = (
     "occurred_at",
     "policy_id",
     "format_version",
+    "owner_scope",
+)
+
+_HISTORY_COLUMNS = (
+    "exercise_instance_id",
+    "session_id",
+    "vocab_id",
+    "language_code",
+    "actual_kind",
+    "intended_kind",
+    "review_purpose",
+    "occurred_at",
     "owner_scope",
 )
 
@@ -250,6 +264,87 @@ class PracticeStore:
         except sqlite3.Error as error:
             raise PracticeStoreError("practice records could not be read") from error
 
+    def append_exercise_history(self, entry: ExerciseHistoryEntry) -> ExerciseHistoryEntry:
+        """Insert one exercise-history row. Identical replay returns the stored row."""
+        try:
+            validate_exercise_history_entry(entry)
+        except PracticeRecordError as error:
+            raise PracticeStoreError(str(error)) from error
+        if self.owner_scope == "guest" and entry.language_code != self.language_code:
+            raise PracticeStoreError("guest exercise history language does not match this file")
+        try:
+            self._connection.execute("BEGIN IMMEDIATE")
+        except sqlite3.Error as error:
+            raise PracticeStoreError("exercise history was not saved") from error
+        try:
+            existing = self._find_history_locked(entry)
+            if existing is not None:
+                if _same_history_entry(existing, entry):
+                    self._connection.rollback()
+                    return existing
+                raise PracticeStoreError("exercise history entry already recorded")
+            cursor = self._connection.execute(
+                f"""
+                INSERT INTO exercise_history ({", ".join(_HISTORY_COLUMNS)})
+                VALUES ({", ".join("?" for _ in _HISTORY_COLUMNS)})
+                """,
+                _history_values(entry, self.owner_scope),
+            )
+            row_id = int(cursor.lastrowid or 0)
+            self._connection.commit()
+        except PracticeStoreError:
+            try:
+                self._connection.rollback()
+            except sqlite3.Error:
+                pass
+            raise
+        except sqlite3.Error as error:
+            try:
+                self._connection.rollback()
+            except sqlite3.Error:
+                pass
+            raise PracticeStoreError("exercise history was not saved") from error
+        return ExerciseHistoryEntry(
+            exercise_instance_id=entry.exercise_instance_id,
+            session_id=entry.session_id,
+            vocab_id=entry.vocab_id,
+            language_code=entry.language_code,
+            actual_kind=entry.actual_kind,
+            intended_kind=entry.intended_kind,
+            review_purpose=entry.review_purpose,
+            occurred_at=entry.occurred_at,
+            history_id=row_id,
+        )
+
+    def exercise_history_for_vocab(
+        self, vocab_id: str, language_code: str
+    ) -> list[ExerciseHistoryEntry]:
+        code = str(language_code or "").strip().lower()
+        try:
+            rows = self._connection.execute(
+                """
+                SELECT * FROM exercise_history
+                WHERE vocab_id = ? AND language_code = ?
+                ORDER BY history_id ASC
+                """,
+                (str(vocab_id or "").strip(), code),
+            ).fetchall()
+        except sqlite3.OperationalError as error:
+            if "no such table" in str(error).lower():
+                return []
+            raise PracticeStoreError("exercise history could not be read") from error
+        except sqlite3.Error as error:
+            raise PracticeStoreError("exercise history could not be read") from error
+        found = []
+        for row in rows:
+            try:
+                entry = _history_from_row(row)
+                validate_exercise_history_entry(entry)
+            except (PracticeRecordError, KeyError, TypeError, ValueError):
+                continue
+            found.append(entry)
+        return found
+
     def _close_quietly(self) -> None:
         connection = self._connection
         self._connection = None
@@ -307,6 +402,28 @@ class PracticeStore:
             )
             self._connection.execute(
                 """
+                CREATE TABLE IF NOT EXISTS exercise_history (
+                    history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    exercise_instance_id TEXT NOT NULL UNIQUE,
+                    session_id TEXT NOT NULL,
+                    vocab_id TEXT NOT NULL,
+                    language_code TEXT NOT NULL,
+                    actual_kind TEXT NOT NULL,
+                    intended_kind TEXT NOT NULL,
+                    review_purpose TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    owner_scope TEXT NOT NULL
+                )
+                """
+            )
+            self._connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_exercise_history_vocab_lang
+                ON exercise_history (language_code, vocab_id, history_id)
+                """
+            )
+            self._connection.execute(
+                """
                 INSERT INTO meta (key, value) VALUES ('schema_version', ?)
                 ON CONFLICT(key) DO NOTHING
                 """,
@@ -348,6 +465,25 @@ class PracticeStore:
             validate_practice_record(found)
         except (PracticeRecordError, KeyError, TypeError, ValueError) as error:
             raise PracticeStoreError("stored practice row is invalid") from error
+        return found
+
+    def _find_history_locked(
+        self, entry: ExerciseHistoryEntry
+    ) -> Optional[ExerciseHistoryEntry]:
+        row = self._connection.execute(
+            """
+            SELECT * FROM exercise_history
+            WHERE exercise_instance_id = ?
+            """,
+            (entry.exercise_instance_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            found = _history_from_row(row)
+            validate_exercise_history_entry(found)
+        except (PracticeRecordError, KeyError, TypeError, ValueError) as error:
+            raise PracticeStoreError("stored exercise history row is invalid") from error
         return found
 
 
@@ -423,4 +559,55 @@ def load_history(store: PracticeStore, vocab_ids: Sequence[str], language_code: 
     found = []
     for vocab_id in vocab_ids:
         found.extend(store.for_vocab(vocab_id, language_code))
+    return found
+
+
+def _history_values(entry: ExerciseHistoryEntry, owner_scope: str) -> tuple:
+    return (
+        entry.exercise_instance_id,
+        entry.session_id,
+        entry.vocab_id,
+        entry.language_code,
+        entry.actual_kind,
+        entry.intended_kind,
+        entry.review_purpose,
+        entry.occurred_at,
+        owner_scope,
+    )
+
+
+def _history_from_row(row: sqlite3.Row) -> ExerciseHistoryEntry:
+    return ExerciseHistoryEntry(
+        exercise_instance_id=row["exercise_instance_id"],
+        session_id=row["session_id"],
+        vocab_id=row["vocab_id"],
+        language_code=row["language_code"],
+        actual_kind=row["actual_kind"],
+        intended_kind=row["intended_kind"],
+        review_purpose=row["review_purpose"],
+        occurred_at=row["occurred_at"],
+        history_id=int(row["history_id"] or 0),
+    )
+
+
+def _same_history_entry(
+    stored: ExerciseHistoryEntry, incoming: ExerciseHistoryEntry
+) -> bool:
+    return (
+        stored.exercise_instance_id == incoming.exercise_instance_id
+        and stored.session_id == incoming.session_id
+        and stored.vocab_id == incoming.vocab_id
+        and stored.language_code == incoming.language_code
+        and stored.actual_kind == incoming.actual_kind
+        and stored.intended_kind == incoming.intended_kind
+        and stored.review_purpose == incoming.review_purpose
+    )
+
+
+def load_exercise_history(
+    store: PracticeStore, vocab_ids: Sequence[str], language_code: str
+) -> list[ExerciseHistoryEntry]:
+    found = []
+    for vocab_id in vocab_ids:
+        found.extend(store.exercise_history_for_vocab(vocab_id, language_code))
     return found

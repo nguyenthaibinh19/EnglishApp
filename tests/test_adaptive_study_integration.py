@@ -89,6 +89,9 @@ def _isolate(monkeypatch, data: Path, *, adaptive: bool = True) -> None:
     monkeypatch.setattr(config, "is_frozen", lambda: False)
     monkeypatch.setattr(config, "LOCK_SCREEN", False)
     monkeypatch.setattr(config, "QUIZ_TARGET_CORRECT", 2)
+    import dictionary
+
+    monkeypatch.setattr(dictionary, "is_ready", lambda *_a, **_k: True)
     config.clear_account()
     config.reload()
 
@@ -245,7 +248,7 @@ def test_practice_init_failure_is_unavailable_not_saved(tmp_path, monkeypatch):
     assert built.practice.unavailable is True
 
 
-def test_future_fallback_fills_when_requested(tmp_path, monkeypatch):
+def test_future_fallback_fills_when_requested_and_marks_practice_only(tmp_path, monkeypatch):
     data = tmp_path / "fallback"
     _isolate(monkeypatch, data)
     words = []
@@ -280,10 +283,16 @@ def test_future_fallback_fills_when_requested(tmp_path, monkeypatch):
     )
     assert built.ok is True
     assert built.selected_count == 5
-    assert built.session.counters.planned == 5
+    assert built.due_new_count == 3
+    assert built.future_fallback_count == 2
+    assert len(built.practice_only_ids) == 2
+    for vid in built.practice_only_ids:
+        assert built.session.is_authoritative_eligible(vid) is False
 
 
 def test_assisted_practice_zero_outbox_signed_in(tmp_path, monkeypatch):
+    from adaptive_vocabulary import SESSION_PURPOSE_FREE_REVIEW
+
     data = tmp_path / "signed"
     _isolate(monkeypatch, data)
     from account_local_store import AccountLocalStore
@@ -300,28 +309,64 @@ def test_assisted_practice_zero_outbox_signed_in(tmp_path, monkeypatch):
     bundle = open_study_data("nl", data_root=str(data))
     identity = capture_identity("nl", data_root=str(data))
     practice = open_practice_store(identity)
-    built = build_integrated_session(
-        bundle, planned_count=1, practice_store=practice, rng=random.Random(7)
-    )
-    assert built.ok
-    controller = built.session
     outbox_before = _outbox_count(data, user_id)
-    card = controller.current_card()
-    if card.kind == "multiple_choice":
-        result = controller.submit(choice_index=card.correct_index)
-    else:
-        result = controller.submit(card.reveal_word)
-    if result.practice is not None:
-        practice.append(result.practice)
+
+    # Recognition (MC) and assisted (missing_letters / guided_typing) produce ZERO outbox events.
+    for forced_kind in ("multiple_choice", "missing_letters", "guided_typing"):
+        from adaptive_vocabulary import AdaptiveVocabularySession
+
+        ctrl = AdaptiveVocabularySession(
+            _entries(1),
+            language_code="nl",
+            pool=_entries(4),
+            rng=random.Random(7),
+            level_overrides={FIETS: forced_kind},
+        )
+        card = ctrl.current_card()
+        if card.kind == "multiple_choice":
+            res = ctrl.submit(choice_index=card.correct_index)
+        else:
+            res = ctrl.submit(card.reveal_word)
+        assert res.write is None
+        assert res.practice is not None
+        practice.append(res.practice)
+        if res.history_entry is not None:
+            practice.append_exercise_history(res.history_entry)
         assert _outbox_count(data, user_id) == outbox_before
-    assert result.write is not None
-    assert result.completed_word is True
+
+    # Free-review independent recall produces ZERO outbox events.
+    fr_built = build_integrated_session(
+        bundle,
+        planned_count=1,
+        practice_store=practice,
+        rng=random.Random(7),
+        allow_future_fallback=True,
+        session_purpose=SESSION_PURPOSE_FREE_REVIEW,
+    )
+    assert fr_built.ok
+    fr_ctrl = fr_built.session
+    fr_card = fr_ctrl.current_card()
+    fr_res = fr_ctrl.submit(choice_index=fr_card.correct_index) if fr_card.kind == "multiple_choice" else fr_ctrl.submit(fr_card.reveal_word)
+    assert fr_res.write is None
+    assert _outbox_count(data, user_id) == outbox_before
+
+    # Eligible planned independent recall produces exactly +1 outbox event.
+    from adaptive_vocabulary import AdaptiveVocabularySession
+
+    ir_ctrl = AdaptiveVocabularySession(
+        _entries(1),
+        language_code="nl",
+        pool=_entries(4),
+        rng=random.Random(7),
+        level_overrides={FIETS: "independent_recall"},
+    )
+    ir_res = ir_ctrl.submit(ir_ctrl.current_card().reveal_word)
+    assert ir_res.write is not None
+    assert ir_res.write.mastered is True
     apply_independent_write(
-        bundle.progress, bundle.attempts, result.write, timestamp=utc_now_iso()
+        bundle.progress, bundle.attempts, ir_res.write, timestamp=utc_now_iso()
     )
     assert _outbox_count(data, user_id) == outbox_before + 1
-    controller.continue_card()
-    assert controller.finished is True
     practice.close()
 
 

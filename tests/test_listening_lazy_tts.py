@@ -115,7 +115,7 @@ def test_first_capability_check_uses_run_async(monkeypatch):
     assert app._listening_provider_resolving is True
     # work() not invoked by fake_async → resolve not yet run on UI path
     assert calls["resolve"] == 0
-    app.listening_check_label.config.assert_called()
+    app.listening_check_label.configure.assert_called()
 
 
 def test_provider_catalog_reused_after_discovery(monkeypatch):

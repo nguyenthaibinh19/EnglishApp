@@ -1,17 +1,26 @@
 """Wire unified Adaptive Vocabulary into the unlocked Home / StudyMaster path.
 
 Runtime activation is controlled by ``learning_runtime.resolve_learning_runtime_mode``.
-Locked ScreenGuard sessions stay on ``VocabQuizApp``. Practice events are stored
-separately in ``practice_records.db`` (distinct from ``account_study.db`` and the
-sync outbox) and track recent exercise kinds so sessions rotate exercise types
-per word.
+Locked ScreenGuard sessions stay on ``VocabQuizApp``. Practice records and
+exercise history live in device-local ``practice_records.db`` (distinct from
+``account_study.db`` and the sync outbox).
 
-Each word in an unlocked session gets one varied exercise (multiple choice,
-missing letters, or typing) and counts as one completed word toward
-``DailyStudyPlan.planned_vocab_count``. When ``allow_future_fallback=True``
-(used by ``StudyMaster.open_adaptive_vocab_section``), future-review words fill
-in after due/new candidates so a sufficiently large deck is not blocked by SRS
-scheduling.
+Exercise completion vs SRS mastery (F1):
+- Each planned word gets one varied active exercise per session
+  (multiple choice, missing letters, or independent recall), rotated via
+  bounded LRU ordering across feasible active kinds (F3).
+- Recognition and assisted submissions may complete a word in the session and
+  persist locally to ``practice_records.db``, NEVER emitting an authoritative
+  ``IndependentWrite``, ``LearningAttempt``, SRS update, or sync outbox event.
+- Only eligible unassisted independent recall on NEW/DUE words in a ``planned``
+  session writes authoritative learning evidence.
+
+Write-eligibility boundary (F2):
+- ``allow_future_fallback`` defaults to ``False`` for strict due/new callers.
+- When ``allow_future_fallback=True`` (used by unlocked ``StudyMaster``),
+  FUTURE fallback words fill remaining slots and are strictly practice-only.
+- ``free_review`` sessions (opened after today's goal is complete) are strictly
+  practice-only even on independent recall and cannot attach a completion bridge.
 """
 
 from __future__ import annotations
@@ -25,6 +34,9 @@ from typing import Optional, Sequence
 
 import config
 from adaptive_vocabulary import (
+    SESSION_PURPOSE_FREE_REVIEW,
+    SESSION_PURPOSE_PLANNED,
+    SESSION_PURPOSES,
     AdaptivePreviewRefused,
     AdaptiveSessionBridge,
     AdaptiveVocabularySession,
@@ -32,6 +44,7 @@ from adaptive_vocabulary import (
 from practice_store import (
     PracticeStore,
     PracticeStoreError,
+    load_exercise_history,
     load_history,
     open_account_store,
     open_guest_store,
@@ -291,7 +304,16 @@ def open_practice_availability(identity: AdaptiveStudyIdentity) -> PracticeAvail
     return PracticeAvailability(status="ok", store=store)
 
 
-def select_due_new_entries(
+@dataclass(frozen=True)
+class SelectedEntries:
+    """Selection split distinguishing NEW/DUE words from FUTURE fallback words."""
+
+    entries: tuple[dict, ...]
+    due_new_ids: frozenset[str] = frozenset()
+    future_fallback_ids: frozenset[str] = frozenset()
+
+
+def select_session_entries(
     store,
     progress,
     limit: int,
@@ -299,18 +321,19 @@ def select_due_new_entries(
     now: Optional[datetime] = None,
     *,
     allow_future_fallback: bool = False,
-) -> list:
-    """Due and new words first, deduped by stable vocab id.
+) -> SelectedEntries:
+    """Select NEW/DUE words first (shuffled, deduped by valid vocab id).
 
-    When ``allow_future_fallback`` is True, fill any remaining slots with future
-    review words ordered by soonest due date first.
+    When ``allow_future_fallback`` is True, fill remaining slots with FUTURE
+    words ordered by soonest due date first, tagged in ``future_fallback_ids``
+    so callers enforce practice-only handling.
     """
     from scheduler import _stats_for_entry
     from srs import due_priority_key, ensure_utc, is_due, utc_now
 
     total = store.count() if store is not None else 0
     if total <= 0 or int(limit) <= 0:
-        return []
+        return SelectedEntries(entries=())
     moment = ensure_utc(now or utc_now())
     due_indices = []
     future_indices = []
@@ -329,6 +352,8 @@ def select_due_new_entries(
     ordered = list(due_indices)
     rng.shuffle(ordered)
     chosen = []
+    due_new_ids = set()
+    future_fallback_ids = set()
     seen = set()
     for index in ordered:
         if len(chosen) >= int(limit):
@@ -340,6 +365,7 @@ def select_due_new_entries(
         if not vid or vid in seen:
             continue
         seen.add(vid)
+        due_new_ids.add(vid)
         chosen.append(entry)
     if allow_future_fallback and len(chosen) < int(limit):
         future_indices.sort(key=lambda item: item[0])
@@ -353,8 +379,39 @@ def select_due_new_entries(
             if not vid or vid in seen:
                 continue
             seen.add(vid)
+            future_fallback_ids.add(vid)
             chosen.append(entry)
-    return chosen
+    return SelectedEntries(
+        entries=tuple(chosen),
+        due_new_ids=frozenset(due_new_ids),
+        future_fallback_ids=frozenset(future_fallback_ids),
+    )
+
+
+def select_due_new_entries(
+    store,
+    progress,
+    limit: int,
+    rng: random.Random,
+    now: Optional[datetime] = None,
+    *,
+    allow_future_fallback: bool = False,
+) -> list:
+    """Due and new words first, deduped by stable vocab id.
+
+    When ``allow_future_fallback`` is True, fill any remaining slots with future
+    review words ordered by soonest due date first.
+    """
+    return list(
+        select_session_entries(
+            store,
+            progress,
+            limit,
+            rng,
+            now=now,
+            allow_future_fallback=allow_future_fallback,
+        ).entries
+    )
 
 
 @dataclass(frozen=True)
@@ -366,6 +423,10 @@ class IntegratedSessionBuild:
     session: Optional[AdaptiveVocabularySession] = None
     practice: PracticeAvailability = PracticeAvailability(status="disabled")
     refusal_reason: str = ""
+    session_purpose: str = SESSION_PURPOSE_PLANNED
+    due_new_count: int = 0
+    future_fallback_count: int = 0
+    practice_only_ids: frozenset[str] = frozenset()
 
     @property
     def ok(self) -> bool:
@@ -386,8 +447,12 @@ def build_integrated_session(
     rng: Optional[random.Random] = None,
     now=None,
     allow_future_fallback: bool = False,
+    session_purpose: str = SESSION_PURPOSE_PLANNED,
 ) -> IntegratedSessionBuild:
     """Build one adaptive session only when eligible unique words equal planned_count."""
+    purpose = str(session_purpose or SESSION_PURPOSE_PLANNED).strip().lower()
+    if purpose not in SESSION_PURPOSES:
+        raise ValueError(f"Unsupported session_purpose: {session_purpose!r}")
     rng = rng or random.Random()
     required = max(0, int(planned_count))
     availability = practice
@@ -397,7 +462,7 @@ def build_integrated_session(
         else:
             availability = PracticeAvailability(status="disabled")
 
-    planned = select_due_new_entries(
+    selection = select_session_entries(
         bundle.vocab,
         bundle.progress,
         required,
@@ -405,6 +470,7 @@ def build_integrated_session(
         now=now,
         allow_future_fallback=allow_future_fallback,
     )
+    planned = list(selection.entries)
     selected = len(planned)
     if required <= 0:
         return IntegratedSessionBuild(
@@ -412,6 +478,7 @@ def build_integrated_session(
             selected_count=0,
             practice=availability,
             refusal_reason="no_planned_target",
+            session_purpose=purpose,
         )
     if selected != required:
         return IntegratedSessionBuild(
@@ -419,20 +486,25 @@ def build_integrated_session(
             selected_count=selected,
             practice=availability,
             refusal_reason="insufficient_eligible_words",
+            session_purpose=purpose,
+            due_new_count=len(selection.due_new_ids),
+            future_fallback_count=len(selection.future_fallback_ids),
         )
 
     history: list = []
+    exercise_history: list = []
     history_error = ""
     store = availability.store if availability is not None else None
+    vocab_ids = [entry_id(entry) for entry in planned]
     if store is not None and availability.ok:
         try:
-            history = load_history(
-                store,
-                [entry_id(entry) for entry in planned],
-                bundle.language_code,
+            history = load_history(store, vocab_ids, bundle.language_code)
+            exercise_history = load_exercise_history(
+                store, vocab_ids, bundle.language_code
             )
         except PracticeStoreError as error:
             history = []
+            exercise_history = []
             history_error = str(error or "practice history unavailable")
             availability = PracticeAvailability(
                 status="unavailable",
@@ -455,6 +527,10 @@ def build_integrated_session(
         pool = [entry for entry in pool if entry is not None and entry_id(entry)]
     except Exception:
         pool = list(planned)
+    if purpose == SESSION_PURPOSE_FREE_REVIEW:
+        practice_only_ids = frozenset(vid for vid in vocab_ids if vid)
+    else:
+        practice_only_ids = selection.future_fallback_ids
     session = AdaptiveVocabularySession(
         planned,
         language_code=bundle.language_code,
@@ -462,8 +538,11 @@ def build_integrated_session(
         progress_words=progress_words,
         attempts=attempts,
         practice_history=history,
+        exercise_history=exercise_history,
         rng=rng,
         now=now,
+        session_purpose=purpose,
+        practice_only_vocab_ids=practice_only_ids,
     )
     # Session construction also drops invalid/duplicate ids; re-check equality.
     if int(session.counters.planned or 0) != required:
@@ -472,12 +551,19 @@ def build_integrated_session(
             selected_count=int(session.counters.planned or 0),
             practice=availability,
             refusal_reason="insufficient_eligible_words",
+            session_purpose=purpose,
+            due_new_count=len(selection.due_new_ids),
+            future_fallback_count=len(selection.future_fallback_ids),
         )
     return IntegratedSessionBuild(
         required_count=required,
         selected_count=required,
         session=session,
         practice=availability,
+        session_purpose=purpose,
+        due_new_count=len(selection.due_new_ids),
+        future_fallback_count=len(selection.future_fallback_ids),
+        practice_only_ids=practice_only_ids,
     )
 
 
