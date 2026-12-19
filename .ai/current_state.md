@@ -37,10 +37,11 @@
 - **Accepted preflight:** Phase 20.3B R4 implementation `cd490bce3c2dbcb1774677e7df43c217016e445a`; reviewed tip `557a1925e684c666d3fc59a7320a951eb16cb081` (PR #46, unmerged). Evidence and limits: [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md).
 - **Working model (Owner decision 2026-12-19):** Owner controls roadmap/scope/pace; Antigravity primary implementer and `.ai/` maintainer; ChatGPT Tech Lead / Architect; Codex independent QA after major Tech Lead reviews; Cursor optional support. Historical: 2026-12-17 Owner+ChatGPT primary. [workflow](agent_playbook/AI_AGENT_WORKFLOW.md).
 - **Final docs checkpoint accepted:** `59d93a3469878868f750773875bdd4bf6e4759b7` received Tech Lead acceptance (`APP_FINAL_DOCUMENTATION_RECONCILIATION_ARCHITECT_ACCEPTED`, `APP_CURSOR_TO_ANTIGRAVITY_HANDOFF_READY`). Cursor documentation reconciliation is **CLOSED**. Antigravity onboarding complete (`APP_ANTIGRAVITY_PRIMARY_DEVELOPER_ONBOARDING_COMPLETE`).
-- **Active feature/review branch:** `feat/ui-unification` (branched from PR #46 `e64e711b52103547979e5e88710416f4e6cbdfcb`; PR #46 untouched and unmerged).
-  - Code/tests commit: `8d2f15b1b035328c8a40db675ea0b5111616bf62` — Wave 1 + Wave 2 CustomTkinter UI unification + unified single-exercise varied Vocabulary mode (1 exercise/word, single `Từ vựng` button, `allow_future_fallback=True` for unlocked StudyMaster, resolved `adaptive_study.py` docstring and StudyMaster `LG_ADAPTIVE_STUDY` copy debt).
+- **Active feature/review branch:** `feat/ui-unification` (PR [#47](https://github.com/nguyenthaibinh19/EnglishApp/pull/47), base `phase20.3b/production-connected-validation` @ `e64e711b52103547979e5e88710416f4e6cbdfcb`; PR #46 untouched and unmerged).
+  - Prior reviewed code/tests: `8d2f15b1b035328c8a40db675ea0b5111616bf62` (docs `a0dad1d1cc457f69a0534bb81819dde6335cdb89`).
+  - **Tech Lead corrections commit (F1–F4):** `96ef8bfcc9851f2341eb3fd04980d6e248e4a861` — separated exercise completion from SRS mastery (F1), enforced domain + UI practice-only boundaries for `FUTURE` fallback and `free_review` (F2), added additive `exercise_history` table + bounded LRU rotation without 5s heuristic (F3), hardened CTK `5.2.2` dropdown cleanup & `StudyMasterApp` timer teardown (F4).
   - Status: **`DEVELOPER-TESTED` / `PENDING TECH LEAD REVIEW`** — NOT Architect-accepted, NOT independently QA'd, NOT a public GitHub Release.
-  - Local Owner-authorized production EXE build & install (2026-12-19): `dist\langstudyguard.exe` (`37,051,409` B, SHA-256 `7875692B6304421F4A6B232827618EE95A9EF58B241CDDE2D9827CDA402DC3A4`, channel `production`, version `1.6.0`, commit `8d2f15b1b035`, `account_server_url` only) copied to `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe`. Prior v1.5.0 backed up to `langstudyguard.v1.5.0.exe.bak` (`36,250,260` B, SHA-256 `6954DBDADEC226140AC35E55395FFDA0C20A31B1EBAFFDE643C7EDCD6D6EE1E9`). `%APPDATA%\langstudyguard` and Startup shortcut untouched. Public GitHub Release remains **v1.5.0**.
+  - Local installed EXE note: `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe` (`37,051,409` B, SHA-256 `7875692B6304421F4A6B232827618EE95A9EF58B241CDDE2D9827CDA402DC3A4`, built from prior `8d2f15b1b035`) and v1.5.0 backup `langstudyguard.v1.5.0.exe.bak` (`6954DBDADEC226140AC35E55395FFDA0C20A31B1EBAFFDE643C7EDCD6D6EE1E9`) were **left untouched** during F1–F4 corrections. Public GitHub Release remains **v1.5.0**.
 - **Owner Memory sync:** after accepted merge to verified remote `main`, `brain sync --project-id english-app`. Do not sync from unmerged branches. Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` remains unresolved.
 - **Next:** ChatGPT Tech Lead review of `feat/ui-unification` PR (base `phase20.3b/production-connected-validation`), then independent Codex QA if requested. Frozen R4 RC, production-connected execution, controlled upgrade, PR #46 merge, and public GitHub Release remain separately Owner-gated.
 - **Coordination:** [ACTIVE_HANDOFF.md](agent_playbook/ACTIVE_HANDOFF.md).
@@ -55,8 +56,8 @@
 
 ## Next authorized action
 
-1. ChatGPT Tech Lead reviews `feat/ui-unification` PR (`8d2f15b1b035` + docs checkpoint) against `phase20.3b/production-connected-validation`; Codex independent QA follows after Tech Lead review as agreed.
-2. Only under a **new** Owner brief: actual frozen R4 RC build and isolated smoke; separately scoped connected smoke and/or controlled upgrade.
+1. ChatGPT Tech Lead reviews corrected PR #47 (`96ef8bfcc985` + docs checkpoint) against `phase20.3b/production-connected-validation`; Codex independent QA follows only after Tech Lead acceptance.
+2. Only under a **new** Owner brief: actual frozen R4 RC build and isolated smoke; rebuilding local EXE with `96ef8bfcc985`; connected smoke and/or controlled upgrade.
 3. Merging PRs to `main` and publishing a public GitHub Release remain separately Owner-gated.
 
 ## Pointers (WARM)

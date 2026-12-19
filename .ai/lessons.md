@@ -60,3 +60,10 @@ Durable engineering lessons from Phases 1–14. Prefer these over repeating past
 - Tests should assert **behavior / invariants**, not private implementation details.
 - Do not invent CI/CD, schemas, or features in docs that the repo does not support.
 - Chat is disposable context; **repository memory** (`.ai/` + code + tests + Git) is durable.
+
+## CustomTkinter & vocabulary semantics (PR #47)
+
+- Exercise completion, practice history, authoritative `LearningAttempt`, and SRS mastery are distinct concepts; recognition/assisted answers and `FUTURE`/free-review rounds must not silently mutate SRS or enqueue outbox events.
+- Exercise rotation must use monotonic event ordering over actual rendered kinds rather than fuzzy timestamp tolerances.
+- In CustomTkinter `5.2.2`, `CTkOptionMenu.destroy()` leaves `_dropdown_menu` registered in `ScalingTracker`; isolate any private-API cleanup in `app/ui_foundation.py`, make it idempotent, and remove only that dropdown's bound callback (`cb.__self__ is dropdown`).
+- Cancel `root.after(...)` jobs on container `<Destroy>` and stub `dictionary.is_ready` in isolated Tk lifecycle tests so modal dictionary-download `wait_window` calls do not hang `mainloop()`.

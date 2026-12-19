@@ -48,22 +48,39 @@ The 19.4B refusal of production AppData for every identity is historical. Curren
 
 Still refused: production install directory, recovery/incident paths, protected `%APPDATA%\langstudyguard-rc`, retired `20d1-candidate` / `20d2-readiness` as production, guest-to-account import, and Cloud Sync of practice rows. This amendment does not authorize a public release or production-connected execution.
 
-## Proposed Amendment — Unified single-exercise vocabulary rotation (2026-12-19, PENDING TECH LEAD REVIEW)
+## Proposed Amendment — Unified single-exercise vocabulary & F1–F3 boundaries (2026-12-19, DEVELOPER-TESTED / PENDING TECH LEAD REVIEW)
 
-Status: **PROPOSED AMENDMENT — DEVELOPER-TESTED, PENDING TECH LEAD REVIEW** (branch `feat/ui-unification`, code commit `8d2f15b1b035`). Not yet Architect-accepted or independently QA'd.
+Status: **PROPOSED AMENDMENT — DEVELOPER-TESTED, PENDING TECH LEAD REVIEW** (branch `feat/ui-unification`, prior reviewed commit `8d2f15b1b035`, corrected commit `96ef8bfcc985`). All original Accepted ADR-026 text above remains unchanged. Not Architect-accepted and not independently QA'd.
 
 ### Context
 
-Owner trial feedback found the 5-step per-word intra-session climb (`introduction -> multiple_choice -> missing_letters -> guided_typing -> independent_recall`) excessive (~25 steps for a 5-word session). The Owner directed merging the duplicate `Adaptive` and `Vocabulary` buttons in `StudyMaster` into a single `Vocabulary` / `Từ vựng` entry and presenting **one varied active exercise per word per session** (rotating across sessions between multiple choice, missing letters, and typing).
+Owner trial feedback found the 5-step per-word intra-session climb (`introduction -> multiple_choice -> missing_letters -> guided_typing -> independent_recall`) excessive (~25 steps for 5 words). The initial PR #47 implementation (`8d2f15b1b035`) merged the duplicate `Adaptive` / `Từ vựng` buttons and switched to one exercise per word, but Tech Lead review identified merge blockers: recognition/assisted answers emitted `IndependentWrite(mastered=True)`, `FUTURE` fallback and `free_review` could alter SRS, and exercise rotation relied on a 5-second fuzzy timestamp heuristic.
 
-### Proposed change
+### Corrected design (F1–F3)
 
-- `practice_records.db` remains a **separate, device-local, append-only SQLite file** (never merged into `account_study.db`, never imported from guest to account, never enqueued into the Cloud Sync outbox).
-- Practice records are now used to track each word's most recent exercise kind for cross-session rotation (`_last_exercise_kind` compares practice and attempt timestamps within 5 seconds so simultaneous writes do not shadow a recent `multiple_choice` or `missing_letters` exercise).
-- Active-exercise submissions (`multiple_choice`, `missing_letters`, `guided_typing`, and `independent_recall`) now complete the word in one correct answer and emit an authoritative `IndependentWrite` (`Progress.record` + `LearningAttempt`) so Home, Progress, Library, SRS `due_at`, Mistake Book, and Cloud Sync reflect every studied word truthfully.
-- `apply_independent_write` passes `hint_used=bool(write.hint_used)` faithfully: requesting assistance (`independent_recall -> guided_typing`) or failing `independent_recall` twice into `guided_typing` sets `hint_used=True` and therefore `mastered=False`.
-- Explicit `introduction` cards still emit `acknowledged` practice rows with `write=None`.
+1. **One varied active exercise per word per session (no mandatory 5-step climb):**
+   - Active pool: `multiple_choice`, `missing_letters`, `independent_recall`.
+   - Bounded retries and assistance (`request_assistance` / 2 IR failures -> `guided_typing`) remain available within the session.
+2. **Exercise completion vs SRS mastery (F1):**
+   - `multiple_choice` (recognition), `missing_letters` (assisted, even without extra hints), and `guided_typing` (assisted) may complete a word in the current session (`words_completed += 1`), emit a device-local `PracticeRecord` + `ExerciseHistoryEntry`, and **never** emit an `IndependentWrite` (`write=None` for both correct and wrong answers).
+   - They never call `Progress.record`, never append `LearningAttempt`, never alter SRS `streak` / `due_at` / `interval_days` / `wrong`, and never enqueue a Cloud Sync progress event.
+   - `introduction` stays acknowledgement-only (`outcome="acknowledged"`, `write=None`).
+   - Only eligible, unassisted `independent_recall` on NEW/DUE words in a `planned` session emits `IndependentWrite` (`exact` -> `mastered=True`, `near` -> complete with `mastered=False`, `wrong` -> requeue with `mastered=False`).
+3. **Explicit write-eligibility boundary for `FUTURE` fallback and `free_review` (F2):**
+   - `allow_future_fallback` defaults to `False` for strict due/new callers. Unlocked `StudyMaster` passes `True` and `select_session_entries` separates `due_new_ids` from `future_fallback_ids`.
+   - `FUTURE` fallback words and `session_purpose="free_review"` sessions are strictly `practice_only` at the domain layer (`AdaptiveVocabularySession`) and defense-in-depth at the UI layer (`main.py` passes `bridge=None, progress=None, attempts=None, on_completed=None` for free review; `AdaptiveSessionBridge` and `AdaptiveVocabularyApp` refuse attaching a completion bridge to `free_review`).
+   - Even exact/near/wrong `independent_recall` in `FUTURE` fallback or `free_review` produces `write=None` (counted separately in `practice_only_recall_successes`), preserving SRS `streak`, `due_at`, `interval_days`, and `wrong`, and emitting no authoritative `LearningAttempt` or outbox event.
+   - Locked `ScreenGuard` sessions keep `VocabQuizApp` and its existing contract.
+4. **Additive `exercise_history` table & bounded LRU rotation (F3):**
+   - `practice_records.db` keeps `meta.schema_version = 1` and the `practice_records` table unchanged, and adds an additive `exercise_history` table (`history_id INTEGER PRIMARY KEY AUTOINCREMENT`, `exercise_instance_id UNIQUE`, `session_id`, `vocab_id`, `language_code`, `actual_kind`, `intended_kind`, `review_purpose`, `occurred_at`, `owner_scope`) — storing **no** raw learner answer text and **no** fake `LearningAttempt`s.
+   - `choose_exercise_kind` removes the 5-second fuzzy heuristic and uses bounded LRU selection over feasible active kinds ordered primarily by monotonic `exercise_history.history_id` (using `actual_kind`, never `intended_kind`), with strictly-later `attempts` appended and a deterministic `(parsed_utc, source_rank, index)` fallback for historical records without `exercise_history`.
+   - With all three active kinds feasible, every kind (including `independent_recall`) is guaranteed to appear at least once per 3 sessions; infeasible kinds are skipped safely.
+   - Account and language isolation are enforced identically to `practice_records`; guest rows are never imported into accounts.
 
-### Consequences / open review questions
+### Account Sync, limitations & compatibility
 
-Tech Lead should review whether counting `multiple_choice` and unhinted `missing_letters` exact answers as `mastered=True` in `LearningAttempt` / `Progress.record` aligns with long-term SRS expectations, or whether a follow-up phase should distinguish recognition/assisted mastery weighting without reintroducing the tedious 5-step per-word session flow.
+- `practice_records` and `exercise_history` remain **device-local only** (never in `account_study.db`, never enqueued into the Cloud Sync outbox, server progress-event contract unchanged).
+- Because rotation history is device-local, exercise order across different PCs is not guaranteed to be identical.
+- Older `practice_records.db` files lacking `exercise_history` open safely (`exercise_history_for_vocab` returns `[]` on missing table; `_prepare()` creates the table idempotently).
+- No weighted SRS algorithm is introduced in this task.
+- Open note: the locally installed EXE (`8d2f15b1b035`) predates these `96ef8bfcc985` corrections and was left untouched per task scope.
