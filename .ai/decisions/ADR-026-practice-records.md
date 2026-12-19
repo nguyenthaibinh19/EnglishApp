@@ -50,7 +50,7 @@ Still refused: production install directory, recovery/incident paths, protected 
 
 ## Proposed Amendment — Unified single-exercise vocabulary & F1–F3 boundaries (2026-12-19, DEVELOPER-TESTED / PENDING TECH LEAD REVIEW)
 
-Status: **PROPOSED AMENDMENT — DEVELOPER-TESTED, PENDING TECH LEAD REVIEW** (branch `feat/ui-unification`, prior reviewed commit `8d2f15b1b035`, corrected commit `96ef8bfcc985`). All original Accepted ADR-026 text above remains unchanged. Not Architect-accepted and not independently QA'd.
+Status: **PROPOSED AMENDMENT — DEVELOPER-TESTED, PENDING TECH LEAD REVIEW** (branch `feat/ui-unification`, prior reviewed commits `8d2f15b1b035` / `96ef8bfcc985`, F3 purpose-aware rotation correction `4d2aab8c5ba8`). All original Accepted ADR-026 text above remains unchanged. Not Architect-accepted and not independently QA'd.
 
 ### Context
 
@@ -71,11 +71,13 @@ Owner trial feedback found the 5-step per-word intra-session climb (`introductio
    - `FUTURE` fallback words and `session_purpose="free_review"` sessions are strictly `practice_only` at the domain layer (`AdaptiveVocabularySession`) and defense-in-depth at the UI layer (`main.py` passes `bridge=None, progress=None, attempts=None, on_completed=None` for free review; `AdaptiveSessionBridge` and `AdaptiveVocabularyApp` refuse attaching a completion bridge to `free_review`).
    - Even exact/near/wrong `independent_recall` in `FUTURE` fallback or `free_review` produces `write=None` (counted separately in `practice_only_recall_successes`), preserving SRS `streak`, `due_at`, `interval_days`, and `wrong`, and emitting no authoritative `LearningAttempt` or outbox event.
    - Locked `ScreenGuard` sessions keep `VocabQuizApp` and its existing contract.
-4. **Additive `exercise_history` table & bounded LRU rotation (F3):**
+4. **Additive `exercise_history` table & purpose-aware bounded LRU rotation (F3):**
    - `practice_records.db` keeps `meta.schema_version = 1` and the `practice_records` table unchanged, and adds an additive `exercise_history` table (`history_id INTEGER PRIMARY KEY AUTOINCREMENT`, `exercise_instance_id UNIQUE`, `session_id`, `vocab_id`, `language_code`, `actual_kind`, `intended_kind`, `review_purpose`, `occurred_at`, `owner_scope`) — storing **no** raw learner answer text and **no** fake `LearningAttempt`s.
-   - `choose_exercise_kind` removes the 5-second fuzzy heuristic and uses bounded LRU selection over feasible active kinds ordered primarily by monotonic `exercise_history.history_id` (using `actual_kind`, never `intended_kind`), with strictly-later `attempts` appended and a deterministic `(parsed_utc, source_rank, index)` fallback for historical records without `exercise_history`.
-   - With all three active kinds feasible, every kind (including `independent_recall`) is guaranteed to appear at least once per 3 sessions; infeasible kinds are skipped safely.
-   - Account and language isolation are enforced identically to `practice_records`; guest rows are never imported into accounts.
+   - **Reproduced starvation scenario (resolved in `4d2aab8c5ba8`):** Prior commit `96ef8bfcc985` mixed `planned`, `free_review`, and `future_fallback` rows inside `_ordered_recent_actual_kinds()`. Repeating `planned -> free_review -> free_review` for 6 days caused `planned` to emit `missing_letters` all 6 times (`0` authoritative `independent_recall` opportunities) while `independent_recall` occurred only in `free_review`.
+   - **Purpose-aware fix:** For an eligible NEW/DUE word in a `planned` session, `_ordered_recent_actual_kinds` filters `exercise_history` to `review_purpose == "planned"` (and does **not** fall through to legacy `practice_records` once any `exercise_history` row exists for that word/language). Practice-only sessions (`free_review` / `future_fallback`) continue seeing all `exercise_history` rows to preserve immediate cross-purpose variety without interfering with the planned rotation guarantee.
+   - Pre-history legacy attempts (`< earliest_ts`) and strictly-later attempts (`> latest_ts`, e.g., locked `VocabQuizApp`) remain preserved in chronological order; legacy v1 databases without `exercise_history` open cleanly without losing historical `PracticeRecord` rows and fall back deterministically by `(parsed_utc, source_rank, index)`.
+   - **Guarantee & conditions:** When all three active kinds are feasible and local `exercise_history` is persisted, every feasible kind (including authoritative `independent_recall`) is selected at least once every `<= 3` eligible `planned` sessions in which that word is selected and submitted (not abandoned). Infeasible kinds are skipped safely.
+   - **Not guaranteed:** across different devices (history is device-local), when practice storage is unavailable, when a session/exercise is abandoned, or for words never selected into a `planned` session.
 
 ### Account Sync, limitations & compatibility
 
