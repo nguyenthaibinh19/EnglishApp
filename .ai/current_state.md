@@ -37,8 +37,12 @@
 - **Accepted preflight:** Phase 20.3B R4 implementation `cd490bce3c2dbcb1774677e7df43c217016e445a`; reviewed tip `557a1925e684c666d3fc59a7320a951eb16cb081` (PR #46, unmerged). Evidence and limits: [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md).
 - **Working model (Owner decision 2026-12-19):** Owner controls roadmap/scope/pace; Antigravity primary implementer and `.ai/` maintainer; ChatGPT Tech Lead / Architect; Codex independent QA after major Tech Lead reviews; Cursor optional support. Historical: 2026-12-17 Owner+ChatGPT primary. [workflow](agent_playbook/AI_AGENT_WORKFLOW.md).
 - **Final docs checkpoint accepted:** `59d93a3469878868f750773875bdd4bf6e4759b7` received Tech Lead acceptance (`APP_FINAL_DOCUMENTATION_RECONCILIATION_ARCHITECT_ACCEPTED`, `APP_CURSOR_TO_ANTIGRAVITY_HANDOFF_READY`). Cursor documentation reconciliation is **CLOSED**. Antigravity onboarding complete (`APP_ANTIGRAVITY_PRIMARY_DEVELOPER_ONBOARDING_COMPLETE`).
-- **Owner Memory sync:** after accepted merge to verified remote `main`, `brain sync --project-id english-app`. Do not sync from this unmerged branch. Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` remains unresolved.
-- **Next:** Antigravity works directly with the Owner on the Owner's next selected task. Frozen R4 RC, production-connected execution, controlled upgrade, PR #46 merge, and public release remain separately Owner-gated.
+- **Active feature/review branch:** `feat/ui-unification` (branched from PR #46 `e64e711b52103547979e5e88710416f4e6cbdfcb`; PR #46 untouched and unmerged).
+  - Code/tests commit: `8d2f15b1b035328c8a40db675ea0b5111616bf62` — Wave 1 + Wave 2 CustomTkinter UI unification + unified single-exercise varied Vocabulary mode (1 exercise/word, single `Từ vựng` button, `allow_future_fallback=True` for unlocked StudyMaster, resolved `adaptive_study.py` docstring and StudyMaster `LG_ADAPTIVE_STUDY` copy debt).
+  - Status: **`DEVELOPER-TESTED` / `PENDING TECH LEAD REVIEW`** — NOT Architect-accepted, NOT independently QA'd, NOT a public GitHub Release.
+  - Local Owner-authorized production EXE build & install (2026-12-19): `dist\langstudyguard.exe` (`37,051,409` B, SHA-256 `7875692B6304421F4A6B232827618EE95A9EF58B241CDDE2D9827CDA402DC3A4`, channel `production`, version `1.6.0`, commit `8d2f15b1b035`, `account_server_url` only) copied to `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe`. Prior v1.5.0 backed up to `langstudyguard.v1.5.0.exe.bak` (`36,250,260` B, SHA-256 `6954DBDADEC226140AC35E55395FFDA0C20A31B1EBAFFDE643C7EDCD6D6EE1E9`). `%APPDATA%\langstudyguard` and Startup shortcut untouched. Public GitHub Release remains **v1.5.0**.
+- **Owner Memory sync:** after accepted merge to verified remote `main`, `brain sync --project-id english-app`. Do not sync from unmerged branches. Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` remains unresolved.
+- **Next:** ChatGPT Tech Lead review of `feat/ui-unification` PR (base `phase20.3b/production-connected-validation`), then independent Codex QA if requested. Frozen R4 RC, production-connected execution, controlled upgrade, PR #46 merge, and public GitHub Release remain separately Owner-gated.
 - **Coordination:** [ACTIVE_HANDOFF.md](agent_playbook/ACTIVE_HANDOFF.md).
 
 ## Applicable restrictions
@@ -51,9 +55,9 @@
 
 ## Next authorized action
 
-1. Antigravity develops directly with the Owner on the Owner's next selected task (Cursor documentation reconciliation **CLOSED**; handoff accepted).
-2. Only under a **new** Owner brief: actual frozen RC build and isolated smoke; separately scoped connected smoke and/or controlled upgrade. Preflight acceptance is not execution permission.
-3. Public release / installed EXE replacement remain separately Owner-gated.
+1. ChatGPT Tech Lead reviews `feat/ui-unification` PR (`8d2f15b1b035` + docs checkpoint) against `phase20.3b/production-connected-validation`; Codex independent QA follows after Tech Lead review as agreed.
+2. Only under a **new** Owner brief: actual frozen R4 RC build and isolated smoke; separately scoped connected smoke and/or controlled upgrade.
+3. Merging PRs to `main` and publishing a public GitHub Release remain separately Owner-gated.
 
 ## Pointers (WARM)
 

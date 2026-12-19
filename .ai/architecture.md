@@ -47,6 +47,7 @@ Do not conflate “due now” with “requeued later in this session”. See [AD
 - Guest and account files stay separate. The file is not `account_study.db`.
 - Observable error classes are `near_match` and `incorrect_answer`. Practice older than the latest independent attempt does not override that attempt.
 - Persistence is authorized by `learning_persistence_policy` after runtime-mode, account, language, and exact data-root checks. See Environment identity, persistence, and Phase 20.3B activation. Phase 19.4C development-only Home writes are historical; proposed v1.6.0 merged source also opens authorized practice files for genuine production and production-connected RC. Public v1.5.0 does not contain this store.
+- On branch `feat/ui-unification` (`8d2f15b1b035`, `PENDING TECH LEAD REVIEW`), `practice_records.db` remains separate from `account_study.db` and the sync outbox, and also drives cross-session exercise-kind rotation (`_last_exercise_kind` compares practice and attempt timestamps within 5s). Active-exercise graded submissions now emit `IndependentWrite` (`Progress.record` + `LearningAttempt`, with `hint_used` passed through faithfully).
 
 ## MistakeBook
 
@@ -144,6 +145,7 @@ Distinguish release vs merged source. Code: `learning_runtime.py`, `adaptive_stu
 - Practice persistence statuses: `ok` / `unavailable` / `disabled`. Unavailable is never reported as saved.
 - Account generation + language bindings invalidate stale callbacks.
 - `LG_ADAPTIVE_STUDY` is a development/preview opt-in. It is not the production Adaptive activation mechanism.
+- **Unified single-exercise mode (2026-12-19, branch `feat/ui-unification`, commit `8d2f15b1b035` — `PENDING TECH LEAD REVIEW`):** `AdaptiveVocabularySession` assigns one varied active exercise per word per session (`multiple_choice`, `missing_letters`, or `independent_recall`, balanced across the session and rotated across sessions via `choose_exercise_kind`). `StudyMaster` exposes a single `Từ vựng` / `Vocabulary` button per language row (duplicate `Adaptive` button removed); unlocked `StudyMaster` passes `allow_future_fallback=True` (default remains `False` in `build_integrated_session` / `select_due_new_entries`) and opens a free review round (`review_only=True`, `bridge=None`) once today's target is complete. `adaptive_study.py` docstring and StudyMaster fallback copy were updated to match the Phase 20 runtime contract. Locked ScreenGuard sessions remain on `VocabQuizApp`.
 
 ## UI (Tkinter)
 
@@ -156,6 +158,7 @@ Distinguish release vs merged source. Code: `learning_runtime.py`, `adaptive_stu
 - Micro-popups that would still flash as `Toplevel` under lock (Reading word actions) may use an in-window overlay Frame and must **not** pause ScreenGuard enforcement.
 - `reset_window` restores `state("normal")` on real page/root transitions only — not micro-navigation.
 - Utility windows should use `transient(parent)` / `open_owned_popup` rather than appearing as independent app restarts.
+- **CustomTkinter UI unification (2026-12-19, branch `feat/ui-unification`, commit `8d2f15b1b035` — `PENDING TECH LEAD REVIEW`):** Shared CTK widget helpers live in `app/ui_foundation.py` (`init_ctk`, `ctk_shell`, `ctk_scrollable`, `ctk_card`, `ctk_label`, button/entry/option-menu/checkbox/badge helpers) and unify Home, StudyMaster, Vocabulary Library, Word Detail, Progress, Settings, AccountPanel, Mistake Book, Listening, Reading, Setup Wizard, Enrichment Review, Sync/Prefs Conflict, Legacy Import, Word Lookup Overlay, and Quiz/StudyCardShell while keeping `ScreenGuard` lock safety and tracked `ttk.Combobox` controls intact. `ctk_option_menu` cleans up `ScalingTracker` dropdown entries on `<Destroy>`.
 
 ## AI
 

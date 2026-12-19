@@ -47,3 +47,23 @@ The 19.4B refusal of production AppData for every identity is historical. Curren
 - development preview, local candidate, isolated 20d2, and synthetic readiness: their isolated authorized roots.
 
 Still refused: production install directory, recovery/incident paths, protected `%APPDATA%\langstudyguard-rc`, retired `20d1-candidate` / `20d2-readiness` as production, guest-to-account import, and Cloud Sync of practice rows. This amendment does not authorize a public release or production-connected execution.
+
+## Proposed Amendment — Unified single-exercise vocabulary rotation (2026-12-19, PENDING TECH LEAD REVIEW)
+
+Status: **PROPOSED AMENDMENT — DEVELOPER-TESTED, PENDING TECH LEAD REVIEW** (branch `feat/ui-unification`, code commit `8d2f15b1b035`). Not yet Architect-accepted or independently QA'd.
+
+### Context
+
+Owner trial feedback found the 5-step per-word intra-session climb (`introduction -> multiple_choice -> missing_letters -> guided_typing -> independent_recall`) excessive (~25 steps for a 5-word session). The Owner directed merging the duplicate `Adaptive` and `Vocabulary` buttons in `StudyMaster` into a single `Vocabulary` / `Từ vựng` entry and presenting **one varied active exercise per word per session** (rotating across sessions between multiple choice, missing letters, and typing).
+
+### Proposed change
+
+- `practice_records.db` remains a **separate, device-local, append-only SQLite file** (never merged into `account_study.db`, never imported from guest to account, never enqueued into the Cloud Sync outbox).
+- Practice records are now used to track each word's most recent exercise kind for cross-session rotation (`_last_exercise_kind` compares practice and attempt timestamps within 5 seconds so simultaneous writes do not shadow a recent `multiple_choice` or `missing_letters` exercise).
+- Active-exercise submissions (`multiple_choice`, `missing_letters`, `guided_typing`, and `independent_recall`) now complete the word in one correct answer and emit an authoritative `IndependentWrite` (`Progress.record` + `LearningAttempt`) so Home, Progress, Library, SRS `due_at`, Mistake Book, and Cloud Sync reflect every studied word truthfully.
+- `apply_independent_write` passes `hint_used=bool(write.hint_used)` faithfully: requesting assistance (`independent_recall -> guided_typing`) or failing `independent_recall` twice into `guided_typing` sets `hint_used=True` and therefore `mastered=False`.
+- Explicit `introduction` cards still emit `acknowledged` practice rows with `write=None`.
+
+### Consequences / open review questions
+
+Tech Lead should review whether counting `multiple_choice` and unhinted `missing_letters` exact answers as `mastered=True` in `LearningAttempt` / `Progress.record` aligns with long-term SRS expectations, or whether a follow-up phase should distinguish recognition/assisted mastery weighting without reintroducing the tedious 5-step per-word session flow.
