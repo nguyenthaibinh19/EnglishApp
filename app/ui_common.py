@@ -781,9 +781,9 @@ def make_text(parent, **kwargs) -> tk.Text:
 
 
 def set_text(widget: tk.Text, content: str):
-    """Ghi nội dung vào một Text đang ở trạng thái disabled."""
-    widget.config(state="normal")
+    """Ghi nội dung vào một Text hoặc CTkTextbox đang ở trạng thái disabled."""
+    widget.configure(state="normal")
     widget.delete("1.0", "end")
     if content:
         widget.insert("1.0", content)
-    widget.config(state="disabled")
+    widget.configure(state="disabled")

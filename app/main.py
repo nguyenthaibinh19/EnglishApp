@@ -518,9 +518,10 @@ class StudyMasterApp:
         self.row_status = {}
         self.row_buttons = {}
         self._refresh_add_box()
-        from adaptive_study import adaptive_unlocked_allowed
+        from adaptive_study import adaptive_unlocked_allowed, adaptive_vocab_allowed
 
-        show_adaptive = adaptive_unlocked_allowed(self.guard)
+        use_adaptive_vocab = adaptive_vocab_allowed(self.guard)
+        show_sentence = adaptive_unlocked_allowed(self.guard)
         for code in config.study_codes():
             row_card = ui_foundation.ctk_card(self.lang_list, corner_radius=14)
             row_card.pack(fill=tk.X, pady=4)
@@ -541,7 +542,7 @@ class StudyMasterApp:
             btn_box = ctk.CTkFrame(row, fg_color="transparent", corner_radius=0)
             btn_box.pack(side=tk.RIGHT)
 
-            if show_adaptive:
+            if use_adaptive_vocab:
                 vocab_button = ui_foundation.ctk_primary_button(
                     btn_box,
                     config.ui("Từ vựng", "Vocabulary"),
@@ -552,16 +553,17 @@ class StudyMasterApp:
                     corner_radius=10,
                 )
                 vocab_button.pack(side=tk.LEFT, padx=(0, 6))
-                sentence_button = ui_foundation.ctk_secondary_button(
-                    btn_box,
-                    config.ui("Câu", "Sentence"),
-                    lambda c=code: self.open_sentence_practice_section(c),
-                    height=32,
-                    font_size=12,
-                    width=64,
-                    corner_radius=10,
-                )
-                sentence_button.pack(side=tk.LEFT, padx=(0, 6))
+                if show_sentence:
+                    sentence_button = ui_foundation.ctk_secondary_button(
+                        btn_box,
+                        config.ui("Câu", "Sentence"),
+                        lambda c=code: self.open_sentence_practice_section(c),
+                        height=32,
+                        font_size=12,
+                        width=64,
+                        corner_radius=10,
+                    )
+                    sentence_button.pack(side=tk.LEFT, padx=(0, 6))
             else:
                 vocab_button = ui_foundation.ctk_primary_button(
                     btn_box,
@@ -1130,10 +1132,10 @@ class StudyMasterApp:
     # ============================================================
 
     def _open_preferred_adaptive(self):
-        """Dev Adaptive Study entry: open unlocked adaptive for the first unfinished language."""
-        from adaptive_study import adaptive_unlocked_allowed
+        """Open Adaptive Vocabulary for the first unfinished language."""
+        from adaptive_study import adaptive_vocab_allowed
 
-        if not adaptive_unlocked_allowed(self.guard):
+        if not adaptive_vocab_allowed(self.guard):
             return
         for code in config.study_codes():
             session = self._session_for(code)
@@ -1205,14 +1207,15 @@ class StudyMasterApp:
             pass
 
     def open_adaptive_vocab_section(self, code=None):
-        """Unlocked Adaptive Vocabulary — explicit isolated development only.
+        """Adaptive Vocabulary route for both unlocked and locked ScreenGuard sessions.
 
-        Does not replace the locked Vocabulary route. ScreenGuard must not be
-        locking the learner. Recognition and assisted practice never mark
-        vocabulary complete; only the adaptive bridge does, once.
+        When ScreenGuard is locking the learner, ScreenGuard enforcement,
+        required completion, and emergency exit remain active. Recognition and
+        assisted practice never emit authoritative SRS writes; only the
+        adaptive bridge marks vocabulary complete, once.
         """
         from adaptive_study import (
-            adaptive_unlocked_allowed,
+            adaptive_vocab_allowed,
             attach_bridge,
             build_integrated_session,
             capture_identity,
@@ -1222,15 +1225,21 @@ class StudyMasterApp:
         )
         from adaptive_vocabulary_app import AdaptiveVocabularyApp
 
-        if not adaptive_unlocked_allowed(self.guard):
+        if not adaptive_vocab_allowed(self.guard):
             self.guard.show_info(
                 config.ui("Chế độ từ vựng khóa", "Vocabulary mode locked"),
                 config.ui(
-                    "Phiên đang bị khóa màn hình nên dùng bài kiểm tra gõ từ bắt buộc.",
-                    "This session is screen-locked, so it uses the required typing quiz.",
+                    "Phiên hiện tại không bật Adaptive Vocabulary, dùng bài kiểm tra gõ từ.",
+                    "Adaptive Vocabulary is not enabled in this runtime mode.",
                 ),
             )
             return
+
+        is_locked = bool(
+            self.guard is not None
+            and callable(getattr(self.guard, "locks_the_user", None))
+            and self.guard.locks_the_user()
+        )
 
         code = config.active_code() if code is None else code
         if self._lift_vocab_window_if_same(code):
@@ -1308,7 +1317,7 @@ class StudyMasterApp:
         # no authoritative Progress/Attempt writers (domain also enforces write=None).
         bound_progress = None if review_only else self.progress
         bound_attempts = None if review_only else self.attempts
-        bridge = None if review_only else attach_bridge(session, adaptive_session, locked=False)
+        bridge = None if review_only else attach_bridge(session, adaptive_session, locked=is_locked)
         self._suspend_for_activity()
 
         def _still_same_binding() -> bool:
@@ -1343,10 +1352,14 @@ class StudyMasterApp:
                 ),
                 on_completed=None if review_only else _on_completed,
                 on_leave=_on_leave,
-                on_sentence_practice=lambda c=code: self._offer_sentence_after_vocab(
-                    c, generation
+                on_sentence_practice=(
+                    None
+                    if is_locked
+                    else (lambda c=code: self._offer_sentence_after_vocab(c, generation))
                 ),
-                locked=False,
+                on_emergency=self.quit_all if is_locked else None,
+                locked=is_locked,
+                required=not review_only,
             )
             if built.practice.unavailable:
                 app._unsaved_notice = practice_unavailable_message()
@@ -1973,7 +1986,12 @@ class StudyMasterApp:
 
     def _switch_to_vocab(self):
         self._close_window(self.reading_window)
-        self.open_vocab_section()
+        from adaptive_study import adaptive_vocab_allowed
+
+        if adaptive_vocab_allowed(self.guard):
+            self.open_adaptive_vocab_section()
+        else:
+            self.open_vocab_section()
 
     # ============================================================
     # Hoàn thành

@@ -1,7 +1,9 @@
-"""Unlocked adaptive vocabulary window. The legacy quiz is unchanged.
+"""Adaptive vocabulary window for both unlocked and locked ScreenGuard sessions.
 
-Locked ScreenGuard sessions stay on VocabQuizApp. Development StudyMaster may
-open this window when ScreenGuard is not locking the learner.
+When ``locked=True``, ScreenGuard remains enforced: the window hides Leave,
+shows Emergency exit, refuses premature close while ``required=True`` and
+incomplete, and unlocks only after all planned words finish or emergency exit
+is confirmed.
 """
 
 from __future__ import annotations
@@ -50,15 +52,15 @@ class AdaptiveVocabularyApp:
         on_completed=None,
         on_leave=None,
         on_sentence_practice=None,
+        on_emergency=None,
         provider=None,
         practice_store=None,
         practice_persistence: str = "ok",
         identity=None,
         locked: bool = False,
+        required: bool = False,
         account_generation_reader=None,
     ):
-        if locked:
-            raise AdaptivePreviewRefused("Locked sessions stay on the legacy quiz.")
         if bridge is not None and getattr(session, "session_purpose", "planned") == "free_review":
             raise ValueError("Free-review sessions cannot attach a completion bridge.")
         self.window = window
@@ -69,6 +71,9 @@ class AdaptiveVocabularyApp:
         self.on_completed = on_completed
         self.on_leave = on_leave
         self.on_sentence_practice = on_sentence_practice
+        self.on_emergency = on_emergency
+        self.locked = bool(locked)
+        self.required = bool(required) if self.locked else False
         self.provider = provider
         self.practice_store = practice_store
         # ok | unavailable | disabled — unavailable must never look like a successful save.
@@ -93,16 +98,21 @@ class AdaptiveVocabularyApp:
         )
         self.guard = ui_common.ScreenGuard(
             window,
-            enabled=False,
-            on_close_attempt=self._leave,
+            enabled=config.LOCK_SCREEN if self.locked else False,
+            on_close_attempt=self._on_close_attempt,
             on_unlocked_close=self._leave,
         )
         # ScreenGuard's unlocked path sets 1280×820. The study card then uses
-        # the compact size. Lock stays off.
+        # the compact size when unlocked; locked fullscreen stays full-screen.
         if not self.guard.enabled:
             try:
                 self.window.geometry(f"{PREVIEW_WIDTH}x{PREVIEW_HEIGHT}")
                 self.window.minsize(480, 560)
+                self.window.configure(bg=ui_foundation.COLOR_BG)
+            except tk.TclError:
+                pass
+        else:
+            try:
                 self.window.configure(bg=ui_foundation.COLOR_BG)
             except tk.TclError:
                 pass
@@ -122,9 +132,10 @@ class AdaptiveVocabularyApp:
             pady=12,
         )
         self.container.pack(fill=tk.BOTH, expand=True)
+        is_locking = self.guard.locks_the_user()
         self.shell = StudyCardShell(
             self.container,
-            locked=False,
+            locked=is_locking,
             on_check=self._check,
             on_hint=self._help,
             on_continue=self._continue,
@@ -132,7 +143,7 @@ class AdaptiveVocabularyApp:
             on_sentence=lambda: None,
             on_hear=lambda: self._hear(NORMAL_RATE),
             on_leave=self._leave,
-            on_emergency=self._leave,
+            on_emergency=self._emergency_exit if is_locking else self._leave,
         )
         self.shell.set_copy(
             check=config.ui("Kiểm tra", "Check answer"),
@@ -592,7 +603,7 @@ class AdaptiveVocabularyApp:
             celebrate=True,
         )
         self._sentence_cta = None
-        if callable(self.on_sentence_practice):
+        if callable(self.on_sentence_practice) and not self.guard.locks_the_user():
             try:
                 from adaptive_study import adaptive_integration_enabled
 
@@ -685,6 +696,43 @@ class AdaptiveVocabularyApp:
             self.window.destroy()
         except tk.TclError:
             pass
+
+    def _on_close_attempt(self) -> None:
+        if self._phase == "complete":
+            self._close_complete()
+            return
+        if self.guard.allows_unlocked_leave():
+            self._leave()
+            return
+        if not self.required:
+            self._leave()
+            return
+        counters = self.session.counters
+        self.guard.show_info(
+            config.ui("Chưa xong", "Not finished"),
+            config.ui(
+                f"Cần hoàn thành {counters.planned} từ mới đóng được cửa sổ này.\n"
+                f"Hiện tại: {counters.words_completed}/{counters.planned}.\n\n"
+                "Nếu app bị lỗi, hãy dùng nút “Thoát khẩn cấp”.",
+                f"Complete {counters.planned} words before this window can close.\n"
+                f"Now: {counters.words_completed}/{counters.planned}.\n\n"
+                "If the app is stuck, use Emergency exit.",
+            ),
+        )
+
+    def _emergency_exit(self) -> None:
+        if not self.guard.confirm_emergency_exit():
+            return
+        if self.bridge is not None:
+            self.bridge.leave()
+        self._close_practice_store()
+        if callable(self.on_emergency):
+            self.on_emergency()
+        else:
+            try:
+                self.window.destroy()
+            except tk.TclError:
+                pass
 
 
 def _stage_label(kind: str) -> str:

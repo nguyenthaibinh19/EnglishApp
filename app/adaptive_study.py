@@ -130,8 +130,19 @@ def adaptive_integration_enabled() -> bool:
     return False
 
 
+def adaptive_vocab_allowed(guard=None) -> bool:
+    """True when Adaptive Vocabulary is the active vocabulary route.
+
+    Authorized whenever ``adaptive_integration_enabled()`` is True, for both
+    unlocked sessions and locked ScreenGuard sessions (Owner decision 2026-12-19:
+    vocabulary checks use Adaptive Vocabulary while ScreenGuard locking,
+    required completion, and emergency exit remain enforced).
+    """
+    return adaptive_integration_enabled()
+
+
 def adaptive_unlocked_allowed(guard) -> bool:
-    """Adaptive Vocabulary under an unlocked (or readiness-locked) guard."""
+    """Unlocked-only adaptive features (e.g. Sentence Practice) under an unlocked guard."""
     if not adaptive_integration_enabled():
         return False
     if guard is None:
@@ -140,7 +151,7 @@ def adaptive_unlocked_allowed(guard) -> bool:
     locking = callable(locks) and locks()
     if not locking:
         return True
-    # Phase 20.2: locked adaptive only under explicit readiness fixtures.
+    # Phase 20.2: locked readiness fixtures still opt in explicitly.
     try:
         from learning_runtime import locked_adaptive_readiness_enabled
 
@@ -571,10 +582,10 @@ def open_integrated_bundle(language_code: str = None, *, data_root: str = None) 
     return open_study_data(language_code, data_root=data_root)
 
 
-def attach_bridge(study_session, controller: AdaptiveVocabularySession, *, locked: bool) -> AdaptiveSessionBridge:
-    if locked:
-        raise AdaptivePreviewRefused("Locked sessions stay on the legacy quiz.")
-    return AdaptiveSessionBridge(study_session, controller, locked=False)
+def attach_bridge(
+    study_session, controller: AdaptiveVocabularySession, *, locked: bool = False
+) -> AdaptiveSessionBridge:
+    return AdaptiveSessionBridge(study_session, controller, locked=bool(locked))
 
 
 def incomplete_target_message(required: int, selected: int) -> tuple[str, str]:

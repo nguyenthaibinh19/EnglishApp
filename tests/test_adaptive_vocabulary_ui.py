@@ -853,3 +853,191 @@ def test_free_review_window_refuses_bridge_and_writes_zero_srs(tmp_path, tk_root
         assert config.ui("không thay đổi lịch ôn SRS", "SRS schedule unchanged") in app.shell.feedback.cget("text")
     finally:
         _close_window(window)
+
+
+def test_locked_adaptive_enforces_screenguard_and_emergency_exit(monkeypatch, tmp_path, tk_root):
+    import ui_common
+    from adaptive_vocabulary import AdaptiveSessionBridge
+    from daily_study import DailyStudyPlan
+    from study_session import build_study_session
+
+    info_calls = []
+    confirm_answers = [False, True]
+
+    class _FakeLockingGuard:
+        def __init__(self, window, enabled=False, on_close_attempt=None, on_unlocked_close=None):
+            self.window = window
+            self.enabled = bool(enabled)
+            self.on_close_attempt = on_close_attempt
+            self.on_unlocked_close = on_unlocked_close
+
+        def locks_the_user(self):
+            return self.enabled
+
+        def allows_unlocked_leave(self):
+            return not self.enabled
+
+        def show_info(self, title, body):
+            info_calls.append((title, body))
+
+        def confirm_emergency_exit(self):
+            return confirm_answers.pop(0) if confirm_answers else True
+
+    monkeypatch.setattr(config, "LOCK_SCREEN", True)
+    monkeypatch.setattr(ui_common, "ScreenGuard", _FakeLockingGuard)
+
+    plan = DailyStudyPlan(
+        language_code="nl",
+        vocab_total=1,
+        due_review_count=0,
+        new_word_count=1,
+        future_review_count=0,
+        attention_word_count=0,
+        planned_vocab_count=1,
+        reading_enabled=False,
+        listening_enabled=False,
+    )
+
+    # 1. Incomplete locked session refuses close and requires emergency confirmation.
+    study1 = build_study_session(plan)
+    ctrl1 = AdaptiveVocabularySession(
+        [pool()[0]],
+        language_code="nl",
+        pool=pool(),
+        rng=random.Random(4),
+        level_overrides={FIETS: MULTIPLE_CHOICE},
+    )
+    bridge1 = AdaptiveSessionBridge(study1, ctrl1, locked=True)
+    emergencies = []
+    completions1 = []
+    w1 = tk.Toplevel(tk_root)
+    try:
+        app1 = AdaptiveVocabularyApp(
+            w1,
+            ctrl1,
+            bridge=bridge1,
+            on_completed=lambda: completions1.append("done"),
+            on_emergency=lambda: emergencies.append("exit"),
+            on_sentence_practice=lambda: None,
+            provider=_SilentVoice(),
+            locked=True,
+            required=True,
+        )
+        w1.update()
+        assert app1.guard.locks_the_user() is True
+        assert app1.shell.emergency_button.winfo_manager() == "pack"
+        assert app1.shell.leave_button.winfo_manager() == ""
+
+        # Premature close is refused while required & incomplete.
+        app1._on_close_attempt()
+        assert w1.winfo_exists()
+        assert len(info_calls) == 1
+        assert study1.vocabulary_complete() is False
+        assert completions1 == []
+
+        # Emergency exit declined -> stays open.
+        app1._emergency_exit()
+        assert w1.winfo_exists()
+        assert emergencies == []
+
+        # Emergency exit confirmed -> calls on_emergency, never marks complete.
+        app1._emergency_exit()
+        assert emergencies == ["exit"]
+        assert study1.vocabulary_complete() is False
+        assert completions1 == []
+    finally:
+        _close_window(w1)
+
+    # 2. Completing all planned words unlocks cleanly and suppresses optional sentence CTA.
+    study2 = build_study_session(plan)
+    ctrl2 = AdaptiveVocabularySession(
+        [pool()[0]],
+        language_code="nl",
+        pool=pool(),
+        rng=random.Random(4),
+        level_overrides={FIETS: MULTIPLE_CHOICE},
+    )
+    bridge2 = AdaptiveSessionBridge(study2, ctrl2, locked=True)
+    completions2 = []
+    w2 = tk.Toplevel(tk_root)
+    try:
+        app2 = AdaptiveVocabularyApp(
+            w2,
+            ctrl2,
+            bridge=bridge2,
+            on_completed=lambda: completions2.append("done"),
+            on_emergency=lambda: emergencies.append("unexpected"),
+            on_sentence_practice=lambda: None,
+            provider=_SilentVoice(),
+            locked=True,
+            required=True,
+        )
+        w2.update()
+        card = ctrl2.current_card()
+        app2.shell.exercise._select(card.correct_index)
+        app2._check()
+        app2._continue()
+        w2.update()
+        assert app2._phase == "complete"
+        assert app2._sentence_cta is None
+        app2._on_close_attempt()
+        assert completions2 == ["done"]
+        assert study2.vocabulary_complete() is True
+        assert not w2.winfo_exists()
+    finally:
+        _close_window(w2)
+
+
+def test_quiz_app_practice_and_manager_views_use_ctk(tmp_path, tk_root):
+    import customtkinter as ctk
+    from progress import Progress
+    from quiz_app import VocabQuizApp
+    from vocab_store import VocabStore
+
+    vocab_path = tmp_path / "vocab.json"
+    store = VocabStore(str(vocab_path))
+    store.add("de fiets", "xe đạp")
+    store.add("het huis", "ngôi nhà")
+    progress = Progress(str(tmp_path / "progress.json"))
+
+    window = tk.Toplevel(tk_root)
+    try:
+        app = VocabQuizApp(
+            window,
+            store=store,
+            progress=progress,
+            locked=False,
+            allow_manage=True,
+            target=2,
+            language_code="nl",
+        )
+        window.update()
+
+        # Practice (sentence writing) view builds with CTK widgets and handles grading updates.
+        app._open_practice("free")
+        window.update()
+        assert isinstance(app.practice_view, ctk.CTkFrame)
+        assert isinstance(app.practice_input, ctk.CTkTextbox)
+        assert isinstance(app.practice_result, ctk.CTkTextbox)
+        assert isinstance(app.grade_button, ctk.CTkButton)
+        app._on_sentence_graded(
+            {
+                "is_correct_usage": True,
+                "score": 0.95,
+                "feedback_vi": "Câu rất tự nhiên.",
+                "corrected_sentence": "",
+                "suggested_sentence": "Ik fiets elke dag.",
+            }
+        )
+        assert "Câu rất tự nhiên." in app.practice_result.get("1.0", "end")
+        app._leave_practice()
+
+        # Vocabulary manager view builds with CTK widgets and refreshes cleanly.
+        app._open_manager()
+        window.update()
+        assert isinstance(app.manager_view, ctk.CTkFrame)
+        assert isinstance(app.search_entry, ctk.CTkEntry)
+        assert app.word_listbox.size() == 2
+        app._close_manager()
+    finally:
+        _close_window(window)

@@ -1375,27 +1375,27 @@ def apply_independent_write(progress, attempts, write: IndependentWrite, *, time
 
 
 class AdaptivePreviewRefused(RuntimeError):
-    """Locked study stays on the legacy quiz."""
+    """Raised when an unlocked-only study preview is opened under ScreenGuard lock."""
 
 
 class AdaptiveSessionBridge:
-    """Vocabulary completion bridge for one unlocked planned session.
+    """Vocabulary completion bridge for one planned Adaptive Vocabulary session.
 
+    Supports both unlocked sessions and locked ScreenGuard sessions.
     Leave does not mark the study activity complete. The completion call runs
     once, after every planned word has completed its exercise in this session
     (exercise completion is distinct from independent SRS mastery). Free-review
     sessions cannot attach a completion bridge.
     """
 
-    def __init__(self, study_session, controller: AdaptiveVocabularySession, *, locked: bool):
-        if locked:
-            raise AdaptivePreviewRefused("Locked sessions stay on the legacy quiz.")
+    def __init__(self, study_session, controller: AdaptiveVocabularySession, *, locked: bool = False):
         if getattr(controller, "session_purpose", SESSION_PURPOSE_PLANNED) == SESSION_PURPOSE_FREE_REVIEW:
             raise ValueError("Free-review sessions cannot attach a required StudySession completion bridge.")
         from study_session import KIND_VOCABULARY, STATUS_PENDING
 
         self.study_session = study_session
         self.controller = controller
+        self.locked = bool(locked)
         self.completion_calls = 0
         self.kind = KIND_VOCABULARY
         if (

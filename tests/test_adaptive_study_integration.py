@@ -114,14 +114,18 @@ def test_integration_requires_opt_in_and_isolated_root(monkeypatch, tmp_path):
     assert adaptive_integration_enabled() is False
 
 
-def test_unlocked_gate_refuses_locked_guard(monkeypatch, tmp_path):
+def test_unlocked_gate_refuses_locked_guard_while_vocab_route_allows_locked(monkeypatch, tmp_path):
+    from adaptive_study import adaptive_vocab_allowed
+
     _isolate(monkeypatch, tmp_path / "lock")
     assert adaptive_unlocked_allowed(_Guard(False)) is True
     assert adaptive_unlocked_allowed(_Guard(True)) is False
+    assert adaptive_vocab_allowed(_Guard(False)) is True
+    assert adaptive_vocab_allowed(_Guard(True)) is True
 
 
-def test_attach_bridge_refuses_locked():
-    from adaptive_vocabulary import AdaptiveVocabularySession
+def test_attach_bridge_supports_locked_planned_and_refuses_free_review():
+    from adaptive_vocabulary import SESSION_PURPOSE_FREE_REVIEW, AdaptiveVocabularySession
 
     plan = DailyStudyPlan(
         language_code="nl",
@@ -138,8 +142,20 @@ def test_attach_bridge_refuses_locked():
     controller = AdaptiveVocabularySession(
         _entries()[:1], language_code="nl", pool=_entries(), rng=random.Random(1)
     )
-    with pytest.raises(AdaptivePreviewRefused):
-        attach_bridge(session, controller, locked=True)
+    bridge = attach_bridge(session, controller, locked=True)
+    assert bridge.locked is True
+    bridge.leave()
+    assert session.vocabulary_complete() is False
+
+    free_review = AdaptiveVocabularySession(
+        _entries()[:1],
+        language_code="nl",
+        pool=_entries(),
+        rng=random.Random(1),
+        session_purpose=SESSION_PURPOSE_FREE_REVIEW,
+    )
+    with pytest.raises(ValueError):
+        attach_bridge(session, free_review, locked=True)
 
 
 def test_incomplete_target_refuses_smaller_plan(tmp_path, monkeypatch):

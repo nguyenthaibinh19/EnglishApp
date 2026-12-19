@@ -549,8 +549,22 @@ def test_language_isolation_and_leave_do_not_complete_the_study_session():
     assert study.vocabulary_complete() is False
     assert study.status(KIND_READING) == "pending"
     assert bridge.note_finished() is False
-    with pytest.raises(AdaptivePreviewRefused):
-        AdaptiveSessionBridge(study, dutch, locked=True)
+    locked_bridge = AdaptiveSessionBridge(study, dutch, locked=True)
+    assert locked_bridge.locked is True
+    locked_bridge.leave()
+    assert study.vocabulary_complete() is False
+    assert locked_bridge.note_finished() is False
+    from adaptive_vocabulary import SESSION_PURPOSE_FREE_REVIEW
+
+    free_review = AdaptiveVocabularySession(
+        [pool()[0]],
+        language_code="nl",
+        pool=pool(),
+        rng=random.Random(1),
+        session_purpose=SESSION_PURPOSE_FREE_REVIEW,
+    )
+    with pytest.raises(ValueError):
+        AdaptiveSessionBridge(study, free_review, locked=True)
 
 
 def test_audio_stays_hidden_until_independent_submit():
