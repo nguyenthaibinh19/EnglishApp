@@ -36,8 +36,9 @@
 - **Final 20.3A RC build identity:** source `2306d62b6923139b70fcc24e783b5fac057c6d7e` under `.local\20d3-release\`. Actual frozen **R4** rebuild: **NOT STARTED**.
 - **Accepted preflight:** Phase 20.3B R4 implementation `cd490bce3c2dbcb1774677e7df43c217016e445a`; reviewed tip `557a1925e684c666d3fc59a7320a951eb16cb081` (PR #46, unmerged). Evidence and limits: [checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md).
 - **Working model (Owner decision 2026-12-19):** Owner controls roadmap/scope/pace; Antigravity primary implementer and `.ai/` maintainer; ChatGPT Tech Lead / Architect; Codex independent QA after major Tech Lead reviews; Cursor optional support. Historical: 2026-12-17 Owner+ChatGPT primary. [workflow](agent_playbook/AI_AGENT_WORKFLOW.md).
+- **Final docs checkpoint accepted:** `59d93a3469878868f750773875bdd4bf6e4759b7` received Tech Lead acceptance (`APP_FINAL_DOCUMENTATION_RECONCILIATION_ARCHITECT_ACCEPTED`, `APP_CURSOR_TO_ANTIGRAVITY_HANDOFF_READY`). Cursor documentation reconciliation is **CLOSED**. Antigravity onboarding complete (`APP_ANTIGRAVITY_PRIMARY_DEVELOPER_ONBOARDING_COMPLETE`).
 - **Owner Memory sync:** after accepted merge to verified remote `main`, `brain sync --project-id english-app`. Do not sync from this unmerged branch. Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` remains unresolved.
-- **Next:** ChatGPT Tech Lead reviews this documentation closeout. Then Antigravity recovers architecture/source/tests with the Owner. Frozen RC / connected / upgrade remain separately gated.
+- **Next:** Antigravity works directly with the Owner on the Owner's next selected task. Frozen R4 RC, production-connected execution, controlled upgrade, PR #46 merge, and public release remain separately Owner-gated.
 - **Coordination:** [ACTIVE_HANDOFF.md](agent_playbook/ACTIVE_HANDOFF.md).
 
 ## Applicable restrictions
@@ -50,7 +51,7 @@
 
 ## Next authorized action
 
-1. ChatGPT Tech Lead reviews `APP_FINAL_DOCUMENTATION_RECONCILIATION_READY_FOR_REVIEW`. Do not self-approve.
+1. Antigravity develops directly with the Owner on the Owner's next selected task (Cursor documentation reconciliation **CLOSED**; handoff accepted).
 2. Only under a **new** Owner brief: actual frozen RC build and isolated smoke; separately scoped connected smoke and/or controlled upgrade. Preflight acceptance is not execution permission.
 3. Public release / installed EXE replacement remain separately Owner-gated.
 
