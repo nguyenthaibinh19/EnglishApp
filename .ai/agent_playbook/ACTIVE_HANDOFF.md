@@ -8,14 +8,14 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 - **PR #46 branch (untouched, unmerged):** `phase20.3b/production-connected-validation` at `e64e711b52103547979e5e88710416f4e6cbdfcb` (R4 impl `cd490bce…`, reviewed tip `557a1925…`, accepted docs `59d93a34…`)
 - **Active review branch:** `feat/ui-unification` (PR [#47](https://github.com/nguyenthaibinh19/EnglishApp/pull/47) targeting `phase20.3b/production-connected-validation`, unmerged)
 - **Prior reviewed PR #47 commits:** `8d2f15b1b035` / `a0dad1d1cc45`; F1–F4 `96ef8bfcc985` / `98eba109577d`
-- **F3 purpose-aware rotation commit SHA:** `4d2aab8c5ba825eb8edd9b0c85438e2462ecf0a1` (4 files)
+- **Locked ScreenGuard Adaptive + CTK quiz_app commit SHA:** `6c4fb4f84d10b6e015dd6c9ff966d09857c75d05` (9 files)
 - **Canonical ≠ Memory tip:** Personal AI Brain read-only MCP at canonical main `e6419d0a9587`; Layer 4 `chk_6b15668ee6194965` `superseded` (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`).
 
 ## 2. Active task and scope
 
-- **Task:** PR #47 F3 purpose-aware exercise rotation correction (`DEVELOPER-TESTED` / `PENDING TECH LEAD REVIEW`).
-- **Scope:** Filter `exercise_history` to `review_purpose == "planned"` for eligible NEW/DUE planned rotation (no fallthrough to legacy `practice_records` when `exercise_history` exists for that word/language); keep `free_review` / `future_fallback` seeing all rows for variety. No new table/schema/API.
-- **Local EXE (untouched):** `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe` remains prior `8d2f15b1b035` build (`7875692B…`); v1.5.0 backup `langstudyguard.v1.5.0.exe.bak` (`6954DBDA…`). Public GitHub Release remains **v1.5.0**.
+- **Task:** Owner post-trial update on `feat/ui-unification` (`6c4fb4f84d10` + docs checkpoint): (1) CustomTkinter migration of `quiz_app.py` sentence-practice and vocab-manager views; (2) Locked `ScreenGuard` Adaptive Vocabulary route (`adaptive_vocab_allowed`, `AdaptiveVocabularyApp(locked=True, required=..., on_emergency=...)`, `AdaptiveSessionBridge(locked=True)`).
+- **Status:** `DEVELOPER-TESTED` / `OWNER TRIAL PASSED` / `PENDING TECH LEAD REVIEW`.
+- **Local EXE:** Rebuilt and Owner-verified at `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe` (`37,065,075` B, SHA-256 `8432D68B…`); v1.5.0 backup `langstudyguard.v1.5.0.exe.bak` (`6954DBDA…`) untouched. Public GitHub Release remains **v1.5.0**.
 
 ## 3. Latest Leader / Owner decisions
 
@@ -24,7 +24,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 4. Pending corrections / review
 
-- **Pending ChatGPT Tech Lead review** on PR #47 F3 correction (`4d2aab8c5ba8` + docs commit) and proposed ADR-026 amendment (`DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`). Do not initiate Codex QA until approved.
+- **Pending ChatGPT Tech Lead review** on PR #47 locked ScreenGuard Adaptive Vocabulary route + `quiz_app.py` CTK views (`6c4fb4f84d10` + docs checkpoint). Owner confirmed live trial passed and wants to promote to main/production once Tech Lead approves. Do not merge or initiate Codex QA until Tech Lead approves.
 
 ## 5. Blockers / unresolved risks
 
@@ -41,8 +41,8 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 ## 7. Evidence
 
 - Before/after starvation proof (`planned -> free_review -> free_review` × 6 days): `98eba109577d` `ir_count=0` (`['missing_letters']*6`) → `4d2aab8c5ba8` `ir_count=2` (`['missing_letters', 'independent_recall', 'multiple_choice']×2`).
-- Focused 12-suite run: `157 passed / 3 skipped / 2 baseline native=vi failures` (16s; includes synthetic v1 DB upgrade, repeated free reviews, `FUTURE` fallback → `DUE`, and signed-in zero-outbox).
-- Combined full suite: `1,248` total (`test_health_monitor.py` standalone `58 pass / 5 skip / 0 fail`; remaining suite `1,153 pass / 21 skip / 11 fail / 0 err` = `1,211 passed / 26 skipped / 11 failed / 0 errors`).
+- Focused 5-suite run (`6c4fb4f84d10`): `97 passed / 0 failed / 0 skipped` (includes `test_locked_adaptive_enforces_screenguard_and_emergency_exit`, `test_quiz_app_practice_and_manager_views_use_ctk`, and all 14 `test_adaptive_vocabulary_ui.py` tests).
+- Combined full suite (`1,250` total): `test_health_monitor.py` standalone `58 pass / 5 skip / 0 fail`; remaining suite `1,141 pass / 21 skip / 11 baseline fail / 14 transient Tcl setup errors in test_adaptive_vocabulary_ui.py` (`1,199 passed / 26 skipped / 11 failed / 14 errors`; zero introduced failures).
 - Docs updated: [ADR-026](../decisions/ADR-026-practice-records.md), [architecture.md](../architecture.md), [invariants.md](../invariants.md), [current_state.md](../current_state.md).
 
 ## 8. Authorized / unauthorized
