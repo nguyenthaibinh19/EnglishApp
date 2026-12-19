@@ -2,7 +2,19 @@
 
 Each planned word gets one varied active exercise per session
 (multiple choice, missing letters, or independent recall), rotated across
-sessions via bounded LRU selection over feasible active kinds.
+sessions via purpose-aware bounded LRU selection over feasible active kinds.
+
+Rotation guarantee & limitations:
+- For an eligible NEW/DUE word in a ``planned`` session, rotation filters
+  ``exercise_history`` to ``review_purpose == "planned"`` so practice-only
+  (``free_review`` / ``future_fallback``) history cannot consume or postpone
+  authoritative ``independent_recall`` opportunities.
+- When all three active kinds are feasible and local ``exercise_history`` is
+  available, every feasible kind (including ``independent_recall``) appears at
+  least once every <= 3 eligible planned sessions in which that word is
+  selected and submitted (not abandoned).
+- ``exercise_history`` is device-local only; rotation order is not guaranteed
+  to match across different devices or when practice storage is unavailable.
 
 Completion vs SRS mastery:
 - Recognition (multiple choice) and assisted (missing letters / guided typing)
@@ -558,18 +570,34 @@ def _ordered_recent_actual_kinds(
     vocab_id: str,
     language_code: str,
     now: datetime,
+    review_purpose: str = "planned",
 ) -> list[str]:
     """Return oldest-to-newest actual rendered exercise kinds for one word.
 
-    Prefers monotonic device-local ``exercise_history`` ordering (no fuzzy
-    timestamp window). Falls back deterministically to ``usable_practice`` and
-    matching ``attempts`` sorted by ``(parsed_utc, source_rank, index)`` for
-    historical data written before ``exercise_history`` existed.
+    Purpose-aware ordering:
+    - When ``exercise_history`` contains valid rows for this word/language,
+      ``review_purpose == "planned"`` filters to ``review_purpose == "planned"``
+      so ``free_review`` and ``future_fallback`` history cannot consume or
+      postpone authoritative ``independent_recall`` opportunities.
+    - Practice-only purposes (``free_review`` / ``future_fallback``) see all
+      ``exercise_history`` rows to preserve immediate cross-purpose variety.
+    - Even if planned-only filtering yields zero rows (e.g. a word practiced
+      only in ``free_review`` so far), we do NOT fall through to legacy
+      ``practice_records`` (which lacks ``review_purpose`` and would leak
+      practice-only rows into planned rotation).
+    - Pre-history legacy attempts strictly older than the earliest
+      ``exercise_history`` timestamp and strictly newer attempts (e.g. later
+      locked ``VocabQuizApp`` runs) are preserved in chronological order.
+    - When ``exercise_history`` is completely empty (genuine legacy v1 store or
+      unavailable practice storage), falls back deterministically to
+      ``usable_practice`` and matching ``attempts`` sorted by
+      ``(parsed_utc, source_rank, index)`` without any fuzzy timestamp window.
     """
     from datetime import timezone
 
     epoch = datetime.min.replace(tzinfo=timezone.utc)
     lang = str(language_code or "").strip().lower()
+    purpose = str(review_purpose or "planned").strip().lower()
     matching_attempts = []
     for idx, att in enumerate(attempts or ()):
         if str(getattr(att, "vocab_id", "") or "") != vocab_id:
@@ -581,7 +609,7 @@ def _ordered_recent_actual_kinds(
         kind = GUIDED_TYPING if bool(getattr(att, "hint_used", False)) else INDEPENDENT_RECALL
         matching_attempts.append((ts, idx, kind))
 
-    history_rows = [
+    all_history_rows = [
         (
             (int(getattr(item, "history_id", 0) or 0) or idx + 1),
             idx,
@@ -592,17 +620,38 @@ def _ordered_recent_actual_kinds(
         and str(getattr(item, "language_code", "") or "").strip().lower() == lang
         and str(getattr(item, "actual_kind", "") or "") in LADDER
     ]
-    if history_rows:
-        history_rows.sort(key=lambda row: (row[0], row[1]))
-        kinds = [str(row[2].actual_kind) for row in history_rows]
-        latest_hist_ts = parse_practice_time(
-            getattr(history_rows[-1][2], "occurred_at", "") or ""
+    if all_history_rows:
+        all_history_rows.sort(key=lambda row: (row[0], row[1]))
+        if purpose == "planned":
+            relevant_rows = [
+                row
+                for row in all_history_rows
+                if str(getattr(row[2], "review_purpose", "") or "").strip().lower()
+                == "planned"
+            ]
+        else:
+            relevant_rows = all_history_rows
+        earliest_ts = parse_practice_time(
+            getattr(all_history_rows[0][2], "occurred_at", "") or ""
         )
-        if latest_hist_ts is not None:
+        latest_ts = parse_practice_time(
+            getattr(all_history_rows[-1][2], "occurred_at", "") or ""
+        )
+        kinds: list[str] = []
+        if earliest_ts is not None:
+            earlier_attempts = [
+                (ts, idx, kind)
+                for ts, idx, kind in matching_attempts
+                if ts is not None and ts < earliest_ts
+            ]
+            earlier_attempts.sort(key=lambda row: (row[0], row[1]))
+            kinds.extend(row[2] for row in earlier_attempts)
+        kinds.extend(str(row[2].actual_kind) for row in relevant_rows)
+        if latest_ts is not None:
             later_attempts = [
                 (ts, idx, kind)
                 for ts, idx, kind in matching_attempts
-                if ts is not None and ts > latest_hist_ts
+                if ts is not None and ts > latest_ts
             ]
             later_attempts.sort(key=lambda row: (row[0], row[1]))
             kinds.extend(row[2] for row in later_attempts)
@@ -652,10 +701,15 @@ def choose_exercise_kind(
     last_kind: Optional[str] = None,
     kind_counts: Optional[Dict[str, int]] = None,
 ) -> str:
-    """Bounded LRU rotation across feasible active kinds, balanced within the session.
+    """Purpose-aware bounded LRU rotation across feasible active kinds.
 
-    Every feasible kind (including ``independent_recall``) is guaranteed to be
-    selected at least once every ``len(feasible)`` sessions (<= 3).
+    Callers pass purpose-filtered ``recent_kinds`` (from
+    ``_ordered_recent_actual_kinds``): for eligible ``planned`` words with
+    local ``exercise_history`` available, every feasible kind (including
+    ``independent_recall``) is guaranteed to be selected at least once every
+    ``len(feasible)`` (<= 3) eligible planned sessions in which the word
+    participates and is submitted (not abandoned). Not guaranteed across
+    different devices or when practice storage is unavailable.
     """
     feasible = [
         kind
@@ -763,6 +817,15 @@ class AdaptiveVocabularySession:
                 continue
             seen.add(vid)
             self._entries[vid] = entry
+            if self.session_purpose == SESSION_PURPOSE_FREE_REVIEW:
+                eligibility = ELIGIBILITY_PRACTICE_ONLY
+                word_purpose = "free_review"
+            elif vid in practice_only_set:
+                eligibility = ELIGIBILITY_PRACTICE_ONLY
+                word_purpose = "future_fallback"
+            else:
+                eligibility = ELIGIBILITY_AUTHORITATIVE
+                word_purpose = "planned"
             override = overrides.get(vid)
             if override in LADDER:
                 kind = override
@@ -774,6 +837,7 @@ class AdaptiveVocabularySession:
                     vocab_id=vid,
                     language_code=self.language_code,
                     now=self.now,
+                    review_purpose=word_purpose,
                 )
                 kind = choose_exercise_kind(
                     entry,
@@ -785,15 +849,6 @@ class AdaptiveVocabularySession:
                 )
             if kind not in LADDER:
                 kind = INDEPENDENT_RECALL
-            if self.session_purpose == SESSION_PURPOSE_FREE_REVIEW:
-                eligibility = ELIGIBILITY_PRACTICE_ONLY
-                word_purpose = "free_review"
-            elif vid in practice_only_set:
-                eligibility = ELIGIBILITY_PRACTICE_ONLY
-                word_purpose = "future_fallback"
-            else:
-                eligibility = ELIGIBILITY_AUTHORITATIVE
-                word_purpose = "planned"
             self._states[vid] = _WordState(
                 vocab_id=vid,
                 level=LADDER.index(kind),

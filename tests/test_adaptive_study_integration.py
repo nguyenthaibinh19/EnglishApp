@@ -522,6 +522,95 @@ def test_production_requirements_documented():
     assert any("opt-in" in item.lower() or "LG_ADAPTIVE" in item for item in items)
 
 
+def test_interleaved_free_review_zero_outbox_and_no_planned_ir_starvation(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from adaptive_vocabulary import SESSION_PURPOSE_FREE_REVIEW, SESSION_PURPOSE_PLANNED
+    from account_local_store import AccountLocalStore
+
+    data = tmp_path / "starve_signed"
+    _isolate(monkeypatch, data)
+    user_id = 88
+    acct = AccountLocalStore(user_id, data_root=str(data))
+    for entry in _entries(4):
+        acct.upsert_vocabulary(
+            language_code="nl", vocab_id=entry["id"], payload=dict(entry)
+        )
+    acct.close()
+    config.save_account("synth88", "token-88", user_id=user_id)
+
+    bundle = open_study_data("nl", data_root=str(data))
+    identity = capture_identity("nl", data_root=str(data))
+    practice = open_practice_store(identity)
+    base_time = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    planned_kinds = []
+    outbox_start = _outbox_count(data, user_id)
+    try:
+        for day in range(3):
+            now = base_time + timedelta(days=day)
+            # Restrict to FIETS via planned_count=1 + a single due entry test.
+            p_ctrl = __import__("adaptive_vocabulary").AdaptiveVocabularySession(
+                _entries(1),
+                language_code="nl",
+                pool=_entries(4),
+                progress_words=bundle.progress.data.get("words") or {},
+                attempts=bundle.attempts.load_attempts(),
+                practice_history=practice.for_vocab(FIETS, "nl"),
+                exercise_history=practice.exercise_history_for_vocab(FIETS, "nl"),
+                now=now,
+                rng=random.Random(0),
+                session_purpose=SESSION_PURPOSE_PLANNED,
+            )
+            p_card = p_ctrl.current_card()
+            planned_kinds.append(p_card.kind)
+            p_res = (
+                p_ctrl.submit(choice_index=p_card.correct_index)
+                if p_card.kind == "multiple_choice"
+                else p_ctrl.submit(p_card.reveal_word)
+            )
+            if p_res.write is not None:
+                apply_independent_write(bundle.progress, bundle.attempts, p_res.write, timestamp=now.isoformat())
+            if p_res.practice is not None:
+                practice.append(replace(p_res.practice, occurred_at=now.isoformat()))
+            practice.append_exercise_history(
+                replace(p_res.history_entry, occurred_at=now.isoformat())
+            )
+            outbox_after_planned = _outbox_count(data, user_id)
+
+            # Two free-review sessions produce ZERO additional outbox events.
+            for fr_idx in range(2):
+                fr_now = now + timedelta(minutes=fr_idx + 1)
+                fr_ctrl = __import__("adaptive_vocabulary").AdaptiveVocabularySession(
+                    _entries(1),
+                    language_code="nl",
+                    pool=_entries(4),
+                    progress_words=bundle.progress.data.get("words") or {},
+                    attempts=bundle.attempts.load_attempts(),
+                    practice_history=practice.for_vocab(FIETS, "nl"),
+                    exercise_history=practice.exercise_history_for_vocab(FIETS, "nl"),
+                    now=fr_now,
+                    rng=random.Random(0),
+                    session_purpose=SESSION_PURPOSE_FREE_REVIEW,
+                )
+                fr_card = fr_ctrl.current_card()
+                fr_res = (
+                    fr_ctrl.submit(choice_index=fr_card.correct_index)
+                    if fr_card.kind == "multiple_choice"
+                    else fr_ctrl.submit(fr_card.reveal_word)
+                )
+                assert fr_res.write is None
+                if fr_res.practice is not None:
+                    practice.append(replace(fr_res.practice, occurred_at=fr_now.isoformat()))
+                practice.append_exercise_history(
+                    replace(fr_res.history_entry, occurred_at=fr_now.isoformat())
+                )
+                assert _outbox_count(data, user_id) == outbox_after_planned
+    finally:
+        practice.close()
+
+    assert set(planned_kinds) == {"multiple_choice", "missing_letters", "independent_recall"}
+    assert _outbox_count(data, user_id) == outbox_start + 1
+
+
 def _outbox_count(data: Path, user_id: int) -> int:
     import sqlite3
 

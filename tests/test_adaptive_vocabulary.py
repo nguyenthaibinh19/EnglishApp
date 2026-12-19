@@ -776,3 +776,317 @@ def test_legacy_quiz_still_records_an_independent_answer(tmp_path):
     engine.submit("de fiets")
     assert len(attempts.load_attempts()) == 1
     assert attempts.load_attempts()[0].correct is True
+
+
+def test_planned_rotation_not_starved_by_interleaved_free_reviews(tmp_path):
+    """Reproduces Tech Lead starvation: planned -> free_review -> free_review x6 days."""
+    from dataclasses import replace
+    from datetime import datetime, timedelta, timezone
+    from adaptive_vocabulary import SESSION_PURPOSE_FREE_REVIEW, SESSION_PURPOSE_PLANNED
+    from attempt_history import AttemptHistory
+    from progress import Progress
+    from practice_store import open_guest_store
+
+    store = open_guest_store(str(tmp_path / "guest"), "nl")
+    progress = Progress(str(tmp_path / "progress.json"))
+    attempts = AttemptHistory(str(tmp_path / "attempts.jsonl"), language_code="nl")
+    base_time = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    planned_kinds = []
+    free_kinds = []
+    try:
+        for day in range(6):
+            now = base_time + timedelta(days=day)
+            # 1) One planned session per day.
+            p_ctrl = session(
+                [pool()[0]],
+                progress_words=progress.data["words"],
+                attempts=attempts.load_attempts(),
+                practice_history=store.for_vocab(FIETS, "nl"),
+                exercise_history=store.exercise_history_for_vocab(FIETS, "nl"),
+                now=now,
+                rng=random.Random(0),  # deterministic tie-break worst-case seed
+                session_purpose=SESSION_PURPOSE_PLANNED,
+            )
+            p_card = p_ctrl.current_card()
+            planned_kinds.append(p_card.kind)
+            if p_card.kind == MULTIPLE_CHOICE:
+                p_res = p_ctrl.submit(choice_index=p_card.correct_index)
+                assert p_res.write is None
+            elif p_card.kind == MISSING_LETTERS:
+                p_res = p_ctrl.submit(p_card.reveal_word)
+                assert p_res.write is None
+            else:
+                p_res = p_ctrl.submit(p_card.reveal_word)
+                assert p_res.write is not None
+                apply_independent_write(
+                    progress, attempts, p_res.write, timestamp=now.isoformat()
+                )
+            if p_res.practice is not None:
+                store.append(replace(p_res.practice, occurred_at=now.isoformat()))
+            store.append_exercise_history(
+                replace(p_res.history_entry, occurred_at=now.isoformat())
+            )
+
+            # 2) Two free-review sessions immediately after each planned session.
+            for fr_idx in range(2):
+                fr_now = now + timedelta(minutes=fr_idx + 1)
+                fr_ctrl = session(
+                    [pool()[0]],
+                    progress_words=progress.data["words"],
+                    attempts=attempts.load_attempts(),
+                    practice_history=store.for_vocab(FIETS, "nl"),
+                    exercise_history=store.exercise_history_for_vocab(FIETS, "nl"),
+                    now=fr_now,
+                    rng=random.Random(0),
+                    session_purpose=SESSION_PURPOSE_FREE_REVIEW,
+                )
+                fr_card = fr_ctrl.current_card()
+                free_kinds.append(fr_card.kind)
+                if fr_card.kind == MULTIPLE_CHOICE:
+                    fr_res = fr_ctrl.submit(choice_index=fr_card.correct_index)
+                else:
+                    fr_res = fr_ctrl.submit(fr_card.reveal_word)
+                assert fr_res.write is None
+                if fr_res.practice is not None:
+                    store.append(replace(fr_res.practice, occurred_at=fr_now.isoformat()))
+                store.append_exercise_history(
+                    replace(fr_res.history_entry, occurred_at=fr_now.isoformat())
+                )
+    finally:
+        store.close()
+
+    assert set(planned_kinds[:3]) == {MULTIPLE_CHOICE, MISSING_LETTERS, INDEPENDENT_RECALL}
+    assert set(planned_kinds[3:6]) == {MULTIPLE_CHOICE, MISSING_LETTERS, INDEPENDENT_RECALL}
+    assert planned_kinds.count(INDEPENDENT_RECALL) == 2
+    assert set(free_kinds) == {MULTIPLE_CHOICE, MISSING_LETTERS, INDEPENDENT_RECALL}
+    assert len(attempts.load_attempts()) == 2
+
+
+def test_planned_rotation_not_starved_by_many_free_reviews_and_preserves_srs(tmp_path):
+    """10 free reviews between each planned session + non-zero SRS state untouched."""
+    from dataclasses import replace
+    from datetime import datetime, timedelta, timezone
+    from adaptive_vocabulary import SESSION_PURPOSE_FREE_REVIEW, SESSION_PURPOSE_PLANNED
+    from attempt_history import AttemptHistory
+    from progress import Progress
+    from practice_store import open_guest_store
+
+    store = open_guest_store(str(tmp_path / "guest"), "nl")
+    progress = Progress(str(tmp_path / "progress.json"))
+    attempts = AttemptHistory(str(tmp_path / "attempts.jsonl"), language_code="nl")
+    # Seed non-zero mastered SRS state that is now due.
+    seed_ts = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+    progress.record("de fiets", correct=True, reviewed_at=seed_ts, vocab_id=FIETS)
+    progress.record("de fiets", correct=True, reviewed_at=seed_ts + timedelta(days=1), vocab_id=FIETS)
+    attempts.record(
+        LearningAttempt(
+            timestamp=(seed_ts + timedelta(days=1)).isoformat(),
+            language_code="nl",
+            word="de fiets",
+            user_answer="de fiets",
+            expected_answer="de fiets",
+            correct=True,
+            verdict="exact",
+            hint_used=False,
+            prompt="bicycle",
+            vocab_id=FIETS,
+        )
+    )
+    baseline_stats = dict(progress.word_stats("de fiets", vocab_id=FIETS))
+    assert baseline_stats["streak"] == 2
+    assert baseline_stats["interval_days"] == 3
+
+    base_time = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    planned_kinds = []
+    try:
+        for round_idx in range(6):
+            now = base_time + timedelta(days=round_idx)
+            # 10 free reviews before each planned session (including exact & wrong IR).
+            for fr_idx in range(10):
+                fr_now = now + timedelta(minutes=fr_idx)
+                before_snapshot = dict(progress.word_stats("de fiets", vocab_id=FIETS))
+                fr_ctrl = session(
+                    [pool()[0]],
+                    progress_words=progress.data["words"],
+                    attempts=attempts.load_attempts(),
+                    practice_history=store.for_vocab(FIETS, "nl"),
+                    exercise_history=store.exercise_history_for_vocab(FIETS, "nl"),
+                    now=fr_now,
+                    rng=random.Random(fr_idx),
+                    session_purpose=SESSION_PURPOSE_FREE_REVIEW,
+                )
+                fr_card = fr_ctrl.current_card()
+                if fr_card.kind == INDEPENDENT_RECALL and fr_idx == 0:
+                    w_res = fr_ctrl.submit("wrong_answer")
+                    assert w_res.write is None
+                    fr_ctrl.continue_card()
+                fr_res = (
+                    fr_ctrl.submit(choice_index=fr_card.correct_index)
+                    if fr_card.kind == MULTIPLE_CHOICE
+                    else fr_ctrl.submit(fr_card.reveal_word)
+                )
+                assert fr_res.write is None
+                if fr_res.practice is not None:
+                    store.append(replace(fr_res.practice, occurred_at=fr_now.isoformat()))
+                store.append_exercise_history(
+                    replace(fr_res.history_entry, occurred_at=fr_now.isoformat())
+                )
+                after_snapshot = dict(progress.word_stats("de fiets", vocab_id=FIETS))
+                assert after_snapshot == before_snapshot
+
+            p_now = now + timedelta(minutes=30)
+            p_ctrl = session(
+                [pool()[0]],
+                progress_words=progress.data["words"],
+                attempts=attempts.load_attempts(),
+                practice_history=store.for_vocab(FIETS, "nl"),
+                exercise_history=store.exercise_history_for_vocab(FIETS, "nl"),
+                now=p_now,
+                rng=random.Random(0),
+                session_purpose=SESSION_PURPOSE_PLANNED,
+            )
+            p_card = p_ctrl.current_card()
+            planned_kinds.append(p_card.kind)
+            p_res = (
+                p_ctrl.submit(choice_index=p_card.correct_index)
+                if p_card.kind == MULTIPLE_CHOICE
+                else p_ctrl.submit(p_card.reveal_word)
+            )
+            if p_res.write is not None:
+                apply_independent_write(progress, attempts, p_res.write, timestamp=p_now.isoformat())
+            if p_res.practice is not None:
+                store.append(replace(p_res.practice, occurred_at=p_now.isoformat()))
+            store.append_exercise_history(
+                replace(p_res.history_entry, occurred_at=p_now.isoformat())
+            )
+    finally:
+        store.close()
+
+    assert set(planned_kinds[:3]) == {MULTIPLE_CHOICE, MISSING_LETTERS, INDEPENDENT_RECALL}
+    assert set(planned_kinds[3:6]) == {MULTIPLE_CHOICE, MISSING_LETTERS, INDEPENDENT_RECALL}
+    assert planned_kinds.count(INDEPENDENT_RECALL) == 2
+
+
+def test_future_fallback_history_does_not_starve_planned_when_due(tmp_path):
+    """Multiple future_fallback rounds before becoming DUE must not starve planned IR."""
+    from dataclasses import replace
+    from datetime import datetime, timedelta, timezone
+    from attempt_history import AttemptHistory
+    from progress import Progress
+    from practice_store import open_guest_store
+
+    store = open_guest_store(str(tmp_path / "guest"), "nl")
+    progress = Progress(str(tmp_path / "progress.json"))
+    attempts = AttemptHistory(str(tmp_path / "attempts.jsonl"), language_code="nl")
+    now = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    # Seed a FUTURE word.
+    progress.record("de fiets", correct=True, reviewed_at=now - timedelta(days=1), vocab_id=FIETS)
+    before_stats = dict(progress.word_stats("de fiets", vocab_id=FIETS))
+    try:
+        # Three future_fallback rounds across all 3 kinds — zero SRS writes.
+        for idx, kind in enumerate((MULTIPLE_CHOICE, MISSING_LETTERS, INDEPENDENT_RECALL)):
+            fb_ts = now + timedelta(minutes=idx + 1)
+            fb_ctrl = session(
+                [pool()[0]],
+                progress_words=progress.data["words"],
+                attempts=attempts.load_attempts(),
+                practice_history=store.for_vocab(FIETS, "nl"),
+                exercise_history=store.exercise_history_for_vocab(FIETS, "nl"),
+                now=fb_ts,
+                level_overrides={FIETS: kind},
+                practice_only_vocab_ids={FIETS},
+            )
+            card = fb_ctrl.current_card()
+            res = (
+                fb_ctrl.submit(choice_index=card.correct_index)
+                if card.kind == MULTIPLE_CHOICE
+                else fb_ctrl.submit(card.reveal_word)
+            )
+            assert res.write is None
+            if res.practice is not None:
+                store.append(replace(res.practice, occurred_at=fb_ts.isoformat()))
+            store.append_exercise_history(
+                replace(res.history_entry, occurred_at=fb_ts.isoformat())
+            )
+        assert dict(progress.word_stats("de fiets", vocab_id=FIETS)) == before_stats
+        assert attempts.load_attempts() == []
+
+        # Now the word becomes DUE: planned rotation must NOT leak future_fallback rows
+        # (and must NOT leak legacy practice_records written by those future_fallback rounds).
+        planned_kinds = []
+        for idx in range(3):
+            p_ts = now + timedelta(days=idx + 2)
+            p_ctrl = session(
+                [pool()[0]],
+                progress_words=progress.data["words"],
+                attempts=attempts.load_attempts(),
+                practice_history=store.for_vocab(FIETS, "nl"),
+                exercise_history=store.exercise_history_for_vocab(FIETS, "nl"),
+                now=p_ts,
+                rng=random.Random(0),
+            )
+            p_card = p_ctrl.current_card()
+            planned_kinds.append(p_card.kind)
+            p_res = (
+                p_ctrl.submit(choice_index=p_card.correct_index)
+                if p_card.kind == MULTIPLE_CHOICE
+                else p_ctrl.submit(p_card.reveal_word)
+            )
+            if p_res.write is not None:
+                apply_independent_write(progress, attempts, p_res.write, timestamp=p_ts.isoformat())
+            if p_res.practice is not None:
+                store.append(replace(p_res.practice, occurred_at=p_ts.isoformat()))
+            store.append_exercise_history(
+                replace(p_res.history_entry, occurred_at=p_ts.isoformat())
+            )
+    finally:
+        store.close()
+
+    assert set(planned_kinds) == {MULTIPLE_CHOICE, MISSING_LETTERS, INDEPENDENT_RECALL}
+    assert len(attempts.load_attempts()) == 1
+
+
+def test_planned_does_not_leak_free_review_practice_records_when_history_present():
+    """Even if planned-filtered exercise_history is empty, free_review PracticeRecords must not leak."""
+    from datetime import datetime, timezone
+    from practice_record import build_exercise_history_entry, build_practice_record
+    import uuid
+
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    ts = "2026-12-01T12:00:00+00:00"
+    fr_practice = build_practice_record(
+        practice_event_id=uuid.uuid4().hex,
+        exercise_instance_id=uuid.uuid4().hex,
+        session_id=uuid.uuid4().hex,
+        vocab_id=FIETS,
+        language_code="nl",
+        actual_kind=MULTIPLE_CHOICE,
+        intended_kind=MULTIPLE_CHOICE,
+        support_level="recognition",
+        outcome="exact",
+        occurred_at=ts,
+    )
+    fr_history = build_exercise_history_entry(
+        exercise_instance_id=fr_practice.exercise_instance_id,
+        session_id=fr_practice.session_id,
+        vocab_id=FIETS,
+        language_code="nl",
+        actual_kind=MULTIPLE_CHOICE,
+        intended_kind=MULTIPLE_CHOICE,
+        review_purpose="free_review",
+        occurred_at=ts,
+        history_id=1,
+    )
+    # With rng choosing index 0 among all 3 unseen kinds, planned MUST still see all 3 as unseen
+    # (not exclude MULTIPLE_CHOICE due to the free_review PracticeRecord).
+    seen_initial = set()
+    for seed in range(20):
+        s = session(
+            [pool()[0]],
+            practice_history=[fr_practice],
+            exercise_history=[fr_history],
+            now=now,
+            rng=random.Random(seed),
+        )
+        seen_initial.add(s.current_card().kind)
+    assert seen_initial == {MULTIPLE_CHOICE, MISSING_LETTERS, INDEPENDENT_RECALL}
