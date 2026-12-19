@@ -8,12 +8,13 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 - **Active branch:** `phase20.3b/production-connected-validation` (PR [#46](https://github.com/nguyenthaibinh19/EnglishApp/pull/46), unmerged)
 - **R4 implementation SHA:** `cd490bce3c2dbcb1774677e7df43c217016e445a`
 - **Independently reviewed R4 tip:** `557a1925e684c666d3fc59a7320a951eb16cb081` (tested product pin; later documentation checkpoints must not change `app/`, `tests/`, or `tools/`)
+- **Documentation reconciliation checkpoint:** `c1e3621bb63d9dfca92f79dc84bec8aba69f3dae`
 - **Latest documentation checkpoint before this closeout:** `9037184177d1c1c373e3554db81b031aeaddbed5`
 - **Canonical ≠ Memory tip:** Personal AI Brain is orientation only. Layer 4 may remain stale (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`).
 
 ## 2. Active task and scope
 
-- **Task:** Documentation-only final reconciliation and Antigravity handoff. Delivery tag: `APP_FINAL_DOCUMENTATION_RECONCILIATION_READY_FOR_REVIEW`.
+- **Task:** Documentation-only targeted fix after Tech Lead review. Delivery: final F1/F2 procedure correction on PR #46. D1–D4 from `c1e3621` accepted within reviewed scope.
 - **Accepted product position:** Phase 20.3A CLOSED; 20.3B activation preflight R4 **ACCEPTED** on the executed 62-probe contract only. No R5. No merge.
 - **Exact scope:** `.ai/` documentation only. Preserve accepted R4 implementation.
 - **Product gate:** 20.3B connected validation, actual frozen R4 EXE, and controlled upgrade **NOT STARTED**.
@@ -28,7 +29,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 4. Pending corrections / review
 
-- ChatGPT Tech Lead review of this documentation closeout. Do not self-approve.
+- ChatGPT Tech Lead review of this F1/F2 targeted documentation fix. Do not self-approve.
 - Antigravity takeover: recover architecture, ADRs, code/test baseline before any source change.
 - Actual frozen RC build / isolated smoke, connected smoke and controlled upgrade remain Owner-gated.
 
@@ -64,7 +65,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 9. Next permitted action / STOP
 
-1. Return this documentation closeout to ChatGPT Tech Lead. STOP after handback.
+1. Return this F1/F2 documentation correction to ChatGPT Tech Lead. STOP after handback.
 2. After review, Antigravity recovers live Git, HOT docs, ADRs, source and tests with the Owner.
 3. Actual frozen RC / isolated smoke and connected smoke / upgrade only under a **new** Owner brief.
 
