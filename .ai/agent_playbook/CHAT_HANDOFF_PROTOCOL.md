@@ -1,6 +1,6 @@
 # Continuous Leader handoff & Memory-first onboarding (V1)
 
-Canonical protocol for ChatGPT Leader/Architect replacement, including unexpected conversation context exhaustion. Owner-approved continuous readiness.
+Canonical protocol for ChatGPT Tech Lead / Architect replacement, including unexpected conversation context exhaustion. Owner-approved continuous readiness. In this V1 protocol, **Leader** means the ChatGPT Tech Lead / Architect role after the Owner decision of 2026-12-19. Primary implementation recovery for Antigravity uses the same live Git + HOT/WARM documents.
 
 Related: [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md) (permanent kickoff) · [ACTIVE_HANDOFF.md](ACTIVE_HANDOFF.md) (rolling coordination) · [AI_AGENT_WORKFLOW.md](AI_AGENT_WORKFLOW.md) (roles & briefs) · [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md) (HOT/WARM/COLD) · [current_state.md](../current_state.md) (accepted product position).
 
@@ -109,11 +109,11 @@ Never paste passwords, tokens, credential URLs, live learner rows, or private id
 
 | Role | Responsibility |
 |------|----------------|
-| **ChatGPT Leader / Primary Developer** | Defines onboarding and acceptance criteria; maintains official `.ai/` documentation and rolling `ACTIVE_HANDOFF.md` with the Owner |
-| **Cursor (optional support)** | Returns scoped implementation/evidence when requested; no standing documentation ownership |
+| **ChatGPT Tech Lead / Architect** | Defines onboarding and major-phase acceptance criteria; reviews documentation; does not own routine implementation or pace |
+| **Antigravity** | Primary EnglishApp implementer and ongoing `.ai/` documentation maintainer with the Owner; also maintains the Brain engine and briefing-generation logic as a separate external-project role |
+| **Cursor (optional support)** | Previous primary EnglishApp implementer; returns scoped implementation/evidence when requested; no standing documentation ownership |
 | **Personal AI Brain** | Generates the Web Brief from indexed knowledge |
-| **Antigravity** | Maintains the Brain engine and briefing-generation logic |
-| **Owner** | Provides the generated Web Brief to ChatGPT Web when direct MCP access is unavailable; runs post-merge sync |
+| **Owner** | Provides the generated Web Brief to ChatGPT Web when direct MCP access is unavailable; runs post-merge sync after verified remote `main` |
 
 Do **not** manually maintain a second canonical Web Brief inside EnglishApp. The Web Brief is **derived reference context**, not a source of authorization. Preserve GitHub fallback, live revision verification, and active-branch recovery when Memory is stale or MCP is unavailable.
 

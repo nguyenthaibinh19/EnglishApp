@@ -1,5 +1,7 @@
 # Production RC — Product Owner safe smoke path
 
+**Phase 20.3 / 20.3B (current merged source, unreleased):** authorized RC lives under an exact `20d3-release` base. Network-refused data root is `<base>/data`; connected data root is `<base>/data-connected`. Frozen launch requires the independent EXE-layout anchor and matching `LG_AUTHORIZED_RC_ROOT`. Network-refused trial is **not** live production-connected smoke. Actual frozen R4 rebuild and connected execution remain **NOT STARTED** / Owner-gated. The sections below retain earlier RC-generation notes (explicit isolated `LG_DATA_DIR`, refusal of `%APPDATA%\langstudyguard-rc`) that still describe those older binaries.
+
 Explicit **RC smoke mode** is independent of the production build channel:
 
 - Uses the production HTTPS account/AI backend (login tests work).

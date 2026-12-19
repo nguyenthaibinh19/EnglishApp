@@ -65,6 +65,18 @@ An **isolated readiness RC** (`langstudyguard-20d2-rc`, development channel, dat
 
 Authorization mirrors the local-candidate pattern: markers are claims only; privileges require verified `channel=development`, explicit `LG_DATA_DIR` under `20d2-readiness`, and protected-root refusal. Authorization failures must not fall through into ordinary startup, account sync, updater, emergency enrollment, Startup registration, or Adaptive activation. PracticeRecord / SentenceSkillRecord stores continue to refuse the protected RC AppData folder name. Conflicting activation markers fail closed.
 
+### Phase 20.3B clarification — accepted preflight R4 (2026-12-17; docs reconciliation 2026-12-19)
+
+This dated clarification records the accepted Phase 20.3 / 20.3B activation model. It does **not** rewrite the original ADR-025 decision, staging inactivity, or 20.2 isolated-RC rules above. Production-connected execution and actual frozen R4 EXE validation remain **NOT STARTED**. PR #46 remains unmerged.
+
+- Independent frozen EXE-layout anchor: `<20d3-release>/dist/langstudyguard-rc.exe` plus matching launcher confirmation `LG_AUTHORIZED_RC_ROOT`.
+- Exact network-refused RC data root: `<base>/data`. Exact connected RC data root: `<base>/data-connected`. No generic connected-RC fallback to a convenience AppData folder.
+- Genuine production AppData remains exact `%APPDATA%\langstudyguard` and requires `authorize_genuine_production` (frozen, production channel, no identity error, no trial/RC markers).
+- Strict path resolution (`lstat` / strict realpath where applicable); symlink, junction, and other reparse redirects are refused.
+- Marker conflicts fail closed. Authorization completes before legacy DutchGuard migration and before settings access. Incomplete or refused migration must not return the authorized root as success.
+- Network-refused 20d3 (`LG_20D3_NETWORK_REFUSED`) is a guest-trial boundary, not live production-connected smoke.
+- Practice/Sentence persistence may use genuine production AppData only after that verified identity; protected `%APPDATA%\langstudyguard-rc`, recovery, and retired trial roots stay refused.
+
 ## Related
 
 - [ADR-018](ADR-018-account-cloud-sync.md), [ADR-022](ADR-022-event-first-automatic-account-sync.md), [ADR-023](ADR-023-windows-installation-safety.md)

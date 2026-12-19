@@ -98,6 +98,10 @@ Acceptance is limited to the agreed 62-probe contract with explicit platform lim
 - [ ] Owner brief for production-connected RC / upgrade
 - [ ] Actual frozen RC build + isolated smoke (distinct evidence; preserve 20.3A binaries)
 
+## Documentation reconciliation (2026-12-19)
+
+Documentation-only closeout on this branch. Product source remains the accepted R4 pin. Architecture, invariants, ADR-025/026/027 clarifications, and collaboration-model updates live in `.ai/`. This does not start frozen EXE, connected smoke, or Gate 3 repair.
+
 ## STOP
 
 No merge; no production-connected launch; no real learner AppData; no Brain engine changes from this checklist alone.

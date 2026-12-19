@@ -23,4 +23,4 @@ See [ADR-007](../decisions/ADR-007-daily-study-planner.md), [ADR-008](../decisio
 
 - **Vocabulary** — required when planned vocab count > 0
 - **Reading** — optional when enabled
-- **Listening** — optional when enabled (defaults off until a production audio provider exists; unavailable must not block session finish)
+- **Listening** — optional when enabled (settings default off). Public v1.5.0 has no local Windows speech provider. Merged unreleased source includes a local Windows provider; missing/failed audio leaves Listening unavailable and must not block completion after required vocabulary work. No cloud speech fallback.

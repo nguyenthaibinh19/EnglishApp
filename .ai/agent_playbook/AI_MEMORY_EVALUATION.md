@@ -314,3 +314,11 @@ Genuine continuity evaluation is **accepted**. Further technical review effectiv
 
 - Architect accepted the established 62-probe R4 contract on reviewed tip `557a1925e684c666d3fc59a7320a951eb16cb081`: 55 pass / 7 UNVERIFIED skips / 0 fail per independent Codex handback. See [checklist](../plans/PHASE-20.3B-production-connected-validation-checklist.md) for precise evidence and limits.
 - Owner + ChatGPT now directly develop and ChatGPT owns project documentation; Cursor optional, Codex selective QA. See [workflow](AI_AGENT_WORKFLOW.md). No Brain engine/permission changes, new Memory benchmark or token savings claim; Layer 4 finding preserved.
+
+### Final documentation reconciliation and Antigravity handoff (2026-12-19)
+
+- Agent/model: Cursor Composer; documentation-only closeout on `phase20.3b/production-connected-validation` after checkpoint `9037184177d1c1c373e3554db81b031aeaddbed5`.
+- MCP `memory_runtime_status` / `memory_briefing` used for orientation; live Git verified. Indexed Brain SHA remained canonical main `e6419d0a9587`. Layer 4 `chk_6b15668ee6194965` still SUPERSEDED. Finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` **not** claimed resolved.
+- Owner decision 2026-12-19 recorded: Antigravity primary EnglishApp implementer and `.ai/` maintainer; ChatGPT Tech Lead / Architect; Codex independent QA after major reviews; Cursor optional support.
+- D1–D4 documentation corrections applied against R4 source. Historical plans/FAIL evidence preserved. No Brain engine/permission changes. No canonical Brain sync (PR #46 unmerged).
+- Token telemetry: **N/A**.

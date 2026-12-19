@@ -68,10 +68,12 @@ Near answers and hint-assisted exact answers are **non-mastered**. Do not casual
 
 ## Adaptive vocabulary preview
 
-- Phase 19.4A is merged source and is not in the installed v1.5.0 download. The production study button and locked sessions stay on the legacy quiz.
+- Phase 19.4A is merged source and is not in the installed v1.5.0 download. Public v1.5.0 Study and locked sessions stay on the legacy quiz.
+- Proposed v1.6.0 merged source authorizes **unlocked** Adaptive for genuine production and production-connected RC after identity/root checks. Locked ScreenGuard sessions still keep `VocabQuizApp`. `LG_ADAPTIVE_STUDY` remains a development/preview opt-in, not the production activation mechanism.
 - Introduction, multiple choice, and assisted practice do not write an attempt or SRS progress. Only a submitted independent recall uses the existing attempt path.
 - An incomplete missing-letter answer is not a failed exercise and does not move the session ladder. A completed assisted answer still does not write SRS.
-- Phase 20.2 runtime modes are mutually exclusive and fail closed: conflicting markers must not fall back to another activation route. Local-candidate markers never authorize production AppData. Isolated `20d2-readiness` RC requires verified development channel + explicit data root before settings/services; it is network-disabled and is not production-connected RC smoke. Practice/Sentence stores open only after the persistence policy validates account, language, environment, and data root; refusals are storage-unavailable outcomes. Injected AI transports must validate GradeResult field types/bounds; fake/simulated AI must never appear on the ordinary production learner path. Legacy target-word grading is not authoritative exercise-specific grammar grading.
+- Phase 20 runtime modes are mutually exclusive and fail closed: conflicting markers must not fall back to another activation route. Local-candidate markers never authorize production AppData. Isolated `20d2-readiness` RC requires verified development channel + explicit data root before settings/services; it is network-disabled and is not production-connected RC smoke. Practice/Sentence stores open only after the persistence policy validates account, language, environment, and data root; refusals are storage-unavailable outcomes. Injected AI transports must validate GradeResult field types/bounds; fake/simulated AI must never appear on the ordinary production learner path. Legacy target-word grading is not authoritative exercise-specific grammar grading.
+- Phase 20.3B R4 activation: independent frozen EXE-layout anchor; `LG_AUTHORIZED_RC_ROOT` must match; network-refused RC root exact `<base>/data`; connected RC root exact `<base>/data-connected`; genuine production AppData exact and separately authorized; strict path resolution; reparse refusal; authorization before migration/settings. Incomplete migration must not succeed as the authorized root. Actual frozen R4 EXE and production-connected execution remain **NOT STARTED**.
 
 ## Sentence practice (19.5A/B closed)
 
@@ -85,7 +87,7 @@ Near answers and hint-assisted exact answers are **non-mastered**. Do not casual
 - SentenceSkillRecord is a separate append-only local file (`sentence_skill_records.db`). Do not store raw learner sentences, raw AI responses, or corrected text. Do not sync it yet. Do not write it into `account_study.db` or `practice_records.db`. Provisional AI evidence must not drive selection.
 - Progress counts distinct achieved levels, not raw correct tallies. Abandon and missing content are not successful completion.
 - App exit, account switch, language change, and return to Home must close sentence windows and invalidate deferred Reading/Listening transitions.
-- Activation matches Adaptive Study opt-in (`LG_ADAPTIVE_STUDY=1` + isolated `LG_DATA_DIR`). Not on the installed Study button. Not under locked ScreenGuard sessions. Not in frozen installs as a production path.
+- Sentence Practice uses the same unlocked Adaptive runtime gate. Public v1.5.0 does not include it. Locked ScreenGuard sessions do not open it. Development preview still requires isolated `LG_DATA_DIR` when using `LG_ADAPTIVE_STUDY`. Proposed v1.6.0 unlocked genuine-production / production-RC authorization does not make Sentence Practice a locked-session or public-release path.
 - Only Dutch A1 ships a curated pack in 19.5A/B; do not claim complete multilingual grammar coverage or expert linguistic validation.
 
 ## Library / Progress / Settings presentation (19.6)
@@ -96,13 +98,14 @@ Near answers and hint-assisted exact answers are **non-mastered**. Do not casual
 - Account switch must close library, word detail, progress, settings, and conflict windows; do not start a second sync-status poller.
 - Progress / You rendering must not create vocabulary attempt, SRS, or outbox learning events. Explicit Practice these words and Add/Edit keep existing authorized write paths.
 - Word Detail mutations must resolve by captured vocabulary UUID under the original account/language binding. Do not mutate a different word at a stale store index after reorder, delete, or sync refresh. Reject stale enrichment callbacks.
-- Sentence-practice summary reuses the Adaptive Study activation guard. It is read-only and device-local. Do not fabricate grammar mastery. Do not open production/RC AppData roots. Do not create a sentence-skill database merely to render emptiness. Do not expose exception text or filesystem paths to learners.
+- Sentence-practice summary reuses the Adaptive Study activation guard. It is read-only and device-local. Do not fabricate grammar mastery. Open only an already-authorized persistence root; do not create a sentence-skill database merely to render emptiness. Do not expose exception text or filesystem paths to learners.
 - Guest Import consent binds to the approved account and language. Invalidate on account/language change and Home→Study. Revalidate before grant/import. Never auto-import.
 - Settings must not invent preference keys, fabricate Synced status, or cloud-sync practice/sentence history. Show conflict / guest-import actions only when eligible. Never show emergency codes in titles, logs, or screenshots.
 
-## Adaptive Study integration (19.4C)
+## Adaptive Study integration (19.4C historical + Phase 20)
 
-- Adaptive Study requires `LG_ADAPTIVE_STUDY=1` and a validated isolated `LG_DATA_DIR`. Source alone is not enough. Locked ScreenGuard sessions and frozen installs keep `VocabQuizApp`.
+- Historical 19.4C: Adaptive Study required `LG_ADAPTIVE_STUDY=1` and a validated isolated `LG_DATA_DIR`. That opt-in remains the **development preview** path.
+- Current proposed v1.6.0 source: unlocked Adaptive also activates for authorized genuine production and production-connected RC. Locked ScreenGuard sessions keep `VocabQuizApp`. Frozen public v1.5.0 remains classic.
 - Do not reinterpret a locked required Study child as unlocked merely to open Adaptive Vocabulary.
 - Due/new eligible unique vocab ids must equal `planned_vocab_count`. Do not silently shrink the target or pad with future reviews / invalid ids.
 - Unique independent successes satisfy that N; recognition/assisted do not. Independent success without an authoritative write must not complete the session.
@@ -118,8 +121,9 @@ Near answers and hint-assisted exact answers are **non-mastered**. Do not casual
 - Guest practice is not imported into an account. An exact unaided attempt still outranks assisted practice for the next start, and assisted success does not make a non-mastered word mastered.
 - Practice that is older than, or equal to, the latest independent attempt cannot override that attempt's starting-level evidence.
 - Observable error classes stay conservative: `near_match` and `incorrect_answer`. Do not invent unsupported linguistic diagnoses.
-- The practice store refuses production AppData, protected RC data, and recovery directories for every runtime identity.
-- Integrated development sessions open the account/guest practice file for the captured identity. They must not use the standalone 19.4B preview database as the live app store.
+- The practice store refuses production **install** dirs, recovery directories, and the protected `%APPDATA%\langstudyguard-rc` folder for every identity. Production **AppData** is refused unless genuine production identity is verified and the root is the exact authorized production AppData path.
+- Production-connected RC persistence is allowed only under the exact authorized `20d3-release` mode root (`data` or `data-connected`). Retired trial roots and recovery paths remain refused.
+- Integrated sessions open the account/guest practice file for the captured identity. They must not use the standalone 19.4B preview database as the live app store. Fail closed on stale account/language/root bindings.
 
 ## Mistake Book
 

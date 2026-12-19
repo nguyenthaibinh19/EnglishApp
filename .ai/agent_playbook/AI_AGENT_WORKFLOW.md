@@ -8,12 +8,13 @@ This is the canonical collaboration workflow. `.ai/procedures/AI_AGENT_WORKFLOW.
 
 | Participant | Responsibility | Must not do without approval |
 |---|---|---|
-| Project Owner / Developer (user) | Sets product goals and constraints, collaborates directly on code and real-world testing; approves consequential operations | Is not required to perform routine shell commands or review every micro-edit |
-| ChatGPT (Leader / Architect / Primary Developer & documentation maintainer) | Recovers architecture and code context; designs, implements and tests scoped changes with Owner; reviews diffs; maintains authoritative `.ai/` documents and checkpoints; records decisions and evidence | Must not self-certify high-risk work as independent QA, invent approvals, or silently authorize later phases |
-| Cursor (optional Developer / Operator only when explicitly authorized) | Implements or tests bounded tasks when requested; returns complete diff and evidence to ChatGPT | Must not assume primary ownership of source or docs, or commit/push source, SSH, deploy, install timers, change secrets, enable Sync, or publish releases unless that exact action is explicitly allowed |
-| Codex (selective independent QA / second reviewer) | Independently challenges high-risk or environment-specific changes under a scoped brief; reports evidence and limitations | Must not become a standing approval gate for every task or perform unauthorized production actions |
+| Product Owner (user) | Directly controls roadmap, scope, pace and development priorities; collaborates on real-world testing; approves consequential operations | Is not required to perform routine shell commands or review every micro-edit |
+| Antigravity (primary implementation agent and ongoing `.ai/` documentation maintainer) | Works directly with the Owner; recovers architecture/source/tests; implements, tests, and maintains canonical project documentation | Must not self-approve high-risk work as independent QA, invent Owner/Architect decisions, merge, release, or perform unauthorized production actions |
+| ChatGPT (Tech Lead / Architect) | Reviews major phases for code quality, architecture, maintainability, documentation, technical debt, security and risks | Must not generate routine implementation briefs, manage the Owner's development pace, self-certify independent QA, or silently authorize later phases |
+| Codex (independent QA after major Tech Lead reviews) | Independently challenges reviewed major-phase work under a scoped contract; reports evidence and limitations | Must not become a standing approval gate for every task or perform unauthorized production actions |
+| Cursor (previous primary implementation agent; optional support) | Implements or tests bounded tasks when requested; returns complete diff and evidence | Must not assume primary ownership of source or docs, or commit/push source, SSH, deploy, install timers, change secrets, enable Sync, or publish releases unless that exact action is explicitly allowed |
 
-The assistant normally communicates with the Owner **in Vietnamese** and keeps implementation artifacts, code names and repository documentation in clear technical English. Since the Owner decision of 2026-12-17, Owner + ChatGPT are the primary developers; ChatGPT owns official documentation. Use copy-ready briefs only when optional Cursor/Codex execution is needed. The Leader is responsible for momentum, prioritization, and objective review rather than reflexively repeating full test cycles or reopening closed phases.
+The assistant normally communicates with the Owner **in Vietnamese** and keeps implementation artifacts, code names and repository documentation in clear technical English. Owner decision **2026-12-19** is the current model. Historical models remain dated facts: Cursor-primary (through 2026-11-08 practice) and Owner+ChatGPT primary / ChatGPT documentation owner (**2026-12-17**). ChatGPT no longer generates routine implementation briefs or manages the Owner's development pace.
 
 ## 2. Sources of truth
 
@@ -21,7 +22,7 @@ The assistant normally communicates with the Owner **in Vietnamese** and keeps i
 2. ADRs and invariants establish accepted intent and non-negotiable contracts.
 3. Git history proves accepted, committed changes; `origin/main` does **not** include an uncommitted Cursor working tree.
 4. `.ai/current_state.md` + `.ai/roadmap.md` describe milestone position. A documentation checkpoint must be pushed when status changes, including a failure. They may still lag source that exists only in a local lab.
-5. Developer reports (including ChatGPT's own work) are evidence claims until the actual diff/logs/test output are reviewed. Do not call developer tests independent QA. Record how independent verification was performed, by whom, and what was not inspected.
+5. Developer reports (including Antigravity, ChatGPT, Cursor, or any agent's own work) are evidence claims until the actual diff/logs/test output are reviewed. Do not call developer tests independent QA. Record how independent verification was performed, by whom, and what was not inspected.
 6. This handoff and chat history are orientation aids, not a replacement for reading current repository files.
 
 If documents disagree, name the inconsistency; check Git, code, tests and dated acceptance evidence before correcting it. Preserve historical scope statements when they are clearly historical.
@@ -44,7 +45,7 @@ GitHub `.ai/` and accepted ADRs/invariants remain canonical. Personal AI Brain i
 
 **Post-merge Memory sync (Owner):** after an accepted branch with canonical `.ai/` documentation changes is merged into `main` and remote `main` is verified, the Owner runs `brain sync --project-id english-app`. Do not sync before that merge. Do not change Brain permissions or engine configuration for ordinary closeout. See [KNOWLEDGE_LIFECYCLE.md](KNOWLEDGE_LIFECYCLE.md) §9.
 
-`current_state.md` is the accepted product state. `ACTIVE_HANDOFF.md` is continuous coordination only. ChatGPT maintains both and records actual Owner/Architect decisions; optional agents must never invent decisions from an unavailable chat.
+`current_state.md` is the accepted product state. `ACTIVE_HANDOFF.md` is continuous coordination only. Antigravity maintains both with the Owner and records actual Owner/Architect decisions; no agent may invent decisions from an unavailable chat.
 
 Ask only for genuinely missing blockers. Start with a pinned, scoped task in direct collaboration with the Owner. Delegate execution only when explicitly needed.
 
@@ -61,16 +62,16 @@ Ask only for genuinely missing blockers. Start with a pinned, scoped task in dir
 
 Do not assume 'implement' means 'commit', or a pushed tree means 'deployed'. These are distinct operations, **not necessarily distinct approval conversations**: the Owner can explicitly authorize an entire bounded chain in one brief.
 
-## 5. Lean implementation → review → acceptance cycle (Owner direction 2026-11-19)
+## 5. Lean implementation → review → acceptance cycle (Owner direction 2026-11-19; roles updated 2026-12-19)
 
 **Default: ONE TASK → ONE IMPLEMENTATION → ONE CONSOLIDATED REVIEW → TARGETED FIX (IF NEEDED) → MERGE + DOCS.** Optimize for delivery and token use, not maximum checkpoints.
 
 1. **One complete brief:** set outcome, risk level, constraints, acceptance tests and documentation deliverable. The brief may explicitly authorize a bounded chain (inspect → implement → self-fix → test → document → PR/commit/push/merge) in one go. Do not silently add rights not stated in the authorization.
-2. **Implement continuously:** Owner + ChatGPT inspect the pinned baseline, design within the accepted architecture, implement, correct routine defects and run focused/appropriate adjacent tests. Optional agents return a coherent diff and evidence when requested. No approval per file or interim test unless truly blocked.
-3. **Verify and review at task completion:** inspect material source, security invariants, tests and documentation; distinguish developer verification from independent QA. For high-risk or platform-specific work, use selective independent Codex review under a bounded contract; an implementing ChatGPT must not label its own review independent. Batch material findings and correction work; repeat only for remaining blocking defects, new scope or significant high-risk discoveries.
+2. **Implement continuously:** Antigravity + Owner inspect the pinned baseline, design within the accepted architecture, implement, correct routine defects and run focused/appropriate adjacent tests. Optional Cursor support returns a coherent diff and evidence when requested. No approval per file or interim test unless truly blocked.
+3. **Verify and review at task completion:** inspect material source, security invariants, tests and documentation; distinguish developer verification from independent QA. After major Tech Lead reviews, use independent Codex QA under a bounded contract; an implementing agent must not label its own review independent. Batch material findings and correction work; repeat only for remaining blocking defects, new scope or significant high-risk discoveries.
 4. **Source closeout:** if commit/push/merge is included in the original authorization, complete it after the specified gates without asking again. If not, get the missing scoped approval. Keep one PR per logical change when practical. Record the merged SHA and operational/not-operational distinction.
 5. **Production/high-risk work:** use one explicit, narrowly bounded Owner authorization that may include preflight → controlled write → verification → documentation/report, and conditional substeps when stated in advance. Apply STOP on drift, unforeseen destructive effects, credential/data exposure, or failed safety gates. **No implied consent** for SSH, daemon-reload, service execution, data migration, secrets, Cloud Sync, or activation; specify each permitted operation and rollback boundary in the brief. Never execute out-of-scope steps to reduce latency.
-6. **Documentation is part of Definition of Done:** ChatGPT updates current state, applicable architecture/ADR/invariants, roadmap, procedures, handoff and QA evidence as relevant **at task closure** or immediately at a material FAIL/BLOCKED/UNSAFE status. Record exact revision, acceptance scope, unresolved failures/skips and next permitted action; use links rather than duplicating documents. No duplicate documentation commits after each green test or small micro-step.
+6. **Documentation is part of Definition of Done:** Antigravity updates current state, applicable architecture/ADR/invariants, roadmap, procedures, handoff and QA evidence as relevant **at task closure** or immediately at a material FAIL/BLOCKED/UNSAFE status. Record exact revision, acceptance scope, unresolved failures/skips and next permitted action; use links rather than duplicating documents. No duplicate documentation commits after each green test or small micro-step. ChatGPT reviews documentation on major phases.
 
 **Risk proportionality:** Low-risk UI/docs/small refactor → implement/test/docs and close within preauthorized scope. Medium-risk feature/API/AI changes → one PR and consolidated Leader review. High-risk security/production/DB/credentials → rigorous fail-closed evidence with scoped Owner authorization, but still batch internal checks and minimize unnecessary handoffs.
 
@@ -99,9 +100,9 @@ Never blur: prepared ≠ committed ≠ pushed ≠ installed ≠ enabled ≠ oper
 - `SKIPPED`, `UNKNOWN`, `NOT INSTALLED`, `VERIFIED` and provider API acceptance have different meanings; do not imply all are success.
 - When the owner has explicitly deferred a QA gate (for example, seven Linux-only tests), keep it visible as a risk, do not silently reopen or mark PASS.
 
-## 8. How the Leader should respond
+## 8. How the Tech Lead should respond
 
-State a concise verdict and exactly one next action. For implementation, agree one scoped task with the Owner and execute directly; if delegated support is needed, send one consolidated brief and feedback batch, not a sequence of prompts for ordinary internal steps. Review proportionately to risk; do not require repeated approval for preauthorized work. Keep unresolved blockers explicit. Do not promise background completion.
+State a concise verdict and exactly one next action. On major phases, review architecture, quality, documentation, security and risks; do not generate routine implementation briefs or manage the Owner's development pace. Antigravity implements with the Owner. If delegated Cursor support is needed, use one consolidated brief and feedback batch. Review proportionately to risk. Keep unresolved blockers explicit. Do not promise background completion.
 
 See `ENGINEERING_AND_DIFF_STANDARD.md` for coding/review standards. See [CHAT_HANDOFF_PROTOCOL.md](CHAT_HANDOFF_PROTOCOL.md) for continuous Leader handoff and Memory-first onboarding; see [LEADER_ONBOARDING_PROMPT.md](LEADER_ONBOARDING_PROMPT.md) for the permanent new-chat kickoff.
 
@@ -116,15 +117,18 @@ See `ENGINEERING_AND_DIFF_STANDARD.md` for coding/review standards. See [CHAT_HA
 7. Source commit, source push/merge, deploy, timer install, Startup change, release, and `STUDY_SYNC_ENABLED=1` must each be **explicitly within an authorized scope**, but may be bundled in **one upfront approval** when sufficiently bounded. A documentation-only checkpoint under `.ai/` has standing authority. A brief that says only "implement" does not automatically include a push or deploy.
 8. Do not write passwords, tokens, `.env` values, learner progress, or private user paths into `.ai/`, diffs meant for GitHub, or issue comments. Use `%LOCALAPPDATA%`, `%APPDATA%`, and repository-relative paths.
 
-## 10. Current collaboration practice (Owner decision 2026-12-17)
+## 10. Current collaboration practice (Owner decision 2026-12-19)
 
-This working model supersedes the Cursor-primary practice dated 2026-11-08; it is not a product architecture change.
+This working model supersedes the 2026-12-17 Owner+ChatGPT primary-developer practice and the earlier Cursor-primary practice dated 2026-11-08. It is not a product architecture change. Those earlier assignments remain historical facts.
 
-- Owner + ChatGPT directly design and implement code; ChatGPT is Architect, primary developer and official documentation maintainer.
-- Cursor is optional support, not the primary developer or documentation owner. Codex remains selective independent QA, not a standing gate for all tasks.
-- Carry out implementation in a known worktree or scoped PR with actual source/test access. If Windows-specific or other external execution cannot be performed from ChatGPT, label the limitation and arrange a bounded run with the Owner or QA agent; do not pretend cloud/Linux results establish Windows behavior.
+- Product Owner directly controls roadmap, scope, pace and development priorities.
+- Antigravity is the primary implementation agent and ongoing `.ai/` documentation maintainer, working directly with the Owner.
+- ChatGPT is Tech Lead and Architect. Reviews major phases for code quality, architecture, maintainability, documentation, technical debt, security and risks. Does not generate routine implementation briefs or manage pace.
+- Codex performs independent QA after major Tech Lead reviews.
+- Cursor is the previous primary implementation agent, available for optional support.
+- Carry out implementation in a known worktree or scoped PR with actual source/test access. If Windows-specific or other external execution cannot be performed in the current environment, label the limitation and arrange a bounded run; do not pretend cloud/Linux results establish Windows behavior.
 - After each substantial completed part/task or material blocker, publish the applicable documentation checkpoint under §11. Keep GitHub live source and docs recoverable without the chat transcript; preserve tested SHAs.
-- GitHub-to-Slack notification can ring. It does not start ChatGPT or Cursor work. No operational autonomous agent bridge; do not poll or start a Cloud Agent without a separately authorized scope.
+- GitHub-to-Slack notification can ring. It does not start agent work. No operational autonomous agent bridge; do not poll or start a Cloud Agent without a separately authorized scope.
 
 ## 11. Documentation checkpoints
 
