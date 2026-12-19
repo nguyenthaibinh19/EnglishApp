@@ -23,7 +23,12 @@ from text_utils import accepted_forms, display_word, entry_word, match_answer, n
 from vocabulary_model import entry_example, entry_meaning
 from vocab_identity import entry_id
 
-from practice_record import POLICY_ID, parse_practice_time, practice_start_level
+from practice_record import (
+    POLICY_ID,
+    parse_practice_time,
+    practice_start_level,
+    usable_practice,
+)
 
 STEP_DOWN_FAILURES = 2
 # Soft cap used only to prefer another planned word after a failure.
@@ -54,6 +59,12 @@ LADDER: tuple[str, ...] = (
     INDEPENDENT_RECALL,
 )
 
+ACTIVE_EXERCISES: tuple[str, ...] = (
+    MULTIPLE_CHOICE,
+    MISSING_LETTERS,
+    INDEPENDENT_RECALL,
+)
+
 SUPPORT = {
     INTRODUCTION: "recognition",
     MULTIPLE_CHOICE: "recognition",
@@ -65,10 +76,10 @@ SUPPORT = {
 def _kicker(kind: str) -> str:
     labels = {
         INTRODUCTION: ("Làm quen", "Introduction"),
-        MULTIPLE_CHOICE: ("Chọn từ", "Choose"),
-        MISSING_LETTERS: ("Điền chữ", "Fill the letters"),
-        GUIDED_TYPING: ("Gõ từ", "Type the word"),
-        INDEPENDENT_RECALL: ("Tự nhớ", "Recall"),
+        MULTIPLE_CHOICE: ("Trắc nghiệm", "Multiple choice"),
+        MISSING_LETTERS: ("Điền khuyết", "Fill the letters"),
+        GUIDED_TYPING: ("Gõ có gợi ý", "Guided typing"),
+        INDEPENDENT_RECALL: ("Gõ từ", "Type the word"),
     }
     vi, en = labels[kind]
     return config.ui(vi, en)
@@ -143,6 +154,7 @@ class _WordState:
     completed: bool = False
     deferred: bool = False
     presentations: int = 0
+    used_hint: bool = False
 
 
 @dataclass
@@ -513,6 +525,87 @@ def _attempt_mastered(attempt) -> bool:
     return bool(attempt.correct) and attempt.verdict == "exact" and not attempt.hint_used
 
 
+def _last_exercise_kind(
+    latest_attempt,
+    practice_records,
+    *,
+    now: datetime,
+) -> Optional[str]:
+    """Return the most recent exercise kind for a word so sessions rotate types."""
+    usable = usable_practice(practice_records, now=now)
+    attempt_time = (
+        parse_practice_time(getattr(latest_attempt, "timestamp", "") or "")
+        if latest_attempt is not None
+        else None
+    )
+    if usable:
+        latest_practice = usable[-1]
+        practice_time = parse_practice_time(latest_practice.occurred_at)
+        if attempt_time is None or (
+            practice_time is not None
+            and (attempt_time - practice_time).total_seconds() <= 5
+        ):
+            return latest_practice.actual_kind
+    if latest_attempt is not None:
+        return (
+            GUIDED_TYPING
+            if bool(getattr(latest_attempt, "hint_used", False))
+            else INDEPENDENT_RECALL
+        )
+    return None
+
+
+def _exercise_feasible(
+    entry: dict,
+    pool: Sequence[dict],
+    language_code: str,
+    kind: str,
+) -> bool:
+    if kind == INDEPENDENT_RECALL:
+        return True
+    if kind == MULTIPLE_CHOICE:
+        return generate_multiple_choice(entry, pool, random.Random(0), language_code) is not None
+    word = display_word(entry) or entry_word(entry)
+    if kind == MISSING_LETTERS:
+        masked = mask_target(word, random.Random(0))
+        return bool(masked and mask_usable(masked, MISSING_LETTERS))
+    if kind == GUIDED_TYPING:
+        return len(word) >= 2 and mask_usable(guided_pattern(word, 1), GUIDED_TYPING)
+    return True
+
+
+def choose_exercise_kind(
+    entry: dict,
+    pool: Sequence[dict],
+    rng: random.Random,
+    language_code: str,
+    *,
+    last_kind: Optional[str] = None,
+    kind_counts: Optional[Dict[str, int]] = None,
+) -> str:
+    """Pick one feasible exercise kind, rotating away from last_kind and balancing the session."""
+    feasible = [
+        kind
+        for kind in ACTIVE_EXERCISES
+        if _exercise_feasible(entry, pool, language_code, kind)
+    ]
+    if not feasible:
+        feasible = [INDEPENDENT_RECALL]
+    if last_kind in feasible and len(feasible) > 1:
+        candidates = [kind for kind in feasible if kind != last_kind]
+    else:
+        candidates = feasible
+    if kind_counts is not None:
+        min_count = min(kind_counts.get(kind, 0) for kind in candidates)
+        best = [kind for kind in candidates if kind_counts.get(kind, 0) == min_count]
+    else:
+        best = candidates
+    chosen = rng.choice(best)
+    if kind_counts is not None:
+        kind_counts[chosen] = kind_counts.get(chosen, 0) + 1
+    return chosen
+
+
 def latest_attempt_for(attempts: Iterable, vocab_id: str, language_code: str):
     found = None
     for attempt in attempts or ():
@@ -565,6 +658,7 @@ class AdaptiveVocabularySession:
                 continue
             history.setdefault(str(getattr(record, "vocab_id", "") or ""), []).append(record)
         seen = set()
+        kind_counts: Dict[str, int] = {kind: 0 for kind in ACTIVE_EXERCISES}
         for entry in entries or ():
             if not isinstance(entry, dict):
                 continue
@@ -574,15 +668,25 @@ class AdaptiveVocabularySession:
             seen.add(vid)
             self._entries[vid] = entry
             latest = latest_attempt_for(attempts, vid, self.language_code)
-            stats = self.progress_words.get(vid)
-            kind = overrides.get(vid) or starting_level(
-                stats,
-                latest,
-                now=self.now,
-                practice=history.get(vid, ()),
-            )
+            override = overrides.get(vid)
+            if override in LADDER:
+                kind = override
+            else:
+                last_kind = _last_exercise_kind(
+                    latest,
+                    history.get(vid, ()),
+                    now=self.now,
+                )
+                kind = choose_exercise_kind(
+                    entry,
+                    self.pool,
+                    self.rng,
+                    self.language_code,
+                    last_kind=last_kind,
+                    kind_counts=kind_counts,
+                )
             if kind not in LADDER:
-                kind = INTRODUCTION
+                kind = INDEPENDENT_RECALL
             self._states[vid] = _WordState(vocab_id=vid, level=LADDER.index(kind))
             self._order.append(vid)
         self.counters.planned = len(self._order)
@@ -696,6 +800,7 @@ class AdaptiveVocabularySession:
             return SubmitResult("ignored")
         state = self._states[self._card.vocab_id]
         state.level = LADDER.index(GUIDED_TYPING)
+        state.used_hint = True
         state.consecutive_failures = 0
         state.assist_depth = 1
         self._rebuild()
@@ -714,23 +819,63 @@ class AdaptiveVocabularySession:
                 tone="empty",
                 feedback=config.ui("Hãy chọn một đáp án trước.", "Choose an answer first."),
             )
+        entry = self._entries[card.vocab_id]
+        chosen = card.choices[choice_index]
         if choice_index == card.correct_index:
-            return self._queue_success(
-                card,
+            self.counters.recognition_successes += 1
+            write = IndependentWrite(
+                vocab_id=card.vocab_id,
+                language_code=self.language_code,
+                word=entry_word(entry),
+                user_answer=chosen,
+                expected_answer=card.reveal_word,
+                prompt=entry_meaning(entry),
+                verdict="exact",
+                mastered=True,
+                hint_used=False,
+            )
+            practice = self._practice_event(card, "exact")
+            self._pending = _Pending(card.vocab_id, "complete", write)
+            return SubmitResult(
+                "feedback",
+                success=True,
                 verdict="exact",
                 tone="ok",
                 feedback=config.ui(
                     f"Đúng rồi. Từ là {card.reveal_word}.",
                     f"That's it. The word is {card.reveal_word}.",
                 ),
+                write=write,
+                completed_word=True,
+                session_finished=False,
+                practice=practice,
             )
-        return self._queue_failure(
-            card,
+        write = IndependentWrite(
+            vocab_id=card.vocab_id,
+            language_code=self.language_code,
+            word=entry_word(entry),
+            user_answer=chosen,
+            expected_answer=card.reveal_word,
+            prompt=entry_meaning(entry),
             verdict="wrong",
+            mastered=False,
+            hint_used=False,
+        )
+        practice = self._practice_event(card, "wrong")
+        self._pending = _Pending(card.vocab_id, "fail", write)
+        return SubmitResult(
+            "feedback",
+            success=False,
+            verdict="wrong",
+            tone="bad",
             feedback=config.ui(
                 f"Chưa đúng. Từ là {card.reveal_word}.",
                 f"Not quite. The word is {card.reveal_word}.",
             ),
+            write=write,
+            completed_word=False,
+            session_finished=False,
+            practice=practice,
         )
 
     def _grade_text(self, card: ExerciseCard, answer: str) -> SubmitResult:
@@ -743,33 +888,74 @@ class AdaptiveVocabularySession:
         )
         if card.kind == INDEPENDENT_RECALL:
             return self._grade_independent(card, entry, answer, verdict)
+        state = self._states[card.vocab_id]
+        hint_used = bool(state.used_hint)
         if verdict == "exact":
-            return self._queue_success(
-                card,
-                verdict=verdict,
+            self.counters.assisted_successes += 1
+            mastered = not hint_used
+            write = IndependentWrite(
+                vocab_id=card.vocab_id,
+                language_code=self.language_code,
+                word=entry_word(entry),
+                user_answer=answer,
+                expected_answer=card.reveal_word,
+                prompt=entry_meaning(entry),
+                verdict="exact",
+                mastered=mastered,
+                hint_used=hint_used,
+            )
+            practice = self._practice_event(card, "exact")
+            self._pending = _Pending(card.vocab_id, "complete", write)
+            return SubmitResult(
+                "feedback",
+                success=True,
+                verdict="exact",
                 tone="ok",
                 feedback=config.ui(
                     f"Đúng rồi. Từ là {card.reveal_word}.",
                     f"That's it. The word is {card.reveal_word}.",
                 ),
+                write=write,
+                completed_word=True,
+                session_finished=False,
+                practice=practice,
             )
-        if verdict == "near":
-            return self._queue_failure(
-                card,
-                verdict=verdict,
-                tone="near",
-                feedback=config.ui(
-                    f"Rất gần. Từ là {card.reveal_word}.",
-                    f"Very close. The word is {card.reveal_word}.",
-                ),
+        normalized_verdict = "near" if verdict == "near" else "wrong"
+        tone = "near" if normalized_verdict == "near" else "bad"
+        feedback = (
+            config.ui(
+                f"Rất gần. Từ là {card.reveal_word}.",
+                f"Very close. The word is {card.reveal_word}.",
             )
-        return self._queue_failure(
-            card,
-            verdict="wrong",
-            feedback=config.ui(
+            if normalized_verdict == "near"
+            else config.ui(
                 f"Chưa đúng. Từ là {card.reveal_word}.",
                 f"Not quite. The word is {card.reveal_word}.",
-            ),
+            )
+        )
+        write = IndependentWrite(
+            vocab_id=card.vocab_id,
+            language_code=self.language_code,
+            word=entry_word(entry),
+            user_answer=answer,
+            expected_answer=card.reveal_word,
+            prompt=entry_meaning(entry),
+            verdict=normalized_verdict,
+            mastered=False,
+            hint_used=hint_used,
+        )
+        practice = self._practice_event(card, normalized_verdict)
+        self._pending = _Pending(card.vocab_id, "fail", write)
+        return SubmitResult(
+            "feedback",
+            success=False,
+            verdict=normalized_verdict,
+            tone=tone,
+            feedback=feedback,
+            write=write,
+            completed_word=False,
+            session_finished=False,
+            practice=practice,
         )
 
     def _grade_independent(self, card, entry, answer, verdict) -> SubmitResult:
@@ -899,19 +1085,21 @@ class AdaptiveVocabularySession:
             self._order = deque(vid for vid in self._order if vid != pending.vocab_id)
             finished_now = self.finished
         elif pending.action == "advance":
-            # Stay on the same word after a correct assisted/recognition step so a
-            # cooperative learner reaches independent recall without an interleaved
-            # multi-word detour that leaves the completion counter at 0/N.
-            if state.level < len(LADDER) - 1:
-                state.level += 1
+            # Only used for explicit INTRODUCTION cards.
+            state.level = LADDER.index(MULTIPLE_CHOICE)
             state.consecutive_failures = 0
             state.assist_depth = 1
         elif pending.action == "fail":
             state.consecutive_failures += 1
-            if LADDER[state.level] == GUIDED_TYPING:
+            current_kind = LADDER[state.level]
+            if current_kind == GUIDED_TYPING:
                 state.assist_depth += 1
-            if state.consecutive_failures >= self.step_down_after and state.level > 0:
-                state.level -= 1
+            if state.consecutive_failures >= self.step_down_after:
+                if current_kind == INDEPENDENT_RECALL:
+                    state.level = LADDER.index(GUIDED_TYPING)
+                    state.used_hint = True
+                elif current_kind == GUIDED_TYPING:
+                    state.level = LADDER.index(MISSING_LETTERS)
                 state.consecutive_failures = 0
                 state.assist_depth = 1
             if state.presentations >= DEFER_AFTER_PRESENTATIONS:
@@ -980,7 +1168,7 @@ def apply_independent_write(progress, attempts, write: IndependentWrite, *, time
             expected_answer=write.expected_answer,
             correct=write.mastered,
             verdict=write.verdict,
-            hint_used=False,
+            hint_used=bool(write.hint_used),
             prompt=write.prompt,
             vocab_id=write.vocab_id,
         )

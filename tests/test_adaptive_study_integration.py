@@ -245,6 +245,44 @@ def test_practice_init_failure_is_unavailable_not_saved(tmp_path, monkeypatch):
     assert built.practice.unavailable is True
 
 
+def test_future_fallback_fills_when_requested(tmp_path, monkeypatch):
+    data = tmp_path / "fallback"
+    _isolate(monkeypatch, data)
+    words = []
+    progress_words = {}
+    now = datetime.now(timezone.utc)
+    future = (now + timedelta(days=30)).isoformat()
+    for index in range(10):
+        vid = f"{index:08x}-1111-4111-8111-111111111111"
+        words.append({"id": vid, "word": f"woord{index}", "meaning": f"m{index}"})
+        if index >= 3:
+            progress_words[vid] = {
+                "seen": 3,
+                "correct": 3,
+                "wrong": 0,
+                "streak": 3,
+                "interval_days": 30,
+                "due_at": future,
+                "ease": 2.5,
+            }
+    lang = data / "languages" / "nl"
+    (lang / "vocab.json").write_text(json.dumps(words), encoding="utf-8")
+    (lang / "progress.json").write_text(
+        json.dumps({"words": progress_words}), encoding="utf-8"
+    )
+    monkeypatch.setattr(config, "QUIZ_TARGET_CORRECT", 5)
+    bundle = open_study_data("nl")
+    built = build_integrated_session(
+        bundle,
+        planned_count=5,
+        rng=random.Random(1),
+        allow_future_fallback=True,
+    )
+    assert built.ok is True
+    assert built.selected_count == 5
+    assert built.session.counters.planned == 5
+
+
 def test_assisted_practice_zero_outbox_signed_in(tmp_path, monkeypatch):
     data = tmp_path / "signed"
     _isolate(monkeypatch, data)
@@ -268,35 +306,22 @@ def test_assisted_practice_zero_outbox_signed_in(tmp_path, monkeypatch):
     assert built.ok
     controller = built.session
     outbox_before = _outbox_count(data, user_id)
-    guard = 10
-    while (
-        controller.current_card()
-        and controller.current_card().kind != "independent_recall"
-        and guard
-    ):
-        card = controller.current_card()
-        if card.kind == "introduction":
-            controller.continue_card()
-        elif card.kind == "multiple_choice":
-            result = controller.submit(choice_index=card.correct_index)
-            if result.practice is not None:
-                practice.append(result.practice)
-            controller.continue_card()
-        else:
-            result = controller.submit(card.reveal_word)
-            if result.practice is not None:
-                practice.append(result.practice)
-            controller.continue_card()
-        guard -= 1
-    assert practice.count() >= 1
-    assert _outbox_count(data, user_id) == outbox_before
-
-    indie = controller.submit(controller.current_card().reveal_word)
-    assert indie.write is not None
+    card = controller.current_card()
+    if card.kind == "multiple_choice":
+        result = controller.submit(choice_index=card.correct_index)
+    else:
+        result = controller.submit(card.reveal_word)
+    if result.practice is not None:
+        practice.append(result.practice)
+        assert _outbox_count(data, user_id) == outbox_before
+    assert result.write is not None
+    assert result.completed_word is True
     apply_independent_write(
-        bundle.progress, bundle.attempts, indie.write, timestamp=utc_now_iso()
+        bundle.progress, bundle.attempts, result.write, timestamp=utc_now_iso()
     )
     assert _outbox_count(data, user_id) == outbox_before + 1
+    controller.continue_card()
+    assert controller.finished is True
     practice.close()
 
 
@@ -370,7 +395,8 @@ def test_home_and_studymaster_lifecycle_on_one_tk(monkeypatch, tmp_path):
     opened = {}
     try:
         home = FreeHome(root)
-        assert home.adaptive_button is not None
+        assert home.start_button is not None
+        assert home.legacy_quiz_button is None
         home._study_master_class = staticmethod(lambda: FakeStudyMaster)
         home._close_bank = lambda: None
         home._close_mistake_book = lambda: None
@@ -391,6 +417,13 @@ def test_home_and_studymaster_lifecycle_on_one_tk(monkeypatch, tmp_path):
                 pass
 
         app = StudyMasterApp(root, prefer_adaptive=False)
+        row_btn_texts = [
+            child.cget("text")
+            for child in app.row_buttons["nl"][0].master.winfo_children()
+            if hasattr(child, "cget")
+        ]
+        assert "Adaptive" not in row_btn_texts
+        assert row_btn_texts.count(config.ui("Từ vựng", "Vocabulary")) == 1
         child = tk.Toplevel(root)
         app.vocab_window = child
         app._vocab_binding_language = "nl"

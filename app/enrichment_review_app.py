@@ -12,6 +12,7 @@ from typing import Callable, Optional
 
 import config
 import ui_common
+import ui_foundation
 from vocabulary_enrichment import (
     EnrichmentApplySelection,
     EnrichmentDraft,
@@ -51,83 +52,105 @@ class EnrichmentReviewDialog:
 
         self.dialog = tk.Toplevel(parent)
         self.dialog.title(config.ui("Xem xét làm giàu từ", "Review enrichment"))
-        self.dialog.resizable(False, False)
+        self.dialog.resizable(True, True)
         self.dialog.transient(parent)
+        try:
+            self.dialog.geometry("540x520")
+            self.dialog.minsize(480, 360)
+            self.dialog.configure(bg=ui_foundation.COLOR_BG)
+        except tk.TclError:
+            pass
         self._build()
 
     def _build(self):
-        frame = ttk.Frame(self.dialog, padding=16)
-        frame.pack(fill=tk.BOTH, expand=True)
+        ctk = ui_foundation.init_ctk()
+        shell = ui_foundation.ctk_shell(self.dialog, padx=20, pady=18)
 
-        ttk.Label(
-            frame,
-            text=config.ui(
+        ui_foundation.ctk_label(
+            shell, config.ui("Xem xét làm giàu từ", "Review enrichment"), size=20, weight="bold"
+        ).pack(anchor="w", pady=(0, 6))
+        ui_foundation.ctk_label(
+            shell,
+            config.ui(
                 "Chọn các gợi ý muốn áp dụng. Dữ liệu hiện tại không bị ghi đè nếu bạn không chọn.",
                 "Select suggestions to apply. Current data is not overwritten unless selected.",
             ),
-            style="Muted.TLabel",
+            size=12,
+            muted=True,
             wraplength=480,
         ).pack(anchor="w")
 
         source = self.state.source
-        ttk.Label(
-            frame,
-            text=config.ui(f"Nguồn: {source}", f"Source: {source}"),
-            style="Muted.TLabel",
-        ).pack(anchor="w", pady=(4, 10))
+        ui_foundation.ctk_label(
+            shell,
+            config.ui(f"Nguồn: {source}", f"Source: {source}"),
+            size=11,
+            muted=True,
+        ).pack(anchor="w", pady=(4, 12))
+
+        scroll = ui_foundation.ctk_scrollable(shell)
+        scroll.pack(fill=tk.BOTH, expand=True)
 
         items = self.state.visible_items()
         if not items:
-            ttk.Label(
-                frame,
-                text=config.ui("Không có gợi ý.", "No suggestions."),
-                style="Muted.TLabel",
+            ui_foundation.ctk_label(
+                scroll,
+                config.ui("Không có gợi ý.", "No suggestions."),
+                size=12,
+                muted=True,
             ).pack(anchor="w")
         else:
             for item in items:
-                block = ttk.Frame(frame, padding=(0, 0, 0, 10))
-                block.pack(fill=tk.X, anchor="w")
+                card = ui_foundation.ctk_card(scroll, corner_radius=14)
+                card.pack(fill=tk.X, pady=(0, 10), padx=(0, 6))
+                block = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+                block.pack(fill=tk.X, padx=16, pady=12)
                 selected = tk.BooleanVar(value=item.selected)
                 self._vars[item.key] = selected
-                ttk.Checkbutton(
+                ui_foundation.ctk_checkbox(
                     block,
-                    text=item.label,
+                    item.label,
                     variable=selected,
                 ).pack(anchor="w")
-                ttk.Label(
+                ui_foundation.ctk_label(
                     block,
-                    text=config.ui(
+                    config.ui(
                         f"Hiện tại: {item.current}",
                         f"Current: {item.current}",
                     ),
-                    style="Muted.TLabel",
-                    wraplength=460,
-                ).pack(anchor="w", padx=(22, 0))
+                    size=11,
+                    muted=True,
+                    wraplength=440,
+                ).pack(anchor="w", padx=(28, 0), pady=(4, 4))
                 suggested_var = tk.StringVar(value=item.suggested)
                 self._suggested_vars[item.key] = suggested_var
-                row = ttk.Frame(block)
-                row.pack(fill=tk.X, padx=(22, 0), pady=(2, 0))
-                ttk.Label(
+                row = ctk.CTkFrame(block, fg_color="transparent", corner_radius=0)
+                row.pack(fill=tk.X, padx=(28, 0), pady=(2, 0))
+                ui_foundation.ctk_label(
                     row,
-                    text=config.ui("Gợi ý:", "Suggested:"),
-                    style="Muted.TLabel",
+                    config.ui("Gợi ý:", "Suggested:"),
+                    size=12,
+                    muted=True,
                 ).pack(side=tk.LEFT)
-                ttk.Entry(row, textvariable=suggested_var, width=42).pack(
-                    side=tk.LEFT, padx=(6, 0)
-                )
+                ui_foundation.ctk_entry(
+                    row, textvariable=suggested_var, width=320, height=34
+                ).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(8, 0))
 
-        buttons = ttk.Frame(frame)
+        buttons = ctk.CTkFrame(shell, fg_color="transparent", corner_radius=0)
         buttons.pack(fill=tk.X, pady=(12, 0))
-        ttk.Button(
+        ui_foundation.ctk_primary_button(
             buttons,
-            text=config.ui("Áp dụng đã chọn", "Apply selected"),
-            style="Primary.TButton",
-            command=self._apply,
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(
+            config.ui("Áp dụng đã chọn", "Apply selected"),
+            self._apply,
+            height=36,
+            width=148,
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        ui_foundation.ctk_quiet_button(
             buttons,
-            text=config.ui("Hủy", "Cancel"),
-            command=self.dialog.destroy,
+            config.ui("Hủy", "Cancel"),
+            self.dialog.destroy,
+            height=36,
+            width=84,
         ).pack(side=tk.LEFT)
 
     def _current_state(self) -> EnrichmentReviewState:

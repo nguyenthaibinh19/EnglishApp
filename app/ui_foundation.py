@@ -23,6 +23,16 @@ COLOR_BORDER = "#E6DFD4"
 COLOR_ON_PRIMARY = "#FFFFFF"
 COLOR_ERROR_BG = "#F8E4E0"
 COLOR_ERROR_TEXT = "#7A2E24"
+COLOR_MUTED = "#5C7268"
+COLOR_SOFT_GREEN_HOVER = "#D1E6D8"
+COLOR_NEUTRAL_BTN = "#EFEAE2"
+COLOR_NEUTRAL_BTN_HOVER = "#E4DDD2"
+COLOR_DANGER_SOFT = "#F8E4E0"
+COLOR_DANGER_SOFT_HOVER = "#F0D1CA"
+COLOR_SCROLLBAR = "#CFC7BA"
+COLOR_SCROLLBAR_HOVER = "#B7AEA0"
+
+_CTK_INITIALIZED = False
 
 FONT_BRAND = ("Segoe UI", 16, "bold")
 FONT_GREETING = ("Segoe UI", 22, "bold")
@@ -281,3 +291,369 @@ def feedback_banner(parent: tk.Misc, text: str, kind: str = "info") -> tk.Label:
         justify="left",
         anchor="w",
     )
+
+
+# =====================================================================
+# Shared CustomTkinter components (Phase UI Unification — Wave 1)
+# =====================================================================
+
+
+def init_ctk():
+    """Lazily initialize CustomTkinter appearance once per process."""
+    global _CTK_INITIALIZED
+    import customtkinter as ctk
+
+    if not _CTK_INITIALIZED:
+        try:
+            ctk.deactivate_automatic_dpi_awareness()
+        except Exception:
+            pass
+        try:
+            ctk.set_appearance_mode("light")
+        except Exception:
+            pass
+        _CTK_INITIALIZED = True
+    return ctk
+
+
+def _bind_ctk_activation(widget) -> None:
+    try:
+        from ctk_keyboard import bind_activation
+
+        bind_activation(widget)
+    except Exception:
+        pass
+
+
+def ctk_font(size: int = 13, weight: str = "normal"):
+    ctk = init_ctk()
+    return ctk.CTkFont(family="Segoe UI", size=int(size), weight=weight)
+
+
+def ctk_shell(parent: tk.Misc, *, padx: int = 20, pady: int = 20):
+    """Outer warm-cream container frame."""
+    ctk = init_ctk()
+    paint_root(parent)
+    outer = ctk.CTkFrame(parent, fg_color=COLOR_BG, corner_radius=0)
+    outer.pack(fill=tk.BOTH, expand=True)
+    if padx or pady:
+        inner = ctk.CTkFrame(outer, fg_color=COLOR_BG, corner_radius=0)
+        inner.pack(fill=tk.BOTH, expand=True, padx=padx, pady=pady)
+        return inner
+    return outer
+
+
+def ctk_scrollable(parent: tk.Misc, *, fg_color: str = COLOR_BG):
+    """Warm scrollable frame with muted scrollbar colors."""
+    ctk = init_ctk()
+    return ctk.CTkScrollableFrame(
+        parent,
+        fg_color=fg_color,
+        corner_radius=0,
+        scrollbar_button_color=COLOR_SCROLLBAR,
+        scrollbar_button_hover_color=COLOR_SCROLLBAR_HOVER,
+    )
+
+
+def ctk_card(
+    parent: tk.Misc,
+    *,
+    fg_color: str = COLOR_CARD,
+    corner_radius: int = 16,
+    border_width: int = 1,
+    border_color: str = COLOR_BORDER,
+):
+    """Rounded card matching Today / Adaptive / Sentence surfaces."""
+    ctk = init_ctk()
+    return ctk.CTkFrame(
+        parent,
+        fg_color=fg_color,
+        corner_radius=corner_radius,
+        border_width=border_width,
+        border_color=border_color,
+    )
+
+
+def ctk_label(
+    parent: tk.Misc,
+    text: str = "",
+    *,
+    size: int = 13,
+    weight: str = "normal",
+    muted: bool = False,
+    color: Optional[str] = None,
+    wraplength: int = 0,
+    justify: str = "left",
+    anchor: str = "w",
+):
+    """Consistent Segoe UI label with dark-green or muted foreground."""
+    ctk = init_ctk()
+    fg = color if color is not None else (COLOR_MUTED if muted else COLOR_TEXT)
+    kwargs = {
+        "text": text,
+        "font": ctk_font(size=size, weight=weight),
+        "text_color": fg,
+        "justify": justify,
+        "anchor": anchor,
+    }
+    if wraplength:
+        kwargs["wraplength"] = int(wraplength)
+    return ctk.CTkLabel(parent, **kwargs)
+
+
+def ctk_primary_button(
+    parent: tk.Misc,
+    text: str,
+    command: Callable[[], None],
+    *,
+    height: int = 40,
+    font_size: int = 13,
+    width: int = 0,
+    corner_radius: int = 12,
+):
+    ctk = init_ctk()
+    btn = ctk.CTkButton(
+        parent,
+        text=text,
+        command=command,
+        height=height,
+        width=width,
+        corner_radius=corner_radius,
+        fg_color=COLOR_PRIMARY,
+        hover_color=COLOR_PRIMARY_ACTIVE,
+        text_color=COLOR_ON_PRIMARY,
+        font=ctk_font(size=font_size, weight="bold"),
+    )
+    _bind_ctk_activation(btn)
+    return btn
+
+
+def ctk_secondary_button(
+    parent: tk.Misc,
+    text: str,
+    command: Callable[[], None],
+    *,
+    height: int = 36,
+    font_size: int = 13,
+    width: int = 0,
+    corner_radius: int = 12,
+):
+    ctk = init_ctk()
+    btn = ctk.CTkButton(
+        parent,
+        text=text,
+        command=command,
+        height=height,
+        width=width,
+        corner_radius=corner_radius,
+        fg_color=COLOR_SOFT_GREEN,
+        hover_color=COLOR_SOFT_GREEN_HOVER,
+        text_color=COLOR_TEXT,
+        font=ctk_font(size=font_size, weight="bold"),
+    )
+    _bind_ctk_activation(btn)
+    return btn
+
+
+def ctk_quiet_button(
+    parent: tk.Misc,
+    text: str,
+    command: Callable[[], None],
+    *,
+    height: int = 34,
+    font_size: int = 12,
+    width: int = 0,
+    corner_radius: int = 10,
+):
+    ctk = init_ctk()
+    btn = ctk.CTkButton(
+        parent,
+        text=text,
+        command=command,
+        height=height,
+        width=width,
+        corner_radius=corner_radius,
+        fg_color=COLOR_NEUTRAL_BTN,
+        hover_color=COLOR_NEUTRAL_BTN_HOVER,
+        text_color=COLOR_TEXT,
+        font=ctk_font(size=font_size, weight="normal"),
+    )
+    _bind_ctk_activation(btn)
+    return btn
+
+
+def ctk_danger_button(
+    parent: tk.Misc,
+    text: str,
+    command: Callable[[], None],
+    *,
+    height: int = 34,
+    font_size: int = 12,
+    width: int = 0,
+    corner_radius: int = 10,
+):
+    ctk = init_ctk()
+    btn = ctk.CTkButton(
+        parent,
+        text=text,
+        command=command,
+        height=height,
+        width=width,
+        corner_radius=corner_radius,
+        fg_color=COLOR_DANGER_SOFT,
+        hover_color=COLOR_DANGER_SOFT_HOVER,
+        text_color=COLOR_ERROR_TEXT,
+        font=ctk_font(size=font_size, weight="bold"),
+    )
+    _bind_ctk_activation(btn)
+    return btn
+
+
+def ctk_entry(
+    parent: tk.Misc,
+    *,
+    textvariable=None,
+    placeholder_text: str = "",
+    width: int = 240,
+    height: int = 36,
+):
+    ctk = init_ctk()
+    kwargs = {
+        "width": int(width),
+        "height": int(height),
+        "corner_radius": 10,
+        "border_width": 1,
+        "border_color": COLOR_BORDER,
+        "fg_color": COLOR_CARD,
+        "text_color": COLOR_TEXT,
+        "placeholder_text_color": "#8A9A93",
+        "font": ctk_font(size=13),
+    }
+    if textvariable is not None:
+        kwargs["textvariable"] = textvariable
+    if placeholder_text:
+        kwargs["placeholder_text"] = placeholder_text
+    return ctk.CTkEntry(parent, **kwargs)
+
+
+def ctk_option_menu(
+    parent: tk.Misc,
+    *,
+    variable=None,
+    values=(),
+    command=None,
+    width: int = 220,
+    height: int = 36,
+):
+    ctk = init_ctk()
+    kwargs = {
+        "values": list(values) if values else [""],
+        "width": int(width),
+        "height": int(height),
+        "corner_radius": 10,
+        "fg_color": COLOR_CARD,
+        "button_color": COLOR_SOFT_GREEN,
+        "button_hover_color": COLOR_SOFT_GREEN_HOVER,
+        "text_color": COLOR_TEXT,
+        "dropdown_fg_color": COLOR_CARD,
+        "dropdown_text_color": COLOR_TEXT,
+        "dropdown_hover_color": COLOR_SOFT_GREEN,
+        "font": ctk_font(size=13),
+        "dropdown_font": ctk_font(size=12),
+    }
+    if variable is not None:
+        kwargs["variable"] = variable
+    if command is not None:
+        kwargs["command"] = command
+    menu = ctk.CTkOptionMenu(parent, **kwargs)
+
+    # CustomTkinter's DropdownMenu registers a ScalingTracker callback that can
+    # survive parent Toplevel destruction and raise TclError on later scaling
+    # updates. Remove that callback when the option menu is destroyed.
+    def _cleanup_dropdown_scaling(_event=None, widget=menu):
+        try:
+            dropdown = getattr(widget, "_dropdown_menu", None)
+            if dropdown is None:
+                return
+            callback = getattr(dropdown, "_set_scaling", None)
+            if callback is None:
+                return
+            from customtkinter.windows.widgets.scaling.scaling_tracker import (
+                ScalingTracker,
+            )
+
+            ScalingTracker.remove_widget(callback, dropdown)
+            for callbacks in list(ScalingTracker.window_widgets_dict.values()):
+                while callback in callbacks:
+                    callbacks.remove(callback)
+        except Exception:
+            pass
+
+    try:
+        tk.Misc.bind(menu, "<Destroy>", _cleanup_dropdown_scaling, add="+")
+    except (tk.TclError, AttributeError):
+        pass
+    return menu
+
+
+def ctk_checkbox(
+    parent: tk.Misc,
+    text: str,
+    *,
+    variable=None,
+    command=None,
+    state: str = "normal",
+):
+    ctk = init_ctk()
+    kwargs = {
+        "text": text,
+        "font": ctk_font(size=13),
+        "text_color": COLOR_TEXT,
+        "fg_color": COLOR_PRIMARY,
+        "hover_color": COLOR_PRIMARY_ACTIVE,
+        "border_color": COLOR_BORDER,
+        "checkmark_color": COLOR_ON_PRIMARY,
+        "corner_radius": 6,
+        "onvalue": True,
+        "offvalue": False,
+        "state": state,
+    }
+    if variable is not None:
+        kwargs["variable"] = variable
+    if command is not None:
+        kwargs["command"] = command
+    return ctk.CTkCheckBox(parent, **kwargs)
+
+
+def ctk_badge(
+    parent: tk.Misc,
+    text: str,
+    *,
+    fg_color: str = COLOR_WARM,
+    text_color: str = COLOR_TEXT,
+):
+    ctk = init_ctk()
+    return ctk.CTkLabel(
+        parent,
+        text=text,
+        font=ctk_font(size=10, weight="bold"),
+        fg_color=fg_color,
+        text_color=text_color,
+        corner_radius=10,
+        padx=10,
+        pady=4,
+    )
+
+
+def set_widget_enabled(widget, enabled: bool) -> None:
+    """Safely toggle enabled/disabled state across CTK, tk, and ttk widgets."""
+    if widget is None:
+        return
+    try:
+        module_name = type(widget).__module__
+        if module_name.startswith("tkinter.ttk") and hasattr(widget, "state"):
+            widget.state(["!disabled" if enabled else "disabled"])
+        else:
+            widget.configure(state="normal" if enabled else "disabled")
+    except (tk.TclError, AttributeError):
+        pass

@@ -160,75 +160,77 @@ class VocabularyLibraryApp:
             + config.ui("Từ", "Words")
             + f" · {config.language_name(self.language_code)}"
         )
-        ui_common.apply_theme(window)
+        ctk = ui_foundation.init_ctk()
         ui_foundation.paint_root(window)
         try:
-            self.window.geometry("640x560")
-            self.window.minsize(520, 420)
+            self.window.geometry("680x620")
+            self.window.minsize(540, 460)
             self.window.configure(bg=ui_foundation.COLOR_BG)
         except tk.TclError:
             pass
 
-        root = ttk.Frame(window, padding=ui_common.PAD_PAGE)
-        root.pack(fill=tk.BOTH, expand=True)
+        root = ui_foundation.ctk_shell(window, padx=22, pady=20)
 
-        header = ttk.Frame(root)
+        header = ctk.CTkFrame(root, fg_color="transparent", corner_radius=0)
         header.pack(fill=tk.X)
-        ttk.Label(
+        ui_foundation.ctk_label(
             header,
-            text=config.ui(
+            config.ui(
                 f"Từ — {config.language_name(self.language_code)}",
                 f"Words — {config.language_name(self.language_code)}",
             ),
-            style="Page.TLabel",
+            size=22,
+            weight="bold",
         ).pack(side=tk.LEFT)
-        ttk.Button(
+        ui_foundation.ctk_primary_button(
             header,
-            text=config.ui("Thêm từ", "Add word"),
-            style="Primary.TButton",
-            command=self._add_word_dialog,
+            config.ui("Thêm từ", "Add word"),
+            self._add_word_dialog,
+            height=38,
+            width=120,
         ).pack(side=tk.RIGHT)
 
-        self.count_label = ttk.Label(root, text="", style="Muted.TLabel")
-        self.count_label.pack(anchor="w", pady=(8, 8))
+        self.count_label = ui_foundation.ctk_label(root, "", size=12, muted=True)
+        self.count_label.pack(anchor="w", pady=(6, 12))
 
-        tools = ttk.Frame(root)
-        tools.pack(fill=tk.X, pady=(0, 8))
+        toolbar = ui_foundation.ctk_card(root, corner_radius=14)
+        toolbar.pack(fill=tk.X, pady=(0, 12))
+        tools = ctk.CTkFrame(toolbar, fg_color="transparent", corner_radius=0)
+        tools.pack(fill=tk.X, padx=14, pady=12)
         search_label = config.ui("Tìm kiếm", "Search")
-        ttk.Label(tools, text=search_label, style="Muted.TLabel").pack(
+        ui_foundation.ctk_label(tools, search_label, size=11, muted=True).pack(
             side=tk.TOP, anchor="w"
         )
+        controls_row = ctk.CTkFrame(tools, fg_color="transparent", corner_radius=0)
+        controls_row.pack(fill=tk.X, pady=(4, 0))
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *_: self._apply_filters())
-        search = ttk.Entry(
-            tools,
+        search = ui_foundation.ctk_entry(
+            controls_row,
             textvariable=self.search_var,
-            font=ui_common.FONT_BODY,
+            placeholder_text=config.ui("Tìm từ hoặc nghĩa…", "Search word or meaning…"),
+            height=36,
         )
-        search.pack(side=tk.TOP, fill=tk.X, pady=(2, 6))
-        search.insert(0, "")
+        search.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10))
         self._search_entry = search
-        try:
-            # Accessible name for assistive tech / automation.
-            search.configure(style="TEntry")
-            self.window.tk.call("ttk::style", "configure", "TEntry")
-        except tk.TclError:
-            pass
-        filter_row = ttk.Frame(tools)
-        filter_row.pack(fill=tk.X)
-        self.filter_var = tk.StringVar()
-        filter_box = ttk.Combobox(
-            filter_row,
-            textvariable=self.filter_var,
-            state="readonly",
-            width=18,
-        )
-        filter_box.pack(side=tk.LEFT)
-        self._localize_filter_box(filter_box)
-        filter_box.bind("<<ComboboxSelected>>", lambda _e: self._apply_filters())
 
-        list_frame = ttk.Frame(root)
-        list_frame.pack(fill=tk.BOTH, expand=True)
+        self.filter_var = tk.StringVar()
+        filter_box = ui_foundation.ctk_option_menu(
+            controls_row,
+            variable=self.filter_var,
+            values=(config.ui("Tất cả", "All"),),
+            command=lambda _v: self._apply_filters(),
+            width=160,
+            height=36,
+        )
+        filter_box.pack(side=tk.RIGHT)
+        self._localize_filter_box(filter_box)
+        self.filter_var.trace_add("write", lambda *_: self._apply_filters())
+
+        list_card = ui_foundation.ctk_card(root, corner_radius=14)
+        list_card.pack(fill=tk.BOTH, expand=True)
+        list_frame = ctk.CTkFrame(list_card, fg_color=ui_foundation.COLOR_CARD, corner_radius=0)
+        list_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
         self.listbox = tk.Listbox(
             list_frame,
             font=ui_common.FONT_BODY,
@@ -237,45 +239,59 @@ class VocabularyLibraryApp:
             fg=ui_foundation.COLOR_TEXT,
             selectbackground=ui_foundation.COLOR_SOFT_GREEN,
             selectforeground=ui_foundation.COLOR_TEXT,
-            highlightthickness=1,
-            highlightbackground=ui_foundation.COLOR_BORDER,
+            highlightthickness=0,
             relief=tk.FLAT,
             borderwidth=0,
         )
-        scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.listbox.yview)
+        scroll = ctk.CTkScrollbar(
+            list_frame,
+            orientation="vertical",
+            command=self.listbox.yview,
+            button_color=ui_foundation.COLOR_SCROLLBAR,
+            button_hover_color=ui_foundation.COLOR_SCROLLBAR_HOVER,
+        )
         self.listbox.configure(yscrollcommand=scroll.set)
         self.listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y, padx=(6, 0))
         self.listbox.bind("<Double-Button-1>", self._open_selected_detail)
         self.listbox.bind("<Return>", self._open_selected_detail)
 
-        self.empty_label = ttk.Label(
-            root, text="", style="Muted.TLabel", wraplength=560, justify="left"
+        self.empty_label = ui_foundation.ctk_label(
+            root, "", size=12, muted=True, wraplength=560, justify="left"
         )
 
-        footer = ttk.Frame(root)
-        footer.pack(fill=tk.X, pady=(12, 0))
-        ttk.Button(
+        footer = ctk.CTkFrame(root, fg_color="transparent", corner_radius=0)
+        footer.pack(fill=tk.X, pady=(14, 0))
+        ui_foundation.ctk_secondary_button(
             footer,
-            text=config.ui("Mở chi tiết", "Open detail"),
-            style="Secondary.TButton",
-            command=self._open_selected_detail,
+            config.ui("Mở chi tiết", "Open detail"),
+            self._open_selected_detail,
+            height=36,
+            width=120,
         ).pack(side=tk.LEFT)
-        ttk.Button(
+        ui_foundation.ctk_quiet_button(
             footer,
-            text=config.ui("Nghe", "Hear"),
-            command=self._hear_selected,
+            config.ui("Nghe", "Hear"),
+            self._hear_selected,
+            height=36,
+            width=84,
         ).pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Button(
+        ui_foundation.ctk_quiet_button(
             footer,
-            text=config.ui("Nghe chậm", "Slow"),
-            command=self._hear_selected_slow,
+            config.ui("Nghe chậm", "Slow"),
+            self._hear_selected_slow,
+            height=36,
+            width=104,
         ).pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Button(
-            footer, text=config.ui("Đóng", "Close"), command=self.window.destroy
+        ui_foundation.ctk_quiet_button(
+            footer,
+            config.ui("Đóng", "Close"),
+            self.window.destroy,
+            height=36,
+            width=88,
         ).pack(side=tk.RIGHT)
-        self.audio_status = ttk.Label(
-            root, text="", style="Muted.TLabel", wraplength=560, justify="left"
+        self.audio_status = ui_foundation.ctk_label(
+            root, "", size=11, muted=True, wraplength=560, justify="left"
         )
         self.audio_status.pack(anchor="w", pady=(8, 0))
 
@@ -283,7 +299,7 @@ class VocabularyLibraryApp:
         if focus_add:
             self.window.after(120, self._add_word_dialog)
 
-    def _localize_filter_box(self, box: ttk.Combobox):
+    def _localize_filter_box(self, box):
         # FILTER_* keys unchanged; learner copy uses "To review" for due.
         labels = {
             FILTER_ALL: config.ui("Tất cả", "All"),
@@ -332,14 +348,14 @@ class VocabularyLibraryApp:
             self.listbox.insert(tk.END, f"{word}  —  {meaning}    · {state}")
         total = len(self.items)
         shown = len(self.visible)
-        self.count_label.config(
+        self.count_label.configure(
             text=config.ui(
                 f"{total} từ · đang hiện {shown}",
                 f"{total} words · showing {shown}",
             )
         )
         if total == 0:
-            self.empty_label.config(
+            self.empty_label.configure(
                 text=config.ui(
                     "Chưa có từ nào. Nhấn Thêm từ để bắt đầu.",
                     "No words yet. Tap Add word to begin.",
@@ -347,7 +363,7 @@ class VocabularyLibraryApp:
             )
             self.empty_label.pack(anchor="w", pady=(8, 0))
         elif shown == 0:
-            self.empty_label.config(
+            self.empty_label.configure(
                 text=config.ui(
                     "Không có từ khớp tìm kiếm hoặc bộ lọc này.",
                     "No words match this search or filter.",
@@ -368,7 +384,7 @@ class VocabularyLibraryApp:
         if label is None:
             return
         try:
-            label.config(text=text)
+            label.configure(text=text)
         except tk.TclError:
             pass
 
@@ -411,7 +427,7 @@ class VocabularyLibraryApp:
                 return
             try:
                 if label.cget("text") == playing:
-                    label.config(text="")
+                    label.configure(text="")
             except tk.TclError:
                 pass
 
@@ -494,6 +510,7 @@ class VocabularyLibraryApp:
         self._add_word_dialog()
 
     def _edit_dialog(self, mode: str, store_index: int = None, entry: dict = None):
+        ctk = ui_foundation.init_ctk()
         dialog = tk.Toplevel(self.window)
         dialog.title(
             config.ui("Thêm từ", "Add word")
@@ -506,8 +523,20 @@ class VocabularyLibraryApp:
             dialog.configure(bg=ui_foundation.COLOR_BG)
         except tk.TclError:
             pass
-        frame = ttk.Frame(dialog, padding=16)
-        frame.pack()
+        shell = ui_foundation.ctk_shell(dialog, padx=18, pady=16)
+        ui_foundation.ctk_label(
+            shell,
+            config.ui("Thêm từ", "Add word")
+            if mode == "add"
+            else config.ui("Sửa từ", "Edit word"),
+            size=18,
+            weight="bold",
+        ).pack(anchor="w", pady=(0, 10))
+        card = ui_foundation.ctk_card(shell, corner_radius=14)
+        card.pack(fill=tk.X)
+        frame = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+        frame.pack(fill=tk.X, padx=16, pady=14)
+        frame.grid_columnconfigure(1, weight=1)
 
         # Preserve existing optional values even when More details stays collapsed.
         vars_map = {
@@ -522,43 +551,46 @@ class VocabularyLibraryApp:
         ]
         entries = {}
         for row, (key, label) in enumerate(primary):
-            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
-            ent = ttk.Entry(
-                frame, textvariable=vars_map[key], width=36, font=ui_common.FONT_BODY
+            ui_foundation.ctk_label(frame, label, size=12, weight="bold").grid(
+                row=row, column=0, sticky="w", pady=6
             )
-            ent.grid(row=row, column=1, sticky="ew", pady=4, padx=(8, 0))
+            ent = ui_foundation.ctk_entry(frame, textvariable=vars_map[key], width=300)
+            ent.grid(row=row, column=1, sticky="ew", pady=6, padx=(12, 0))
             entries[key] = ent
 
-        more_toggle = ttk.Button(
+        more_toggle = ui_foundation.ctk_quiet_button(
             frame,
-            text=config.ui("Thêm chi tiết ▸", "More details ▸"),
-            style="Small.TButton",
+            config.ui("Thêm chi tiết ▸", "More details ▸"),
+            lambda: None,
+            height=30,
+            font_size=11,
         )
         more_toggle.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        more_frame = ttk.Frame(frame)
+        more_frame = ctk.CTkFrame(frame, fg_color="transparent", corner_radius=0)
+        more_frame.grid_columnconfigure(1, weight=1)
         more_visible = {"open": False}
         optional = [
             ("alt", config.ui("Cách viết khác (|)", "Other spellings (|)")),
             ("example", config.ui("Câu ví dụ", "Example sentence")),
         ]
         for row, (key, label) in enumerate(optional):
-            ttk.Label(more_frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
-            ent = ttk.Entry(
-                more_frame, textvariable=vars_map[key], width=36, font=ui_common.FONT_BODY
+            ui_foundation.ctk_label(more_frame, label, size=12, muted=True).grid(
+                row=row, column=0, sticky="w", pady=5
             )
-            ent.grid(row=row, column=1, sticky="ew", pady=4, padx=(8, 0))
+            ent = ui_foundation.ctk_entry(more_frame, textvariable=vars_map[key], width=300)
+            ent.grid(row=row, column=1, sticky="ew", pady=5, padx=(12, 0))
             entries[key] = ent
 
         def toggle_more():
             if more_visible["open"]:
                 more_frame.grid_forget()
-                more_toggle.config(
+                more_toggle.configure(
                     text=config.ui("Thêm chi tiết ▸", "More details ▸")
                 )
                 more_visible["open"] = False
             else:
-                more_frame.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0))
-                more_toggle.config(
+                more_frame.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+                more_toggle.configure(
                     text=config.ui("Ẩn chi tiết ▾", "Hide details ▾")
                 )
                 more_visible["open"] = True
@@ -569,7 +601,9 @@ class VocabularyLibraryApp:
         ):
             toggle_more()
 
-        status = ttk.Label(frame, text="", style="Muted.TLabel")
+        status = ui_foundation.ctk_label(
+            frame, "", size=11, color=ui_foundation.COLOR_ERROR_TEXT, wraplength=380
+        )
         status.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         def save():
@@ -580,7 +614,7 @@ class VocabularyLibraryApp:
             # Always pass through existing optional fields — collapse must not wipe them.
             extra = {"alternatives": alt, "example": example}
             if not word or not meaning:
-                status.config(
+                status.configure(
                     text=config.ui(
                         "Cần có từ và nghĩa.", "Word and meaning are required."
                     )
@@ -595,24 +629,25 @@ class VocabularyLibraryApp:
                 store_index=store_index,
             )
             if not ok:
-                status.config(text=message)
+                status.configure(text=message)
                 return
             dialog.destroy()
             self.reload()
             if callable(self.on_saved):
                 self.on_saved()
 
-        buttons = ttk.Frame(frame)
-        buttons.grid(row=5, column=0, columnspan=2, sticky="e", pady=(12, 0))
-        ttk.Button(
+        buttons = ctk.CTkFrame(shell, fg_color="transparent", corner_radius=0)
+        buttons.pack(fill=tk.X, pady=(14, 0))
+        ui_foundation.ctk_quiet_button(
+            buttons, config.ui("Hủy", "Cancel"), dialog.destroy, height=36, width=88
+        ).pack(side=tk.RIGHT)
+        ui_foundation.ctk_primary_button(
             buttons,
-            text=config.ui("Lưu", "Save"),
-            style="Primary.TButton",
-            command=save,
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(
-            buttons, text=config.ui("Hủy", "Cancel"), command=dialog.destroy
-        ).pack(side=tk.LEFT)
+            config.ui("Lưu", "Save"),
+            save,
+            height=36,
+            width=96,
+        ).pack(side=tk.RIGHT, padx=(0, 8))
         entries["word"].focus_set()
         dialog.bind("<Return>", lambda _e: save())
 
@@ -649,11 +684,11 @@ class WordDetailApp:
         self._bound_account = str(bound_account or _session_binding_key())
 
         self.window.title(f"{config.APP_NAME} — {detail.word}")
-        ui_common.apply_theme(window)
+        ui_foundation.init_ctk()
         ui_foundation.paint_root(window)
         try:
-            self.window.geometry("520x560")
-            self.window.minsize(420, 400)
+            self.window.geometry("560x640")
+            self.window.minsize(460, 460)
             self.window.configure(bg=ui_foundation.COLOR_BG)
         except tk.TclError:
             pass
@@ -691,7 +726,7 @@ class WordDetailApp:
         if label is None:
             return
         try:
-            label.config(text=text)
+            label.configure(text=text)
         except tk.TclError:
             pass
 
@@ -702,22 +737,42 @@ class WordDetailApp:
             except tk.TclError:
                 pass
 
+        ctk = ui_foundation.init_ctk()
         detail = self.detail
-        root = ttk.Frame(self.window, padding=ui_common.PAD_PAGE)
-        root.pack(fill=tk.BOTH, expand=True)
+        root = ui_foundation.ctk_shell(self.window, padx=20, pady=18)
 
-        ttk.Label(root, text=detail.word, style="Page.TLabel").pack(anchor="w")
-        audio_row = ttk.Frame(root)
-        audio_row.pack(anchor="w", pady=(6, 0))
-        ttk.Button(
+        scroll = ui_foundation.ctk_scrollable(root)
+        scroll.pack(fill=tk.BOTH, expand=True)
+
+        # Header card: word + meaning + audio + enrichment metadata
+        head_card = ui_foundation.ctk_card(scroll, corner_radius=14)
+        head_card.pack(fill=tk.X, pady=(0, 12), padx=(0, 6))
+        head = ctk.CTkFrame(head_card, fg_color="transparent", corner_radius=0)
+        head.pack(fill=tk.X, padx=18, pady=16)
+
+        ui_foundation.ctk_label(head, detail.word, size=24, weight="bold").pack(anchor="w")
+        ui_foundation.ctk_label(
+            head, detail.prompt, size=15, weight="bold", color=ui_foundation.COLOR_PRIMARY
+        ).pack(anchor="w", pady=(2, 10))
+
+        audio_row = ctk.CTkFrame(head, fg_color="transparent", corner_radius=0)
+        audio_row.pack(anchor="w", pady=(0, 4))
+        ui_foundation.ctk_secondary_button(
             audio_row,
-            text=config.ui("Nghe", "Hear"),
-            command=lambda: self._speak(detail.word),
+            config.ui("Nghe", "Hear"),
+            lambda: self._speak(detail.word),
+            height=32,
+            font_size=12,
+            width=76,
+            corner_radius=10,
         ).pack(side=tk.LEFT)
-        ttk.Button(
+        ui_foundation.ctk_quiet_button(
             audio_row,
-            text=config.ui("Nghe chậm", "Slow"),
-            command=lambda: self._speak(detail.word, slow=True),
+            config.ui("Nghe chậm", "Slow"),
+            lambda: self._speak(detail.word, slow=True),
+            height=32,
+            font_size=12,
+            width=96,
         ).pack(side=tk.LEFT, padx=(8, 0))
         example_text = ""
         detail_examples = getattr(detail, "examples", ()) or ()
@@ -726,41 +781,49 @@ class WordDetailApp:
         elif detail.example:
             example_text = str(detail.example)
         if example_text.strip():
-            ttk.Button(
+            ui_foundation.ctk_quiet_button(
                 audio_row,
-                text=config.ui("Nghe câu ví dụ", "Hear the example"),
-                command=lambda text=example_text: self._speak(text),
+                config.ui("Nghe câu ví dụ", "Hear the example"),
+                lambda text=example_text: self._speak(text),
+                height=32,
+                font_size=12,
+                width=128,
             ).pack(side=tk.LEFT, padx=(8, 0))
-        self._audio_status = ttk.Label(root, text="", style="Muted.TLabel", wraplength=460)
+        self._audio_status = ui_foundation.ctk_label(
+            head, "", size=11, muted=True, wraplength=440
+        )
         self._audio_status.pack(anchor="w", pady=(4, 0))
-        ttk.Label(root, text=detail.prompt, style="H2.TLabel").pack(anchor="w", pady=(4, 8))
+
         if getattr(detail, "part_of_speech", ""):
-            ttk.Label(
-                root,
-                text=config.ui(
+            ui_foundation.ctk_label(
+                head,
+                config.ui(
                     f"Loại từ: {detail.part_of_speech}",
                     f"Part of speech: {detail.part_of_speech}",
                 ),
-                style="Muted.TLabel",
-            ).pack(anchor="w")
+                size=12,
+                muted=True,
+            ).pack(anchor="w", pady=(4, 0))
         if detail.alt:
-            ttk.Label(
-                root,
-                text=config.ui(
+            ui_foundation.ctk_label(
+                head,
+                config.ui(
                     "Khác: " + " | ".join(detail.alt),
                     "Also: " + " | ".join(detail.alt),
                 ),
-                style="Muted.TLabel",
-            ).pack(anchor="w")
+                size=12,
+                muted=True,
+            ).pack(anchor="w", pady=(2, 0))
         if getattr(detail, "pronunciation_ipa", ""):
-            ttk.Label(
-                root,
-                text=config.ui(
+            ui_foundation.ctk_label(
+                head,
+                config.ui(
                     f"Phát âm: /{detail.pronunciation_ipa}/",
                     f"Pronunciation: /{detail.pronunciation_ipa}/",
                 ),
-                style="Muted.TLabel",
-            ).pack(anchor="w", pady=(4, 0))
+                size=12,
+                muted=True,
+            ).pack(anchor="w", pady=(2, 0))
         form_items = getattr(detail, "forms", ()) or ()
         if form_items:
             form_labels = {
@@ -776,108 +839,135 @@ class WordDetailApp:
                 if value
             ]
             if lines:
-                ttk.Label(
-                    root,
-                    text=config.ui("Dạng từ", "Forms") + " — " + " · ".join(lines),
-                    style="Muted.TLabel",
-                    wraplength=460,
+                ui_foundation.ctk_label(
+                    head,
+                    config.ui("Dạng từ", "Forms") + " — " + " · ".join(lines),
+                    size=12,
+                    muted=True,
+                    wraplength=440,
                 ).pack(anchor="w", pady=(4, 0))
-        detail_examples = getattr(detail, "examples", ()) or ()
         if detail_examples:
             for item in detail_examples:
                 line = item.text
                 if getattr(item, "meaning", ""):
                     line = f"{item.text} — {item.meaning}"
-                ttk.Label(
-                    root, text=line, style="Muted.TLabel", wraplength=460
+                ui_foundation.ctk_label(
+                    head, line, size=12, muted=True, wraplength=440
                 ).pack(anchor="w", pady=(4, 0))
         elif detail.example:
-            ttk.Label(
-                root, text=detail.example, style="Muted.TLabel", wraplength=460
+            ui_foundation.ctk_label(
+                head, detail.example, size=12, muted=True, wraplength=440
             ).pack(anchor="w", pady=(4, 0))
 
-        card = ttk.LabelFrame(
-            root,
-            text=config.ui("Tiến độ học", "Learning progress"),
-            style="Card.TLabelframe",
-            padding=ui_common.PAD_CARD,
-        )
-        card.pack(fill=tk.X, pady=(ui_common.GAP_SECTION, 8))
+        # Learning progress card
+        prog_card = ui_foundation.ctk_card(scroll, corner_radius=14)
+        prog_card.pack(fill=tk.X, pady=(0, 12), padx=(0, 6))
+        card = ctk.CTkFrame(prog_card, fg_color="transparent", corner_radius=0)
+        card.pack(fill=tk.X, padx=18, pady=14)
+        ui_foundation.ctk_label(
+            card, config.ui("Tiến độ học", "Learning progress"), size=14, weight="bold"
+        ).pack(anchor="w", pady=(0, 6))
         for line in self._progress_lines(detail):
-            ttk.Label(card, text=line, style="Muted.TLabel").pack(anchor="w")
+            ui_foundation.ctk_label(card, line, size=12, muted=True).pack(
+                anchor="w", pady=1
+            )
 
-        attempts_card = ttk.LabelFrame(
-            root,
-            text=config.ui("Lần trả lời gần đây", "Recent attempts"),
-            style="Card.TLabelframe",
-            padding=ui_common.PAD_CARD,
-        )
-        attempts_card.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+        # Recent attempts card
+        att_outer = ui_foundation.ctk_card(scroll, corner_radius=14)
+        att_outer.pack(fill=tk.X, pady=(0, 8), padx=(0, 6))
+        attempts_card = ctk.CTkFrame(att_outer, fg_color="transparent", corner_radius=0)
+        attempts_card.pack(fill=tk.X, padx=18, pady=14)
+        ui_foundation.ctk_label(
+            attempts_card,
+            config.ui("Lần trả lời gần đây", "Recent attempts"),
+            size=14,
+            weight="bold",
+        ).pack(anchor="w", pady=(0, 6))
         if not detail.recent_attempts:
-            ttk.Label(
+            ui_foundation.ctk_label(
                 attempts_card,
-                text=config.ui("Chưa có lần trả lời nào.", "No attempts yet."),
-                style="Muted.TLabel",
+                config.ui("Chưa có lần trả lời nào.", "No attempts yet."),
+                size=12,
+                muted=True,
             ).pack(anchor="w")
         else:
-            scroll = ui_common.ScrollableFrame(attempts_card)
-            scroll.pack(fill=tk.BOTH, expand=True)
             for attempt in detail.recent_attempts:
-                block = ttk.Frame(scroll.body, padding=(0, 0, 0, 10))
-                block.pack(fill=tk.X, anchor="w")
-                ttk.Label(
-                    block,
-                    text=f"{attempt.timestamp} · {attempt_status_label(attempt)}",
-                    style="Muted.TLabel",
+                block = ctk.CTkFrame(
+                    attempts_card, fg_color=ui_foundation.COLOR_BG, corner_radius=10
+                )
+                block.pack(fill=tk.X, anchor="w", pady=(0, 6))
+                inner = ctk.CTkFrame(block, fg_color="transparent", corner_radius=0)
+                inner.pack(fill=tk.X, padx=10, pady=8)
+                ui_foundation.ctk_label(
+                    inner,
+                    f"{attempt.timestamp} · {attempt_status_label(attempt)}",
+                    size=11,
+                    muted=True,
                 ).pack(anchor="w")
-                ttk.Label(
-                    block,
-                    text=config.ui(
+                ui_foundation.ctk_label(
+                    inner,
+                    config.ui(
                         f"Bạn: {attempt.user_answer or '—'}",
                         f"You: {attempt.user_answer or '—'}",
                     ),
+                    size=12,
                 ).pack(anchor="w")
-                ttk.Label(
-                    block,
-                    text=config.ui(
+                ui_foundation.ctk_label(
+                    inner,
+                    config.ui(
                         f"Đáp án: {attempt.expected_answer or '—'}",
                         f"Expected: {attempt.expected_answer or '—'}",
                     ),
-                    style="Muted.TLabel",
+                    size=11,
+                    muted=True,
                 ).pack(anchor="w")
 
-        actions = ttk.Frame(root)
-        actions.pack(fill=tk.X, pady=(8, 0))
-        ttk.Button(
+        actions = ctk.CTkFrame(root, fg_color="transparent", corner_radius=0)
+        actions.pack(fill=tk.X, pady=(12, 0))
+        ui_foundation.ctk_primary_button(
             actions,
-            text=config.ui("Luyện từ này", "Practice"),
-            style="Primary.TButton",
-            command=self._practice,
+            config.ui("Luyện từ này", "Practice"),
+            self._practice,
+            height=36,
+            font_size=12,
+            width=112,
         ).pack(side=tk.LEFT)
-        ttk.Button(
+        ui_foundation.ctk_secondary_button(
             actions,
-            text=config.ui("Sửa", "Edit"),
-            style="Secondary.TButton",
-            command=self._edit,
-        ).pack(side=tk.LEFT, padx=6)
+            config.ui("Sửa", "Edit"),
+            self._edit,
+            height=36,
+            font_size=12,
+            width=68,
+            corner_radius=10,
+        ).pack(side=tk.LEFT, padx=(8, 0))
         if self.enrichment_provider is not None:
-            self._enrich_button = ttk.Button(
+            self._enrich_button = ui_foundation.ctk_secondary_button(
                 actions,
-                text=config.ui("Làm giàu", "Enrich"),
-                style="Secondary.TButton",
-                command=self._enrich,
+                config.ui("Làm giàu", "Enrich"),
+                self._enrich,
+                height=36,
+                font_size=12,
+                width=88,
+                corner_radius=10,
             )
-            self._enrich_button.pack(side=tk.LEFT, padx=6)
+            self._enrich_button.pack(side=tk.LEFT, padx=(8, 0))
             if self._enriching:
-                self._enrich_button.state(["disabled"])
-        ttk.Button(
+                ui_foundation.set_widget_enabled(self._enrich_button, False)
+        ui_foundation.ctk_danger_button(
             actions,
-            text=config.ui("Xóa", "Delete"),
-            style="Secondary.TButton",
-            command=self._delete,
-        ).pack(side=tk.LEFT)
-        ttk.Button(
-            actions, text=config.ui("Đóng", "Close"), command=self.window.destroy
+            config.ui("Xóa", "Delete"),
+            self._delete,
+            height=36,
+            font_size=12,
+            width=64,
+        ).pack(side=tk.LEFT, padx=(8, 0))
+        ui_foundation.ctk_quiet_button(
+            actions,
+            config.ui("Đóng", "Close"),
+            self.window.destroy,
+            height=36,
+            width=76,
         ).pack(side=tk.RIGHT)
 
     def _progress_lines(self, detail: VocabularyDetail) -> list[str]:
@@ -1025,7 +1115,7 @@ class WordDetailApp:
         service = VocabularyEnrichmentService(self.enrichment_provider)
         self._enriching = True
         if self._enrich_button is not None:
-            self._enrich_button.state(["disabled"])
+            ui_foundation.set_widget_enabled(self._enrich_button, False)
 
         def work():
             return service.request_draft(request)
@@ -1033,10 +1123,7 @@ class WordDetailApp:
         def on_success(result_draft):
             self._enriching = False
             if self._enrich_button is not None:
-                try:
-                    self._enrich_button.state(["!disabled"])
-                except tk.TclError:
-                    pass
+                ui_foundation.set_widget_enabled(self._enrich_button, True)
             # Stale enrichment callback — account/language/UUID must still match.
             if (
                 self._bound_vocab_id != request_vocab_id
@@ -1062,10 +1149,7 @@ class WordDetailApp:
         def on_error(error):
             self._enriching = False
             if self._enrich_button is not None:
-                try:
-                    self._enrich_button.state(["!disabled"])
-                except tk.TclError:
-                    pass
+                ui_foundation.set_widget_enabled(self._enrich_button, True)
             if not self._binding_still_current():
                 return
             message = config.ui(
@@ -1124,12 +1208,24 @@ class WordDetailApp:
             if err:
                 messagebox.showinfo(config.APP_NAME, err, parent=self.window)
             return
+        ctk = ui_foundation.init_ctk()
         dialog = tk.Toplevel(self.window)
         dialog.title(config.ui("Sửa từ", "Edit word"))
         dialog.resizable(False, False)
         dialog.transient(self.window)
-        frame = ttk.Frame(dialog, padding=16)
-        frame.pack()
+        try:
+            dialog.configure(bg=ui_foundation.COLOR_BG)
+        except tk.TclError:
+            pass
+        shell = ui_foundation.ctk_shell(dialog, padx=18, pady=16)
+        ui_foundation.ctk_label(
+            shell, config.ui("Sửa từ", "Edit word"), size=18, weight="bold"
+        ).pack(anchor="w", pady=(0, 10))
+        card = ui_foundation.ctk_card(shell, corner_radius=14)
+        card.pack(fill=tk.X)
+        frame = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+        frame.pack(fill=tk.X, padx=16, pady=14)
+        frame.grid_columnconfigure(1, weight=1)
         vars_map = {
             "word": tk.StringVar(value=self.detail.word),
             "meaning": tk.StringVar(value=self.detail.prompt),
@@ -1138,18 +1234,22 @@ class WordDetailApp:
         }
         for row, (key, label) in enumerate(
             [
-                ("word", config.ui("Từ:", "Word:")),
-                ("meaning", config.ui("Nghĩa:", "Meaning:")),
-                ("alt", config.ui("Cách viết khác (|):", "Other spellings (|):")),
-                ("example", config.ui("Câu ví dụ:", "Example:")),
+                ("word", config.ui("Từ", "Word")),
+                ("meaning", config.ui("Nghĩa", "Meaning")),
+                ("alt", config.ui("Cách viết khác (|)", "Other spellings (|)")),
+                ("example", config.ui("Câu ví dụ", "Example")),
             ]
         ):
-            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
-            ttk.Entry(frame, textvariable=vars_map[key], width=36).grid(
-                row=row, column=1, sticky="ew", padx=(8, 0), pady=4
+            ui_foundation.ctk_label(
+                frame, label, size=12, weight="bold" if row < 2 else "normal", muted=row >= 2
+            ).grid(row=row, column=0, sticky="w", pady=5)
+            ui_foundation.ctk_entry(frame, textvariable=vars_map[key], width=300).grid(
+                row=row, column=1, sticky="ew", padx=(12, 0), pady=5
             )
-        status = ttk.Label(frame, text="", style="Muted.TLabel")
-        status.grid(row=4, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        status = ui_foundation.ctk_label(
+            frame, "", size=11, color=ui_foundation.COLOR_ERROR_TEXT, wraplength=380
+        )
+        status.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
         edit_vocab_id = self._bound_vocab_id
 
         def save():
@@ -1158,7 +1258,7 @@ class WordDetailApp:
             alt = [a.strip() for a in vars_map["alt"].get().split("|") if a.strip()]
             example = vars_map["example"].get().strip()
             if not word or not meaning:
-                status.config(
+                status.configure(
                     text=config.ui(
                         "Cần có từ và nghĩa.", "Word and meaning are required."
                     )
@@ -1176,24 +1276,25 @@ class WordDetailApp:
                 bound_account=self._bound_account,
             )
             if not ok:
-                status.config(text=message)
+                status.configure(text=message)
                 return
             dialog.destroy()
             if callable(self.on_changed):
                 self.on_changed()
             self._refresh_from_disk()
 
-        buttons = ttk.Frame(frame)
-        buttons.grid(row=5, column=0, columnspan=2, sticky="e", pady=(12, 0))
-        ttk.Button(
+        buttons = ctk.CTkFrame(shell, fg_color="transparent", corner_radius=0)
+        buttons.pack(fill=tk.X, pady=(14, 0))
+        ui_foundation.ctk_quiet_button(
+            buttons, config.ui("Hủy", "Cancel"), dialog.destroy, height=36, width=88
+        ).pack(side=tk.RIGHT)
+        ui_foundation.ctk_primary_button(
             buttons,
-            text=config.ui("Lưu", "Save"),
-            style="Primary.TButton",
-            command=save,
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Button(
-            buttons, text=config.ui("Hủy", "Cancel"), command=dialog.destroy
-        ).pack(side=tk.LEFT)
+            config.ui("Lưu", "Save"),
+            save,
+            height=36,
+            width=96,
+        ).pack(side=tk.RIGHT, padx=(0, 8))
 
     def _delete(self):
         index, entry, err = self._resolve_bound_entry()

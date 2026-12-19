@@ -12,6 +12,7 @@ from typing import Callable, Optional
 import config
 import dictionary
 import ui_common
+import ui_foundation
 
 
 def open_word_action_overlay(
@@ -45,12 +46,19 @@ def open_word_action_overlay(
 
     pop = tk.Frame(
         parent,
-        bg=ui_common.COLOR_CARD,
-        highlightbackground=ui_common.COLOR_BORDER,
+        bg=ui_foundation.COLOR_CARD,
+        highlightbackground=ui_foundation.COLOR_BORDER,
         highlightthickness=1,
         bd=0,
     )
     closed = {"done": False}
+    use_ctk = isinstance(parent, tk.Misc)
+
+    def _set_result(text: str):
+        if use_ctk:
+            result_label.configure(text=text)
+        else:
+            result_label.config(text=text)
 
     def close(_event=None):
         if closed["done"]:
@@ -69,19 +77,31 @@ def open_word_action_overlay(
     pop.bind("<Destroy>", lambda event: close() if event.widget is pop else None)
     pop.bind("<Escape>", close)
 
-    body = ttk.Frame(pop, padding=12)
-    body.pack()
-    ttk.Label(body, text=word, style="H2.TLabel").pack(anchor="w")
-    result_label = ttk.Label(body, text="", wraplength=260, justify="left")
-    result_label.pack(anchor="w", pady=(6, 4))
-
     meaning_var = tk.StringVar()
-    ttk.Entry(
-        body, textvariable=meaning_var, width=28, font=ui_common.FONT_BODY
-    ).pack(anchor="w", pady=(4, 0))
+    if use_ctk:
+        ctk = ui_foundation.init_ctk()
+        body = ctk.CTkFrame(pop, fg_color=ui_foundation.COLOR_CARD, corner_radius=0)
+        body.pack(padx=14, pady=12)
+        ui_foundation.ctk_label(body, word, size=15, weight="bold").pack(anchor="w")
+        result_label = ui_foundation.ctk_label(
+            body, "", size=12, muted=True, wraplength=260, justify="left"
+        )
+        result_label.pack(anchor="w", pady=(6, 6))
+        ui_foundation.ctk_entry(
+            body, textvariable=meaning_var, width=250, height=32
+        ).pack(anchor="w", pady=(2, 0))
+    else:
+        body = ttk.Frame(pop, padding=12)
+        body.pack()
+        ttk.Label(body, text=word, style="H2.TLabel").pack(anchor="w")
+        result_label = ttk.Label(body, text="", wraplength=260, justify="left")
+        result_label.pack(anchor="w", pady=(6, 4))
+        ttk.Entry(
+            body, textvariable=meaning_var, width=28, font=ui_common.FONT_BODY
+        ).pack(anchor="w", pady=(4, 0))
 
     def translate_word():
-        result_label.config(text=config.ui("Đang dịch từ…", "Translating word…"))
+        _set_result(config.ui("Đang dịch từ…", "Translating word…"))
 
         def show(glosses):
             if closed["done"]:
@@ -96,16 +116,13 @@ def open_word_action_overlay(
             elif glosses:
                 lines.append(str(glosses))
             text = "\n".join(line for line in lines if line).strip()
-            result_label.config(
-                text=text
-                or config.ui("Không có nghĩa.", "No gloss found.")
-            )
+            _set_result(text or config.ui("Không có nghĩa.", "No gloss found."))
             if text and not meaning_var.get().strip():
                 meaning_var.set(lines[0] if lines else "")
 
         def failed(error):
             if not closed["done"]:
-                result_label.config(text=str(error))
+                _set_result(str(error))
 
         ui_common.run_async(
             pop, lambda: dictionary.lookup(word, source, native), show, failed
@@ -119,23 +136,23 @@ def open_word_action_overlay(
             except Exception:
                 sentence = ""
         if not sentence:
-            result_label.config(
-                text=config.ui(
+            _set_result(
+                config.ui(
                     "Không thấy câu quanh từ này.",
                     "No sentence around this word.",
                 )
             )
             return
-        result_label.config(text=config.ui("Đang dịch câu…", "Translating sentence…"))
+        _set_result(config.ui("Đang dịch câu…", "Translating sentence…"))
 
         def show(text):
             if closed["done"]:
                 return
             if text:
-                result_label.config(text=f"{sentence}\n\n{text}")
+                _set_result(f"{sentence}\n\n{text}")
             else:
-                result_label.config(
-                    text=config.ui(
+                _set_result(
+                    config.ui(
                         f"Không dịch được câu:\n{sentence}",
                         f"Couldn't translate:\n{sentence}",
                     )
@@ -143,7 +160,7 @@ def open_word_action_overlay(
 
         def failed(error):
             if not closed["done"]:
-                result_label.config(text=str(error))
+                _set_result(str(error))
 
         ui_common.run_async(
             pop,
@@ -155,62 +172,107 @@ def open_word_action_overlay(
     def save_word():
         meaning = meaning_var.get().strip()
         if not meaning:
-            result_label.config(
-                text=config.ui("Nhập nghĩa trước khi lưu.", "Enter a meaning before saving.")
+            _set_result(
+                config.ui("Nhập nghĩa trước khi lưu.", "Enter a meaning before saving.")
             )
             return
         if callable(on_save):
             try:
                 result = on_save(word, meaning)
             except Exception as error:  # noqa: BLE001
-                result_label.config(text=str(error))
+                _set_result(str(error))
                 return
             # Contract: True/"saved" | False/"duplicate" | "failed"/other
             if result is True or result == "saved":
-                result_label.config(text=config.ui("Đã lưu.", "Saved."))
+                _set_result(config.ui("Đã lưu.", "Saved."))
             elif result is False or result == "duplicate":
-                result_label.config(
-                    text=config.ui(
+                _set_result(
+                    config.ui(
                         "Từ này đã có trong danh sách.",
                         "This word is already in your list.",
                     )
                 )
             else:
-                result_label.config(
-                    text=config.ui(
+                _set_result(
+                    config.ui(
                         "Không lưu được từ này.",
                         "Could not save this word.",
                     )
                 )
         else:
-            result_label.config(
-                text=config.ui("Không lưu được từ này.", "Saving is not available here.")
+            _set_result(
+                config.ui("Không lưu được từ này.", "Saving is not available here.")
             )
 
-    row1 = ttk.Frame(body)
-    row1.pack(anchor="w", pady=(8, 0))
-    ttk.Button(
-        row1, text=config.ui("Dịch từ", "Translate word"), command=translate_word
-    ).pack(side=tk.LEFT)
-    ttk.Button(
-        row1,
-        text=config.ui("Dịch câu", "Translate sentence"),
-        command=translate_sentence,
-    ).pack(side=tk.LEFT, padx=(6, 0))
-    row2 = ttk.Frame(body)
-    row2.pack(anchor="w", pady=(6, 0))
-    ttk.Button(
-        row2, text=config.ui("Lưu từ", "Save word"), command=save_word
-    ).pack(side=tk.LEFT)
-    if callable(on_highlight):
-        ttk.Button(
-            row2,
-            text=config.ui("Đánh dấu", "Highlight"),
-            command=on_highlight,
+    if use_ctk:
+        row1 = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
+        row1.pack(anchor="w", pady=(10, 0))
+        ui_foundation.ctk_secondary_button(
+            row1,
+            config.ui("Dịch từ", "Translate word"),
+            translate_word,
+            height=30,
+            font_size=11,
+            corner_radius=8,
+        ).pack(side=tk.LEFT)
+        ui_foundation.ctk_secondary_button(
+            row1,
+            config.ui("Dịch câu", "Translate sentence"),
+            translate_sentence,
+            height=30,
+            font_size=11,
+            corner_radius=8,
         ).pack(side=tk.LEFT, padx=(6, 0))
-    ttk.Button(
-        row2, text=config.ui("Đóng", "Close"), command=close
-    ).pack(side=tk.LEFT, padx=(6, 0))
+        row2 = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
+        row2.pack(anchor="w", pady=(6, 0))
+        ui_foundation.ctk_primary_button(
+            row2,
+            config.ui("Lưu từ", "Save word"),
+            save_word,
+            height=30,
+            font_size=11,
+            corner_radius=8,
+        ).pack(side=tk.LEFT)
+        if callable(on_highlight):
+            ui_foundation.ctk_quiet_button(
+                row2,
+                config.ui("Đánh dấu", "Highlight"),
+                on_highlight,
+                height=30,
+                font_size=11,
+            ).pack(side=tk.LEFT, padx=(6, 0))
+        ui_foundation.ctk_quiet_button(
+            row2,
+            config.ui("Đóng", "Close"),
+            close,
+            height=30,
+            font_size=11,
+        ).pack(side=tk.LEFT, padx=(6, 0))
+    else:
+        row1 = ttk.Frame(body)
+        row1.pack(anchor="w", pady=(8, 0))
+        ttk.Button(
+            row1, text=config.ui("Dịch từ", "Translate word"), command=translate_word
+        ).pack(side=tk.LEFT)
+        ttk.Button(
+            row1,
+            text=config.ui("Dịch câu", "Translate sentence"),
+            command=translate_sentence,
+        ).pack(side=tk.LEFT, padx=(6, 0))
+        row2 = ttk.Frame(body)
+        row2.pack(anchor="w", pady=(6, 0))
+        ttk.Button(
+            row2, text=config.ui("Lưu từ", "Save word"), command=save_word
+        ).pack(side=tk.LEFT)
+        if callable(on_highlight):
+            ttk.Button(
+                row2,
+                text=config.ui("Đánh dấu", "Highlight"),
+                command=on_highlight,
+            ).pack(side=tk.LEFT, padx=(6, 0))
+        ttk.Button(
+            row2, text=config.ui("Đóng", "Close"), command=close
+        ).pack(side=tk.LEFT, padx=(6, 0))
 
     _place_overlay(parent, pop, x_root, y_root)
     try:

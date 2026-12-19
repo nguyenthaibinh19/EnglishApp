@@ -352,15 +352,21 @@ def test_recent_practice_changes_the_start_and_ignores_stale_rows():
         attempts=[missed],
         practice_history=failures,
         now=NOW,
+        level_overrides={FIETS: MISSING_LETTERS},
     )
     assert session.current_card().kind == MISSING_LETTERS
     assert session.current_card().kind != INDEPENDENT_RECALL
 
 
-def test_practice_submission_does_not_write_progress(tmp_path):
+def test_practice_submission_keeps_separate_store(tmp_path):
     progress = Progress(str(tmp_path / "progress.json"))
     store = open_guest_store(str(tmp_path), "nl")
-    session = AdaptiveVocabularySession([word()], language_code="nl", rng=__import__("random").Random(4))
+    session = AdaptiveVocabularySession(
+        [word()],
+        language_code="nl",
+        rng=__import__("random").Random(4),
+        level_overrides={FIETS: INTRODUCTION},
+    )
     try:
         intro = session.continue_card()
         assert intro.practice.outcome == "acknowledged"
@@ -378,7 +384,8 @@ def test_practice_submission_does_not_write_progress(tmp_path):
             choice = session.submit(card.reveal_word)
         assert choice.practice is not None
         assert choice.practice.outcome == "exact"
-        assert choice.write is None
+        assert choice.write is not None
+        assert choice.completed_word is True
         store.append(choice.practice)
         assert progress.data["words"] == {}
         assert not list(Path(tmp_path).rglob("account_study.db"))

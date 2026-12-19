@@ -96,7 +96,8 @@ def drive_success(controller: AdaptiveVocabularySession, limit=12):
             result = controller.submit(choice_index=card.correct_index)
         else:
             result = controller.submit(card.reveal_word)
-        assert result.write is None or card.kind == INDEPENDENT_RECALL
+        assert result.write is not None
+        assert result.completed_word is True
         controller.continue_card()
         if controller.finished:
             break
@@ -113,41 +114,73 @@ def test_new_word_starts_at_introduction_and_mastered_due_word_at_recall():
     assert starting_level(due, mastered) == INDEPENDENT_RECALL
 
 
-def test_new_dutch_word_reaches_independent_recall():
+def test_new_dutch_word_completes_in_one_exercise():
     controller = session([pool()[0]])
     kinds = [kind for _vid, kind in drive_success(controller)]
-    assert kinds == [
-        INTRODUCTION,
-        MULTIPLE_CHOICE,
-        MISSING_LETTERS,
-        GUIDED_TYPING,
-        INDEPENDENT_RECALL,
-    ]
+    assert len(kinds) == 1
+    assert kinds[0] in (MULTIPLE_CHOICE, MISSING_LETTERS, INDEPENDENT_RECALL)
     assert controller.finished
     assert controller.counters.words_completed == 1
-    assert controller.counters.independent_mastered == 1
-    assert controller.counters.recognition_successes == 2
-    assert controller.counters.assisted_successes == 2
     assert controller.take_completion() is True
     assert controller.take_completion() is False
 
 
-def test_cooperative_success_stays_on_word_until_independent_recall():
-    """Assisted success must not rotate away; Owner progress reaches IR per word."""
-    controller = session([pool()[0], pool()[1]])
+def test_exercise_rotates_away_from_last_practice_and_attempt_kind():
+    from datetime import datetime, timezone
+    from practice_record import build_practice_record
+    import uuid
+
+    now = datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)
+    recent_mc = build_practice_record(
+        practice_event_id=uuid.uuid4().hex,
+        exercise_instance_id=uuid.uuid4().hex,
+        session_id=uuid.uuid4().hex,
+        vocab_id=FIETS,
+        language_code="nl",
+        actual_kind=MULTIPLE_CHOICE,
+        intended_kind=MULTIPLE_CHOICE,
+        support_level="recognition",
+        outcome="exact",
+        occurred_at="2026-11-27T11:59:59+00:00",
+    )
+    same_second_attempt = attempt(FIETS, correct=True, verdict="exact")
+    next_after_mc = session(
+        [pool()[0]],
+        attempts=[same_second_attempt],
+        practice_history=[recent_mc],
+        now=now,
+        rng=random.Random(1),
+    )
+    assert next_after_mc.current_card().kind != MULTIPLE_CHOICE
+    assert next_after_mc.current_card().kind in (MISSING_LETTERS, INDEPENDENT_RECALL)
+
+    next_after_typing = session(
+        [pool()[0]],
+        attempts=[same_second_attempt],
+        now=now,
+        rng=random.Random(1),
+    )
+    assert next_after_typing.current_card().kind != INDEPENDENT_RECALL
+    assert next_after_typing.current_card().kind in (MULTIPLE_CHOICE, MISSING_LETTERS)
+
+
+def test_explicit_introduction_override_advances_to_multiple_choice():
+    controller = session([pool()[0], pool()[1]], level_overrides={FIETS: INTRODUCTION})
     assert controller.current_card().vocab_id == FIETS
     assert controller.current_card().kind == INTRODUCTION
     controller.continue_card()
     assert controller.current_card().vocab_id == FIETS
     assert controller.current_card().kind == MULTIPLE_CHOICE
-    controller.submit(choice_index=controller.current_card().correct_index)
+    result = controller.submit(choice_index=controller.current_card().correct_index)
+    assert result.write is not None
+    assert result.write.mastered is True
+    assert result.completed_word is True
     controller.continue_card()
-    assert controller.current_card().vocab_id == FIETS
-    assert controller.current_card().kind == MISSING_LETTERS
-    assert controller.counters.words_completed == 0
+    assert controller.current_card().vocab_id == HUIS
+    assert controller.counters.words_completed == 1
 
 
-def test_five_new_words_finish_with_recall_counter():
+def test_five_new_words_finish_in_five_varied_exercises():
     entries = [
         word(FIETS, "beginnen", "to begin", "Ik wil beginnen."),
         word(HUIS, "werken", "to work"),
@@ -158,22 +191,24 @@ def test_five_new_words_finish_with_recall_counter():
     controller = session(entries, pool=entries, rng=random.Random(1))
     assert controller.counters.planned == 5
     steps = 0
-    while not controller.finished and steps < 40:
+    seen_kinds = []
+    while not controller.finished and steps < 10:
         card = controller.current_card()
         assert card is not None
-        if card.kind == INTRODUCTION:
-            controller.continue_card()
-        elif card.kind == MULTIPLE_CHOICE:
-            controller.submit(choice_index=card.correct_index)
-            controller.continue_card()
+        seen_kinds.append(card.kind)
+        if card.kind == MULTIPLE_CHOICE:
+            result = controller.submit(choice_index=card.correct_index)
         else:
-            controller.submit(card.reveal_word)
-            controller.continue_card()
+            result = controller.submit(card.reveal_word)
+        assert result.write is not None
+        assert result.completed_word is True
+        controller.continue_card()
         steps += 1
     assert controller.finished
     assert controller.counters.words_completed == 5
     assert controller.counters.words_deferred == 0
-    assert steps == 25
+    assert steps == 5
+    assert set(seen_kinds) == {MULTIPLE_CHOICE, MISSING_LETTERS, INDEPENDENT_RECALL}
 
 
 def test_mixed_new_and_review_session_finishes():
@@ -185,51 +220,56 @@ def test_mixed_new_and_review_session_finishes():
         attempts=[mastered],
         pool=pool(),
     )
-    assert controller.level_of(FIETS) == INTRODUCTION
-    assert controller.level_of(HUIS) == INDEPENDENT_RECALL
     steps = 0
-    while not controller.finished and steps < 20:
+    while not controller.finished and steps < 10:
         card = controller.current_card()
         assert card is not None
-        if card.kind == INTRODUCTION:
-            controller.continue_card()
-        elif card.kind == MULTIPLE_CHOICE:
+        if card.kind == MULTIPLE_CHOICE:
             controller.submit(choice_index=card.correct_index)
-            controller.continue_card()
         else:
             controller.submit(card.reveal_word)
-            controller.continue_card()
+        controller.continue_card()
         steps += 1
     assert controller.finished
     assert controller.counters.words_completed == 2
+    assert steps == 2
 
 
-def test_two_failures_step_down_and_other_words_still_get_a_turn():
+def test_two_failures_rotate_and_never_drop_to_introduction():
     controller = session(
         [pool()[0], pool()[1]],
         level_overrides={FIETS: MULTIPLE_CHOICE, HUIS: MULTIPLE_CHOICE},
     )
     assert controller.current_card().vocab_id == FIETS
-    controller.submit(choice_index=0 if controller.current_card().correct_index != 0 else 1)
+    fail1 = controller.submit(choice_index=0 if controller.current_card().correct_index != 0 else 1)
+    assert fail1.write is not None and fail1.write.mastered is False
     controller.continue_card()
     assert controller.current_card().vocab_id == HUIS
     assert controller.level_of(FIETS) == MULTIPLE_CHOICE
-    controller.submit(choice_index=controller.current_card().correct_index)
+    ok = controller.submit(choice_index=controller.current_card().correct_index)
+    assert ok.write is not None and ok.write.mastered is True
     controller.continue_card()
-    # Success stays on HUIS (advance without rotate).
-    assert controller.current_card().vocab_id == HUIS
-    assert controller.level_of(HUIS) == MISSING_LETTERS
-    # Fail HUIS so rotation gives FIETS another turn.
-    wrong = reconstruct_mask(
-        controller.current_card().mask,
-        ["x"] * controller.current_card().mask.count("_"),
-    )
-    assert controller.submit(wrong).status == "feedback"
-    controller.continue_card()
+    # HUIS is done; FIETS returns and stays on MULTIPLE_CHOICE (never INTRODUCTION).
     assert controller.current_card().vocab_id == FIETS
     controller.submit(choice_index=0 if controller.current_card().correct_index != 0 else 1)
     controller.continue_card()
-    assert controller.level_of(FIETS) == INTRODUCTION
+    assert controller.level_of(FIETS) == MULTIPLE_CHOICE
+    assert controller.current_card().kind == MULTIPLE_CHOICE
+
+
+def test_independent_recall_two_failures_step_down_to_guided_typing():
+    controller = session([pool()[0]], level_overrides={FIETS: INDEPENDENT_RECALL})
+    controller.submit("nope")
+    controller.continue_card()
+    assert controller.current_card().kind == INDEPENDENT_RECALL
+    controller.submit("nope")
+    controller.continue_card()
+    assert controller.current_card().kind == GUIDED_TYPING
+    ok = controller.submit(controller.current_card().reveal_word)
+    assert ok.write is not None
+    assert ok.write.hint_used is True
+    assert ok.write.mastered is False
+    assert ok.completed_word is True
 
 
 def test_repeated_guided_failures_reveal_more_then_step_down():
@@ -273,13 +313,18 @@ def test_ambiguous_or_thin_pools_fall_back():
     assert thin.kind != MULTIPLE_CHOICE
 
 
-def test_hint_leaves_independent_recall_without_a_write():
+def test_hint_switches_to_guided_typing_and_marks_hint_used():
     controller = session([pool()[0]], level_overrides={FIETS: INDEPENDENT_RECALL})
     result = controller.request_assistance()
     assert result.status == "help"
     assert result.write is None
     assert controller.current_card().kind == GUIDED_TYPING
     assert controller.counters.independent_answered == 0
+    done = controller.submit("de fiets")
+    assert done.write is not None
+    assert done.write.hint_used is True
+    assert done.write.mastered is False
+    assert done.completed_word is True
 
 
 def test_independent_recall_records_once_and_near_is_not_mastery():
@@ -315,23 +360,20 @@ def test_independent_recall_records_once_and_near_is_not_mastery():
     assert wrong.counters.words_completed == 0
 
 
-def test_non_independent_exercises_do_not_ask_for_a_write():
-    controller = session([pool()[0]])
-    writes = []
-    while controller.current_card() and controller.current_card().kind != INDEPENDENT_RECALL:
-        card = controller.current_card()
-        if card.kind == INTRODUCTION:
-            result = controller.continue_card()
-        elif card.kind == MULTIPLE_CHOICE:
-            result = controller.submit(choice_index=card.correct_index)
-            controller.continue_card()
-        else:
-            result = controller.submit(card.reveal_word)
-            controller.continue_card()
-        if result.write is not None:
-            writes.append(result.write)
-    assert writes == []
+def test_introduction_does_not_ask_for_a_write_and_active_exercises_do():
+    controller = session([pool()[0]], level_overrides={FIETS: INTRODUCTION})
+    intro_res = controller.continue_card()
+    assert intro_res.write is None
     assert controller.counters.words_completed == 0
+    card = controller.current_card()
+    assert card.kind == MULTIPLE_CHOICE
+    mc_res = controller.submit(choice_index=card.correct_index)
+    assert mc_res.write is not None
+    assert mc_res.write.mastered is True
+    assert mc_res.completed_word is True
+    controller.continue_card()
+    assert controller.counters.words_completed == 1
+    assert controller.finished is True
 
 
 def test_apply_write_is_the_only_progress_path_and_runs_once():
@@ -357,14 +399,13 @@ def test_apply_write_is_the_only_progress_path_and_runs_once():
     assert progress.calls == [("de fiets", False, FIETS)]
     assert len(attempts.rows) == 1
     assert attempts.rows[0].hint_used is False
-    intro = session([pool()[0]])
+    intro = session([pool()[0]], level_overrides={FIETS: INTRODUCTION})
     assert intro.continue_card().write is None
 
 
 def test_language_isolation_and_leave_do_not_complete_the_study_session():
     english_attempt = attempt(FIETS, correct=False, verdict="wrong", language="en")
-    dutch = session([pool()[0]], attempts=[english_attempt])
-    assert dutch.current_card().kind == INTRODUCTION
+    dutch = session([pool()[0]], attempts=[english_attempt], rng=random.Random(1))
     english = AdaptiveVocabularySession(
         [word(FIETS, "the bicycle", "fiets")],
         language_code="en",
@@ -372,7 +413,6 @@ def test_language_isolation_and_leave_do_not_complete_the_study_session():
         attempts=[english_attempt],
         rng=random.Random(1),
     )
-    assert english.current_card().kind == GUIDED_TYPING
     assert dutch.state_key(FIETS) != english.state_key(FIETS)
 
     plan = DailyStudyPlan(
@@ -400,10 +440,10 @@ def test_audio_stays_hidden_until_independent_submit():
     controller = session([pool()[0]], level_overrides={FIETS: INDEPENDENT_RECALL})
     card = controller.current_card()
     assert speech_for_card(card, "answer").allowed is False
-    intro = session([pool()[0]]).current_card()
+    intro = session([pool()[0]], level_overrides={FIETS: INTRODUCTION}).current_card()
     assert speech_for_card(intro, "answer").allowed is True
     assert intro.show_example == "Ik ga met de fiets."
-    bare = session([word(HUIS, "het huis", "house")]).current_card()
+    bare = session([word(HUIS, "het huis", "house")], level_overrides={HUIS: INTRODUCTION}).current_card()
     assert bare.show_example == ""
 
 
@@ -500,7 +540,8 @@ def test_incomplete_missing_letters_do_not_fail_or_advance():
     graded = controller.submit(wrong)
     assert graded.status == "feedback"
     assert graded.success is False
-    assert graded.write is None
+    assert graded.write is not None
+    assert graded.write.mastered is False
 
 
 def test_long_masks_wrap_or_fall_back_to_another_exercise():
@@ -526,7 +567,7 @@ def test_long_masks_wrap_or_fall_back_to_another_exercise():
     assert guided.intended_kind == GUIDED_TYPING
 
 
-def test_missing_letter_fields_rebuild_the_word_without_a_write():
+def test_missing_letter_fields_rebuild_the_word_and_complete():
     assert reconstruct_mask("d_ fi_ts", ["e", "e"]) == "de fiets"
     assert reconstruct_mask("w_ll-'n'-r_ll", ["e", "o"]) == "well-'n'-roll"
     assert reconstruct_mask("é_n", ["é"]) == "één"
@@ -538,10 +579,15 @@ def test_missing_letter_fields_rebuild_the_word_without_a_write():
     fills = [card.reveal_word[index] for index, char in enumerate(card.mask) if char == "_"]
     answer = reconstruct_mask(card.mask, fills)
     result = controller.submit(answer)
-    assert result.write is None
+    assert result.write is not None
+    assert result.write.mastered is True
+    assert result.write.hint_used is False
+    assert result.completed_word is True
     assert result.success is True
     assert controller.counters.assisted_successes == 1
     assert controller.counters.independent_answered == 0
+    controller.continue_card()
+    assert controller.finished is True
 
 
 def test_legacy_quiz_still_records_an_independent_answer(tmp_path):

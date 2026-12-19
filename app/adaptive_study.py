@@ -1,20 +1,17 @@
-"""Wire Adaptive Vocabulary into the unlocked Home / StudyMaster path.
+"""Wire unified Adaptive Vocabulary into the unlocked Home / StudyMaster path.
 
-Development and Phase 20.1 local-candidate integration. Ordinary frozen
-production installs keep the legacy quiz. Locked ScreenGuard sessions keep
-VocabQuizApp. Practice rows stay in practice_records.db and never write SRS
-or the sync outbox.
+Runtime activation is controlled by ``learning_runtime.resolve_learning_runtime_mode``.
+Locked ScreenGuard sessions stay on ``VocabQuizApp``. Practice events are stored
+separately in ``practice_records.db`` (distinct from ``account_study.db`` and the
+sync outbox) and track recent exercise kinds so sessions rotate exercise types
+per word.
 
-Activation requires LG_ADAPTIVE_STUDY=1 and a validated isolated LG_DATA_DIR.
-Frozen Adaptive Study is allowed only for an explicit local candidate
-(``local_candidate`` markers + authorized ``20d1-candidate`` data root).
-Source runs without that opt-in stay on the classic Study route.
-
-Target reconciliation: DailyStudyPlan.planned_vocab_count is the same N the
-legacy lock session uses. Adaptive selection uses due/new candidates only (no
-future-review fill). If fewer unique valid vocabulary ids are eligible than N,
-Adaptive Study refuses and the required activity stays unresolved — use Legacy
-Quiz. Recognition and assisted success never count toward completion.
+Each word in an unlocked session gets one varied exercise (multiple choice,
+missing letters, or typing) and counts as one completed word toward
+``DailyStudyPlan.planned_vocab_count``. When ``allow_future_fallback=True``
+(used by ``StudyMaster.open_adaptive_vocab_section``), future-review words fill
+in after due/new candidates so a sufficiently large deck is not blocked by SRS
+scheduling.
 """
 
 from __future__ import annotations
@@ -300,16 +297,23 @@ def select_due_new_entries(
     limit: int,
     rng: random.Random,
     now: Optional[datetime] = None,
+    *,
+    allow_future_fallback: bool = False,
 ) -> list:
-    """Due and new words only. No future-review fallback. Dedupes by stable vocab id."""
+    """Due and new words first, deduped by stable vocab id.
+
+    When ``allow_future_fallback`` is True, fill any remaining slots with future
+    review words ordered by soonest due date first.
+    """
     from scheduler import _stats_for_entry
-    from srs import ensure_utc, is_due, utc_now
+    from srs import due_priority_key, ensure_utc, is_due, utc_now
 
     total = store.count() if store is not None else 0
     if total <= 0 or int(limit) <= 0:
         return []
     moment = ensure_utc(now or utc_now())
     due_indices = []
+    future_indices = []
     for index in range(total):
         entry = store.get(index)
         if entry is None:
@@ -320,6 +324,8 @@ def select_due_new_entries(
         stats = _stats_for_entry(progress, entry) if progress is not None else None
         if is_due(stats, moment):
             due_indices.append(index)
+        elif allow_future_fallback:
+            future_indices.append((due_priority_key(stats, moment), index))
     ordered = list(due_indices)
     rng.shuffle(ordered)
     chosen = []
@@ -335,6 +341,19 @@ def select_due_new_entries(
             continue
         seen.add(vid)
         chosen.append(entry)
+    if allow_future_fallback and len(chosen) < int(limit):
+        future_indices.sort(key=lambda item: item[0])
+        for _key, index in future_indices:
+            if len(chosen) >= int(limit):
+                break
+            entry = store.get(index)
+            if entry is None:
+                continue
+            vid = entry_id(entry)
+            if not vid or vid in seen:
+                continue
+            seen.add(vid)
+            chosen.append(entry)
     return chosen
 
 
@@ -366,6 +385,7 @@ def build_integrated_session(
     practice: PracticeAvailability = None,
     rng: Optional[random.Random] = None,
     now=None,
+    allow_future_fallback: bool = False,
 ) -> IntegratedSessionBuild:
     """Build one adaptive session only when eligible unique words equal planned_count."""
     rng = rng or random.Random()
@@ -383,6 +403,7 @@ def build_integrated_session(
         required,
         rng,
         now=now,
+        allow_future_fallback=allow_future_fallback,
     )
     selected = len(planned)
     if required <= 0:
@@ -472,14 +493,12 @@ def attach_bridge(study_session, controller: AdaptiveVocabularySession, *, locke
 
 def incomplete_target_message(required: int, selected: int) -> tuple[str, str]:
     return (
-        config.ui("Adaptive Study chưa đủ từ", "Adaptive Study needs more words"),
+        config.ui("Chưa đủ từ vựng", "Not enough vocabulary words"),
         config.ui(
-            f"Hôm nay cần {required} từ độc lập, nhưng chỉ có {selected} từ đến hạn/mới "
-            f"đủ điều kiện. Adaptive Study không giảm mục tiêu. "
-            f"Dùng Legacy Quiz (Từ vựng) hoặc thêm từ / đợi đến hạn.",
-            f"Today requires {required} independent words, but only {selected} due/new "
-            f"eligible words are available. Adaptive Study does not reduce that target. "
-            f"Use Legacy Quiz (Vocabulary) or add words / wait until more are due.",
+            f"Phiên học hôm nay cần {required} từ, nhưng chỉ có {selected} từ "
+            f"đủ điều kiện. Hãy thêm từ mới rồi thử lại.",
+            f"Today's session needs {required} words, but only {selected} "
+            f"eligible words are available. Add more words and try again.",
         ),
     )
 

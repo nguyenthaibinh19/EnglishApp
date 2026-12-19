@@ -19,6 +19,7 @@ import language_setup
 import languages
 import setup_wizard
 import ui_common
+import ui_foundation
 from daily_study import plan_for_language
 from quiz_app import VocabQuizApp
 from listening import resolve_listening_audio_provider
@@ -260,56 +261,82 @@ class StudyMasterApp:
     # ============================================================
 
     def _build_ui(self):
-        backdrop = ttk.Frame(self.root)
-        backdrop.pack(fill=tk.BOTH, expand=True)
+        ctk = ui_foundation.init_ctk()
+        ui_foundation.paint_root(self.root)
+        try:
+            self.root.configure(bg=ui_foundation.COLOR_BG)
+        except tk.TclError:
+            pass
 
-        card = ttk.Frame(backdrop, padding=8)
-        card.place(relx=0.5, rely=0.5, anchor="center")
+        shell = ctk.CTkFrame(self.root, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
+        shell.pack(fill=tk.BOTH, expand=True)
+
+        scroll = ui_foundation.ctk_scrollable(shell)
+        scroll.pack(fill=tk.BOTH, expand=True, padx=16, pady=(16, 64))
+
+        card = ctk.CTkFrame(scroll, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
+        card.pack(anchor="n", fill=tk.X, expand=True, padx=24, pady=8)
 
         identity = config.environment_identity()
-        title_row = ttk.Frame(card)
+        title_row = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
         title_row.pack(anchor="w", fill=tk.X)
-        ttk.Label(
-            title_row,
-            text=identity.display_title("Language Guard"),
-            style="Title.TLabel",
-        ).pack(side=tk.LEFT, anchor="w")
-        ttk.Button(
-            title_row,
-            text=config.ui("Môi trường…", "Environment…"),
-            style="Small.TButton",
-            command=self._open_environment_details,
-        ).pack(side=tk.RIGHT, anchor="e")
+        title_left = ctk.CTkFrame(title_row, fg_color="transparent", corner_radius=0)
+        title_left.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        brand_row = ctk.CTkFrame(title_left, fg_color="transparent", corner_radius=0)
+        brand_row.pack(anchor="w")
+        ui_foundation.ctk_label(
+            brand_row,
+            "Language Guard",
+            size=24,
+            weight="bold",
+        ).pack(side=tk.LEFT)
+        badge_text = ui_foundation.environment_badge(identity)
+        if badge_text:
+            ui_foundation.ctk_badge(brand_row, badge_text).pack(
+                side=tk.LEFT, padx=(10, 0)
+            )
         banner_fg = (
-            ui_common.COLOR_OK
+            ui_foundation.COLOR_PRIMARY
             if identity.runtime_environment == "production"
             else ui_common.COLOR_WARN
         )
-        self.env_banner = ttk.Label(
-            card,
-            text=identity.banner_text(),
-            foreground=banner_fg,
-            style="Muted.TLabel",
+        self.env_banner = ui_foundation.ctk_label(
+            title_left,
+            identity.banner_text(),
+            size=12,
+            weight="bold",
+            color=banner_fg,
             wraplength=760,
             justify="left",
         )
-        self.env_banner.pack(anchor="w", pady=(4, 0))
-        self.intro_label = ttk.Label(
+        self.env_banner.pack(anchor="w", pady=(2, 0))
+        ui_foundation.ctk_quiet_button(
+            title_row,
+            config.ui("Môi trường…", "Environment…"),
+            self._open_environment_details,
+            height=34,
+            font_size=12,
+            width=112,
+        ).pack(side=tk.RIGHT, anchor="ne")
+
+        self.intro_label = ui_foundation.ctk_label(
             card,
-            text="",
-            style="Muted.TLabel",
-            wraplength=760,
+            "",
+            size=12,
+            muted=True,
+            wraplength=820,
             justify="left",
         )
-        self.intro_label.pack(anchor="w", pady=(8, 14))
-        self.listening_check_label = ttk.Label(
+        self.intro_label.pack(anchor="w", pady=(10, 6))
+        self.listening_check_label = ui_foundation.ctk_label(
             card,
-            text="",
-            style="Muted.TLabel",
-            wraplength=760,
+            "",
+            size=12,
+            muted=True,
+            wraplength=820,
             justify="left",
         )
-        self.listening_check_label.pack(anchor="w", pady=(0, 4))
+        self.listening_check_label.pack(anchor="w", pady=(0, 8))
 
         from account_panel import AccountPanel
 
@@ -320,16 +347,22 @@ class StudyMasterApp:
             on_session_changed=self._on_account_session_changed,
             allow_logout=True,
         )
-        self.account_panel.pack(anchor="w", fill=tk.X, pady=(0, 10))
+        self.account_panel.pack(anchor="w", fill=tk.X, pady=(0, 12))
 
-        activities = ttk.LabelFrame(
-            card, text=config.ui("Phần cần làm", "Parts to study"), padding=8
-        )
-        activities.pack(anchor="w", fill=tk.X, pady=(0, 12))
-        self.vocab_required = tk.IntVar(value=1)
-        ttk.Checkbutton(
+        activities_card = ui_foundation.ctk_card(card, corner_radius=14)
+        activities_card.pack(anchor="w", fill=tk.X, pady=(0, 12))
+        activities = ctk.CTkFrame(activities_card, fg_color="transparent", corner_radius=0)
+        activities.pack(fill=tk.X, padx=16, pady=14)
+        ui_foundation.ctk_label(
             activities,
-            text=config.ui("Từ vựng (bắt buộc)", "Vocabulary (required)"),
+            config.ui("Phần cần làm", "Parts to study"),
+            size=14,
+            weight="bold",
+        ).pack(anchor="w", pady=(0, 8))
+        self.vocab_required = tk.BooleanVar(value=True)
+        ui_foundation.ctk_checkbox(
+            activities,
+            config.ui("Từ vựng (bắt buộc)", "Vocabulary (required)"),
             variable=self.vocab_required,
             state="disabled",
         ).pack(anchor="w")
@@ -337,25 +370,33 @@ class StudyMasterApp:
         for activity in config.OPTIONAL_ACTIVITIES:
             variable = tk.BooleanVar(value=config.activity_enabled(activity["id"]))
             self.activity_vars[activity["id"]] = variable
-            ttk.Checkbutton(
+            ui_foundation.ctk_checkbox(
                 activities,
-                text=config.ui(activity["vi"], activity["en"]),
+                config.ui(activity["vi"], activity["en"]),
                 variable=variable,
                 command=lambda activity_id=activity["id"]: self._on_activity_toggled(activity_id),
-            ).pack(anchor="w", pady=(4, 0))
+            ).pack(anchor="w", pady=(6, 0))
 
-        self.early_button = ttk.Button(
+        self.early_button = ui_foundation.ctk_secondary_button(
             card,
-            text=config.ui(
+            config.ui(
                 "Bài đọc không kết nối được. Kết thúc sớm",
                 "Reading couldn't connect. Finish early",
             ),
-            command=self._skip_reading,
+            self._skip_reading,
+            height=36,
+            font_size=12,
         )
 
-        pickers = ttk.Frame(card)
-        pickers.pack(anchor="w", fill=tk.X, pady=(0, 8))
-        self.native_caption = ttk.Label(pickers, text="")
+        # Keep ttk.Combobox for native/add pickers so ScreenGuard popdown tracking
+        # stays 100% compatible under lock enforcement.
+        pickers_card = ui_foundation.ctk_card(card, corner_radius=14)
+        pickers_card.pack(anchor="w", fill=tk.X, pady=(0, 12))
+        pickers = ctk.CTkFrame(pickers_card, fg_color="transparent", corner_radius=0)
+        pickers.pack(fill=tk.X, padx=16, pady=12)
+        self.native_caption = ui_foundation.ctk_label(
+            pickers, "", size=12, muted=True
+        )
         self.native_caption.pack(side=tk.LEFT)
         self.native_var = tk.StringVar(value=config.native_label())
         self.native_box = ttk.Combobox(
@@ -365,67 +406,88 @@ class StudyMasterApp:
             state="readonly",
             width=16,
         )
-        self.native_box.pack(side=tk.LEFT, padx=(8, 18))
+        self.native_box.pack(side=tk.LEFT, padx=(8, 22))
         self.guard.track_combobox(self.native_box)
         self.native_box.bind("<<ComboboxSelected>>", self._on_native_selected)
 
-        self.add_caption = ttk.Label(pickers, text="")
+        self.add_caption = ui_foundation.ctk_label(
+            pickers, "", size=12, muted=True
+        )
         self.add_caption.pack(side=tk.LEFT)
         self.add_var = tk.StringVar()
-        self.add_box = ttk.Combobox(pickers, textvariable=self.add_var, state="readonly", width=22)
+        self.add_box = ttk.Combobox(
+            pickers, textvariable=self.add_var, state="readonly", width=22
+        )
         self.add_box.pack(side=tk.LEFT, padx=(8, 0))
         self.guard.track_combobox(self.add_box)
         self.add_box.bind("<<ComboboxSelected>>", self._on_add_language)
 
-        self.lang_list = ttk.Frame(card)
-        self.lang_list.pack(anchor="w", fill=tk.X)
+        self.lang_list = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+        self.lang_list.pack(anchor="w", fill=tk.X, pady=(0, 8))
         self._build_language_rows()
 
-        self.status_label = ttk.Label(card, text="", style="H2.TLabel", justify="left")
-        self.status_label.pack(anchor="w", pady=(22, 6))
+        summary_card = ui_foundation.ctk_card(card, corner_radius=14)
+        summary_card.pack(anchor="w", fill=tk.X, pady=(6, 0))
+        summary = ctk.CTkFrame(summary_card, fg_color="transparent", corner_radius=0)
+        summary.pack(fill=tk.X, padx=16, pady=14)
 
-        self.detail_label = ttk.Label(
-            card, text="", style="Muted.TLabel", justify="left", wraplength=760
+        self.status_label = ui_foundation.ctk_label(
+            summary, "", size=16, weight="bold", justify="left"
+        )
+        self.status_label.pack(anchor="w", pady=(0, 4))
+
+        self.detail_label = ui_foundation.ctk_label(
+            summary, "", size=12, muted=True, justify="left", wraplength=820
         )
         self.detail_label.pack(anchor="w")
 
-        self.warning_label = ttk.Label(
-            card, text="", style="Muted.TLabel", foreground=ui_common.COLOR_WARN,
-            wraplength=760, justify="left",
+        self.warning_label = ui_foundation.ctk_label(
+            summary,
+            "",
+            size=12,
+            color=ui_common.COLOR_WARN,
+            wraplength=820,
+            justify="left",
         )
-        self.warning_label.pack(anchor="w", pady=8)
+        self.warning_label.pack(anchor="w", pady=(6, 8))
 
-        self.sync_row = ttk.Frame(card)
-        self.sync_row.pack(anchor="w", fill=tk.X, pady=(0, 8))
-        self.sync_status_label = ttk.Label(
-            self.sync_row, text="", style="Muted.TLabel", wraplength=520
+        self.sync_row = ctk.CTkFrame(summary, fg_color="transparent", corner_radius=0)
+        self.sync_row.pack(anchor="w", fill=tk.X)
+        self.sync_status_label = ui_foundation.ctk_label(
+            self.sync_row, "", size=11, muted=True, wraplength=480
         )
         self.sync_status_label.pack(side=tk.LEFT, anchor="w")
         self.sync_status_label.bind("<Destroy>", self._cancel_sync_refresh, add="+")
-        ttk.Button(
+        ui_foundation.ctk_quiet_button(
             self.sync_row,
-            text=config.ui("Xung đột đồng bộ", "Sync conflicts"),
-            style="Small.TButton",
-            command=self._open_sync_conflicts,
+            config.ui("Xung đột đồng bộ", "Sync conflicts"),
+            self._open_sync_conflicts,
+            height=30,
+            font_size=11,
         ).pack(side=tk.LEFT, padx=(12, 0))
-        ttk.Button(
+        ui_foundation.ctk_quiet_button(
             self.sync_row,
-            text=config.ui("Xung đột tùy chọn", "Preference conflict"),
-            style="Small.TButton",
-            command=self._open_prefs_conflict,
-        ).pack(side=tk.LEFT, padx=(8, 0))
-        ttk.Button(
+            config.ui("Xung đột tùy chọn", "Preference conflict"),
+            self._open_prefs_conflict,
+            height=30,
+            font_size=11,
+        ).pack(side=tk.LEFT, padx=(6, 0))
+        ui_foundation.ctk_quiet_button(
             self.sync_row,
-            text=config.ui("Nhập guest", "Import guest"),
-            style="Small.TButton",
-            command=self._open_legacy_import,
-        ).pack(side=tk.LEFT, padx=(8, 0))
+            config.ui("Nhập guest", "Import guest"),
+            self._open_legacy_import,
+            height=30,
+            font_size=11,
+        ).pack(side=tk.LEFT, padx=(6, 0))
 
-        self.emergency_button = ttk.Button(
-            backdrop, text="",
-            style="Small.TButton", command=self.emergency_exit_all,
+        self.emergency_button = ui_foundation.ctk_danger_button(
+            shell,
+            "",
+            self.emergency_exit_all,
+            height=34,
+            font_size=12,
         )
-        self.emergency_button.place(relx=1.0, rely=1.0, x=-24, y=-24, anchor="se")
+        self.emergency_button.place(relx=1.0, rely=1.0, x=-24, y=-18, anchor="se")
         self._schedule_sync_refresh(1500)
 
     def _code_for_label(self, label: str):
@@ -441,61 +503,92 @@ class StudyMasterApp:
         self.add_var.set("")
 
     def _build_language_rows(self):
+        ctk = ui_foundation.init_ctk()
         for child in self.lang_list.winfo_children():
             child.destroy()
         self.row_status = {}
         self.row_buttons = {}
         self._refresh_add_box()
-        for code in config.study_codes():
-            row = ttk.Frame(self.lang_list)
-            row.pack(fill=tk.X, pady=3)
-            ttk.Label(row, text=config.language_name(code), width=22).pack(side=tk.LEFT)
+        from adaptive_study import adaptive_unlocked_allowed
 
-            status = ttk.Label(row, text="", style="Muted.TLabel", width=36)
+        show_adaptive = adaptive_unlocked_allowed(self.guard)
+        for code in config.study_codes():
+            row_card = ui_foundation.ctk_card(self.lang_list, corner_radius=14)
+            row_card.pack(fill=tk.X, pady=4)
+            row = ctk.CTkFrame(row_card, fg_color="transparent", corner_radius=0)
+            row.pack(fill=tk.X, padx=16, pady=12)
+
+            name_lbl = ui_foundation.ctk_label(
+                row, config.language_name(code), size=14, weight="bold"
+            )
+            name_lbl.configure(width=150)
+            name_lbl.pack(side=tk.LEFT)
+
+            status = ui_foundation.ctk_label(row, "", size=12, muted=True)
+            status.configure(width=200)
             status.pack(side=tk.LEFT, padx=(8, 12))
             self.row_status[code] = status
 
-            vocab_button = ttk.Button(
-                row, text=config.ui("Từ vựng", "Vocabulary"), style="Small.TButton",
-                command=lambda c=code: self.open_vocab_section(c),
-            )
-            vocab_button.pack(side=tk.LEFT, padx=4)
-            from adaptive_study import adaptive_unlocked_allowed
+            btn_box = ctk.CTkFrame(row, fg_color="transparent", corner_radius=0)
+            btn_box.pack(side=tk.RIGHT)
 
-            if adaptive_unlocked_allowed(self.guard):
-                adaptive_button = ttk.Button(
-                    row,
-                    text=config.ui("Adaptive", "Adaptive"),
-                    style="Small.TButton",
-                    command=lambda c=code: self.open_adaptive_vocab_section(c),
+            if show_adaptive:
+                vocab_button = ui_foundation.ctk_primary_button(
+                    btn_box,
+                    config.ui("Từ vựng", "Vocabulary"),
+                    lambda c=code: self.open_adaptive_vocab_section(c),
+                    height=32,
+                    font_size=12,
+                    width=92,
+                    corner_radius=10,
                 )
-                adaptive_button.pack(side=tk.LEFT, padx=(0, 4))
-                sentence_button = ttk.Button(
-                    row,
-                    text=config.ui("Câu", "Sentence"),
-                    style="Small.TButton",
-                    command=lambda c=code: self.open_sentence_practice_section(c),
+                vocab_button.pack(side=tk.LEFT, padx=(0, 6))
+                sentence_button = ui_foundation.ctk_secondary_button(
+                    btn_box,
+                    config.ui("Câu", "Sentence"),
+                    lambda c=code: self.open_sentence_practice_section(c),
+                    height=32,
+                    font_size=12,
+                    width=64,
+                    corner_radius=10,
                 )
-                sentence_button.pack(side=tk.LEFT, padx=(0, 4))
-            reading_button = ttk.Button(
-                row,
-                text=config.ui("Đọc", "Reading"),
-                style="Small.TButton",
-                width=10,
-                command=lambda c=code: self.open_reading_section(c),
+                sentence_button.pack(side=tk.LEFT, padx=(0, 6))
+            else:
+                vocab_button = ui_foundation.ctk_primary_button(
+                    btn_box,
+                    config.ui("Từ vựng", "Vocabulary"),
+                    lambda c=code: self.open_vocab_section(c),
+                    height=32,
+                    font_size=12,
+                    width=92,
+                    corner_radius=10,
+                )
+                vocab_button.pack(side=tk.LEFT, padx=(0, 6))
+            reading_button = ui_foundation.ctk_quiet_button(
+                btn_box,
+                config.ui("Đọc", "Reading"),
+                lambda c=code: self.open_reading_section(c),
+                height=32,
+                font_size=12,
+                width=66,
             )
-            reading_button.pack(side=tk.LEFT, padx=(0, 4))
-            listening_button = ttk.Button(
-                row,
-                text=config.ui("Nghe", "Listen"),
-                style="Small.TButton",
-                width=10,
-                command=lambda c=code: self.open_listening_section(c),
+            reading_button.pack(side=tk.LEFT, padx=(0, 6))
+            listening_button = ui_foundation.ctk_quiet_button(
+                btn_box,
+                config.ui("Nghe", "Listen"),
+                lambda c=code: self.open_listening_section(c),
+                height=32,
+                font_size=12,
+                width=66,
             )
-            listening_button.pack(side=tk.LEFT, padx=(0, 4))
-            remove_button = ttk.Button(
-                row, text=config.ui("Bỏ", "Remove"), style="Small.TButton",
-                command=lambda c=code: self._remove_language(c),
+            listening_button.pack(side=tk.LEFT, padx=(0, 6))
+            remove_button = ui_foundation.ctk_danger_button(
+                btn_box,
+                config.ui("Bỏ", "Remove"),
+                lambda c=code: self._remove_language(c),
+                height=32,
+                font_size=12,
+                width=52,
             )
             remove_button.pack(side=tk.LEFT)
             self.row_buttons[code] = (vocab_button, reading_button, listening_button)
@@ -616,11 +709,8 @@ class StudyMasterApp:
         self._build_language_rows()
         self._refresh_status()
 
-    def _sync_reading_button(self, button: ttk.Button):
-        if config.activity_enabled("reading"):
-            button.state(["!disabled"])
-        else:
-            button.state(["disabled"])
+    def _sync_reading_button(self, button):
+        ui_foundation.set_widget_enabled(button, bool(config.activity_enabled("reading")))
 
     def _sync_reading_buttons(self):
         for buttons in self.row_buttons.values():
@@ -628,11 +718,8 @@ class StudyMasterApp:
             if reading_button is not None:
                 self._sync_reading_button(reading_button)
 
-    def _sync_listening_button(self, button: ttk.Button):
-        if config.activity_enabled("listening"):
-            button.state(["!disabled"])
-        else:
-            button.state(["disabled"])
+    def _sync_listening_button(self, button):
+        ui_foundation.set_widget_enabled(button, bool(config.activity_enabled("listening")))
 
     def _sync_listening_buttons(self):
         for buttons in self.row_buttons.values():
@@ -758,13 +845,13 @@ class StudyMasterApp:
                 names[activity["id"]] = config.ui(activity["vi"].lower(), activity["en"].lower())
             if not missing:
                 done_count += 1
-                label.config(text=config.ui("xong lần này", "done this launch"))
+                label.configure(text=config.ui("xong lần này", "done this launch"))
             else:
                 shown = [names.get(item, item) for item in missing]
-                label.config(text=config.ui("còn " + " và ".join(shown), "still " + " and ".join(shown)))
+                label.configure(text=config.ui("còn " + " và ".join(shown), "still " + " and ".join(shown)))
 
         target = config.QUIZ_TARGET_CORRECT
-        self.intro_label.config(text=config.ui(
+        self.intro_label.configure(text=config.ui(
             f"Mỗi lần mở máy, mỗi ngôn ngữ trong danh sách cần "
             f"{target} câu từ vựng đúng. Tick thêm phần ở khung "
             "“Phần cần làm” nếu bạn muốn làm thêm trong lần này.",
@@ -787,17 +874,17 @@ class StudyMasterApp:
             self.early_button.pack(anchor="w", pady=(0, 8))
         else:
             self.early_button.pack_forget()
-        self.native_caption.config(text=config.ui("Ngôn ngữ gốc", "Your language"))
-        self.add_caption.config(text=config.ui("Thêm ngôn ngữ", "Add a language"))
-        self.emergency_button.config(text=config.ui("Thoát khẩn cấp", "Emergency exit"))
+        self.native_caption.configure(text=config.ui("Ngôn ngữ gốc", "Your language"))
+        self.add_caption.configure(text=config.ui("Thêm ngôn ngữ", "Add a language"))
+        self.emergency_button.configure(text=config.ui("Thoát khẩn cấp", "Emergency exit"))
 
-        self.status_label.config(
+        self.status_label.configure(
             text=config.ui(
                 f"Đã xong {done_count}/{len(required)} ngôn ngữ trong lần mở máy này.",
                 f"{done_count}/{len(required)} languages done this launch.",
             )
         )
-        self.detail_label.config(
+        self.detail_label.configure(
             text=config.ui(
                 "Thêm tiếng bằng danh sách phía trên. Bỏ một tiếng thì lần này không phải học tiếng đó, và gói từ điển của nó được xóa.",
                 "Add a language from the list above. Removing one skips it this launch and deletes its dictionary.",
@@ -832,7 +919,7 @@ class StudyMasterApp:
                     "không tự viết bài đọc được.",
                     "OPENAI_API_KEY is missing from .env, so the AI cannot grade sentences or write readings.",
                 ))
-        self.warning_label.config(text="\n".join(warnings))
+        self.warning_label.configure(text="\n".join(warnings))
         self._refresh_sync_status()
 
     def _cloud_sync_state(self) -> tuple[str, str]:
@@ -929,7 +1016,11 @@ class StudyMasterApp:
         except Exception:
             extra = ""
         try:
-            label.config(text=f"Cloud Sync: {status}{extra} — {detail}")
+            text = f"Cloud Sync: {status}{extra} — {detail}"
+            if hasattr(label, "configure"):
+                label.configure(text=text)
+            else:
+                label.config(text=text)
         except tk.TclError:
             return
         try:
@@ -1105,14 +1196,10 @@ class StudyMasterApp:
 
         if not adaptive_unlocked_allowed(self.guard):
             self.guard.show_info(
-                config.ui("Adaptive Study khóa", "Adaptive Study locked"),
+                config.ui("Chế độ từ vựng khóa", "Vocabulary mode locked"),
                 config.ui(
-                    "Adaptive Study chỉ mở với LG_ADAPTIVE_STUDY=1, LG_DATA_DIR "
-                    "cô lập, và khi ScreenGuard không khóa phiên. "
-                    "Dùng nút Từ vựng (Legacy Quiz) khi không đủ điều kiện.",
-                    "Adaptive Study only opens with LG_ADAPTIVE_STUDY=1, an "
-                    "isolated LG_DATA_DIR, and when ScreenGuard is not locking "
-                    "the session. Use Vocabulary (Legacy Quiz) otherwise.",
+                    "Phiên đang bị khóa màn hình nên dùng bài kiểm tra gõ từ bắt buộc.",
+                    "This session is screen-locked, so it uses the required typing quiz.",
                 ),
             )
             return
@@ -1133,25 +1220,17 @@ class StudyMasterApp:
             return
         if self._lift_vocab_window_if_same(code):
             return
-        if session.vocabulary_complete():
-            self.guard.show_info(
-                config.ui("Đã hoàn thành", "Already done"),
-                config.ui(
-                    "Từ vựng hôm nay đã xong. Quay lại Home để xem tiến độ, "
-                    "hoặc dùng Legacy Quiz để ôn.",
-                    "Vocabulary for today is already done. Return to Home to "
-                    "check progress, or use Legacy Quiz to review.",
-                ),
-            )
-            return
-
-        planned = int(session.planned_vocab_count or 0)
+        review_only = bool(session.vocabulary_complete())
+        if review_only:
+            planned = min(int(self.store.count() or 0), int(config.QUIZ_TARGET_CORRECT or 0))
+        else:
+            planned = int(session.planned_vocab_count or 0)
         if planned <= 0:
             self.guard.show_info(
                 config.ui("Chưa sẵn sàng", "Not ready"),
                 config.ui(
-                    "Không có từ đủ điều kiện cho Adaptive Study hôm nay.",
-                    "No eligible words for Adaptive Study today.",
+                    "Chưa có từ vựng đủ điều kiện cho phiên học hôm nay.",
+                    "No eligible words for today's vocabulary session.",
                 ),
             )
             return
@@ -1163,6 +1242,7 @@ class StudyMasterApp:
             self.study_bundle,
             planned_count=planned,
             practice=practice,
+            allow_future_fallback=True,
         )
         if not built.ok:
             if practice.store is not None:
@@ -1174,7 +1254,6 @@ class StudyMasterApp:
                 built.required_count, built.selected_count
             )
             self.guard.show_info(title, body)
-            # Required vocabulary stays unresolved — Legacy Quiz remains available.
             return
 
         adaptive_session = built.session
@@ -1192,14 +1271,14 @@ class StudyMasterApp:
 
         bound_progress = self.progress
         bound_attempts = self.attempts
-        bridge = attach_bridge(session, adaptive_session, locked=False)
+        bridge = None if review_only else attach_bridge(session, adaptive_session, locked=False)
         self._suspend_for_activity()
 
         def _still_same_binding() -> bool:
             return identity.still_current(account_generation=self._account_generation)
 
         def _on_completed() -> None:
-            if not _still_same_binding():
+            if review_only or not _still_same_binding():
                 return
             self._deliver_vocab_completed(generation, code)
 
@@ -1225,7 +1304,7 @@ class StudyMasterApp:
                 account_generation_reader=lambda: int(
                     getattr(self, "_account_generation", 0) or 0
                 ),
-                on_completed=_on_completed,
+                on_completed=None if review_only else _on_completed,
                 on_leave=_on_leave,
                 on_sentence_practice=lambda c=code: self._offer_sentence_after_vocab(
                     c, generation
@@ -1616,7 +1695,7 @@ class StudyMasterApp:
 
     def _show_listening_check_status(self):
         try:
-            self.listening_check_label.config(
+            self.listening_check_label.configure(
                 text=config.ui(
                     "Đang kiểm tra giọng đọc Windows…",
                     "Checking Windows speech voices…",
@@ -1627,7 +1706,7 @@ class StudyMasterApp:
 
     def _clear_listening_check_status(self):
         try:
-            self.listening_check_label.config(text="")
+            self.listening_check_label.configure(text="")
         except tk.TclError:
             pass
 

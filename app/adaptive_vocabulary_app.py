@@ -81,11 +81,12 @@ class AdaptiveVocabularyApp:
         self._completion_calls = 0
         self._applied_writes = 0
         self._authoritative_write_failed = False
+        self._last_completed_word = False
         self._card_token = 0
         self.window.title(
             config.ui(
-                "LanguageGuard — Học thích ứng",
-                "LanguageGuard — Adaptive study",
+                "LanguageGuard — Từ vựng",
+                "LanguageGuard — Vocabulary",
             )
         )
         self.guard = ui_common.ScreenGuard(
@@ -112,7 +113,12 @@ class AdaptiveVocabularyApp:
         self._show_current()
 
     def _build(self) -> None:
-        self.container = ttk.Frame(self.window, padding=12)
+        self.container = tk.Frame(
+            self.window,
+            bg=ui_foundation.COLOR_BG,
+            padx=12,
+            pady=12,
+        )
         self.container.pack(fill=tk.BOTH, expand=True)
         self.shell = StudyCardShell(
             self.container,
@@ -164,6 +170,7 @@ class AdaptiveVocabularyApp:
                 self._show_empty()
             return
         self._phase = "answer"
+        self._last_completed_word = False
         self._card_token += 1
         self._mount(card)
         show_hint = card.kind == "independent_recall"
@@ -196,27 +203,20 @@ class AdaptiveVocabularyApp:
         self.shell.swap_exercise(exercise)
 
     def _update_progress(self) -> None:
-        """Independent-recall completions drive the fraction; stage shows the current step."""
+        """Completed words drive the fraction; stage shows the current exercise kind."""
         done = self.session.counters.words_completed
         total = max(self.session.counters.planned, 1)
-        mastered = self.session.counters.independent_mastered
+        shown_done = min(
+            total,
+            done + (1 if self._phase == "feedback" and self._last_completed_word else 0),
+        )
         card = self.session.current_card()
-        label = config.ui(f"Tự nhớ {done}/{total}", f"Recall {done}/{total}")
-        self.shell.set_progress(done, total, label)
+        label = config.ui(f"Từ vựng {shown_done}/{total}", f"Vocabulary {shown_done}/{total}")
+        self.shell.set_progress(shown_done, total, label)
         if card is None:
             self.shell.set_stage("")
             return
-        stage = _stage_label(card.kind)
-        if card.support_level == "independent":
-            stage_line = stage
-        else:
-            stage_line = config.ui(
-                f"{stage} · luyện có hỗ trợ",
-                f"{stage} · assisted practice",
-            )
-        self.shell.set_stage(stage_line)
-        # Mastery count is session exact-IR only; not the header fraction.
-        _ = mastered
+        self.shell.set_stage(_stage_label(card.kind))
 
     def _check(self) -> None:
         if self._phase != "answer" or self._checking:
@@ -255,21 +255,28 @@ class AdaptiveVocabularyApp:
             self._reject_stale_action()
             return
         saved = self._persist_practice(result.practice)
+        has_persistence_context = (
+            self.bridge is not None
+            or self.progress is not None
+            or self.attempts is not None
+        )
         wrote = self._apply_write(result)
-        if result.write is not None and not wrote:
-            # Independent success without an authoritative write must not complete.
+        if result.write is not None and has_persistence_context and not wrote:
+            # Authoritative write failure must not complete the session.
             self._authoritative_write_failed = True
+            self._last_completed_word = False
             self._phase = "feedback"
             self.shell.show_feedback(
                 config.ui(
-                    "Không ghi được câu trả lời tự nhớ. Phiên này chưa hoàn thành.",
-                    "The independent answer could not be saved. This session is not complete.",
+                    "Không ghi được câu trả lời. Phiên này chưa hoàn thành.",
+                    "The answer could not be saved. This session is not complete.",
                 ),
                 "bad",
                 offer_sentence=False,
                 offer_hear=False,
             )
             return
+        self._last_completed_word = bool(result.completed_word)
         self._phase = "feedback"
         self._update_progress()
         tone = result.tone or "bad"
@@ -496,13 +503,13 @@ class AdaptiveVocabularyApp:
         self.shell.set_progress(
             done,
             total,
-            config.ui(f"Tự nhớ {done}/{total}", f"Recall {done}/{total}"),
+            config.ui(f"Từ vựng {done}/{total}", f"Vocabulary {done}/{total}"),
         )
         detail = config.ui(
-            f"Đã tự nhớ {done}/{total} từ.\n"
+            f"Đã hoàn thành {done}/{total} từ.\n"
             f"{deferred} từ để lúc khác — chưa tính hoàn thành.\n"
             "Phiên này chưa hoàn thành mục tiêu hôm nay.",
-            f"Recalled {done}/{total} words.\n"
+            f"Completed {done}/{total} words.\n"
             f"{deferred} word(s) left for later — not counted complete.\n"
             "This session did not finish today's vocabulary target.",
         )
@@ -520,10 +527,8 @@ class AdaptiveVocabularyApp:
         self.shell.set_stage("")
         counters = self.session.counters
         detail = config.ui(
-            f"{counters.words_completed}/{counters.planned} từ đã tự nhớ trong phiên này.\n"
-            f"{counters.independent_mastered} từ trả lời đúng chính xác khi tự nhớ.",
-            f"{counters.words_completed}/{counters.planned} words recalled this session.\n"
-            f"{counters.independent_mastered} answered exactly on your own.",
+            f"Đã hoàn thành {counters.words_completed}/{counters.planned} từ trong phiên này.",
+            f"Completed {counters.words_completed}/{counters.planned} words this session.",
         )
         waiting = _still_waiting(self.bridge)
         if waiting:
@@ -633,10 +638,10 @@ class AdaptiveVocabularyApp:
 def _stage_label(kind: str) -> str:
     labels = {
         "introduction": ("Làm quen", "Introduction"),
-        "multiple_choice": ("Chọn từ", "Choose"),
-        "missing_letters": ("Điền chữ", "Fill the letters"),
-        "guided_typing": ("Gõ từ", "Type the word"),
-        "independent_recall": ("Tự nhớ", "Recall"),
+        "multiple_choice": ("Trắc nghiệm", "Multiple choice"),
+        "missing_letters": ("Điền khuyết", "Fill the letters"),
+        "guided_typing": ("Gõ có gợi ý", "Guided typing"),
+        "independent_recall": ("Gõ từ", "Type the word"),
     }
     pair = labels.get(kind)
     if pair is None:

@@ -7,6 +7,7 @@ from tkinter import ttk
 
 import config
 import ui_common
+import ui_foundation
 from mistake_book import (
     STATUS_HINT,
     STATUS_NEAR,
@@ -65,10 +66,12 @@ class MistakeBookApp:
         self.window.title(
             f"{config.APP_NAME} — " + config.ui("Sổ lỗi", "Mistake Book")
         )
-        ui_common.apply_theme(window)
+        ctk = ui_foundation.init_ctk()
+        ui_foundation.paint_root(window)
         try:
-            self.window.geometry("560x520")
-            self.window.minsize(480, 360)
+            self.window.geometry("600x580")
+            self.window.minsize(480, 400)
+            self.window.configure(bg=ui_foundation.COLOR_BG)
         except tk.TclError:
             pass
 
@@ -76,57 +79,67 @@ class MistakeBookApp:
         self._practice_entries: list = []
         self._info_label = None
 
-        self.root = ttk.Frame(window, padding=20)
-        self.root.pack(fill=tk.BOTH, expand=True)
+        self.root = ui_foundation.ctk_shell(window, padx=22, pady=18)
 
-        header = ttk.Frame(self.root)
+        header = ctk.CTkFrame(self.root, fg_color="transparent", corner_radius=0)
         header.pack(fill=tk.X)
-        ttk.Label(
-            header, text=config.ui("Sổ lỗi", "Mistake Book"), style="Title.TLabel"
+        ui_foundation.ctk_label(
+            header, config.ui("Sổ lỗi", "Mistake Book"), size=22, weight="bold"
         ).pack(side=tk.LEFT)
-        ttk.Button(
+        ui_foundation.ctk_quiet_button(
             header,
-            text=config.ui("Làm mới", "Refresh"),
-            style="Small.TButton",
-            command=self.refresh,
+            config.ui("Làm mới", "Refresh"),
+            self.refresh,
+            height=34,
+            width=92,
         ).pack(side=tk.RIGHT)
 
-        self.meta_label = ttk.Label(self.root, text="", style="Muted.TLabel")
-        self.meta_label.pack(anchor="w", pady=(8, 4))
+        self.meta_label = ui_foundation.ctk_label(self.root, "", size=12, muted=True)
+        self.meta_label.pack(anchor="w", pady=(6, 4))
 
-        self.info_label = ttk.Label(self.root, text="", style="Muted.TLabel", wraplength=480)
+        self.info_label = ui_foundation.ctk_label(
+            self.root, "", size=12, muted=True, wraplength=520
+        )
         self.info_label.pack(anchor="w", pady=(0, 8))
 
-        self.scroll = ui_common.ScrollableFrame(self.root)
+        self.scroll = ui_foundation.ctk_scrollable(self.root)
         self.scroll.pack(fill=tk.BOTH, expand=True)
+        self.scroll_body = self.scroll
 
-        self.empty_label = ttk.Label(
+        self.empty_label = ui_foundation.ctk_label(
             self.root,
-            text="",
-            style="Muted.TLabel",
-            wraplength=480,
+            "",
+            size=12,
+            muted=True,
+            wraplength=500,
             justify="left",
         )
 
-        footer = ttk.Frame(self.root)
+        footer = ctk.CTkFrame(self.root, fg_color="transparent", corner_radius=0)
         footer.pack(fill=tk.X, pady=(12, 0))
-        self.practice_button = ttk.Button(
+        self.practice_button = ui_foundation.ctk_primary_button(
             footer,
-            text=config.ui("Luyện từ lỗi", "Practice mistakes"),
-            command=self._start_practice,
+            config.ui("Luyện từ lỗi", "Practice mistakes"),
+            self._start_practice,
+            height=38,
+            width=140,
         )
         self.practice_button.pack(side=tk.LEFT)
-        ttk.Button(
-            footer, text=config.ui("Đóng", "Close"), command=self.window.destroy
+        ui_foundation.ctk_quiet_button(
+            footer,
+            config.ui("Đóng", "Close"),
+            self.window.destroy,
+            height=38,
+            width=88,
         ).pack(side=tk.RIGHT)
 
         self.refresh()
 
     def refresh(self):
-        for child in self.scroll.body.winfo_children():
+        for child in self.scroll_body.winfo_children():
             child.destroy()
         self.empty_label.pack_forget()
-        self.info_label.config(text="")
+        self.info_label.configure(text="")
 
         from study_data import open_study_data
 
@@ -136,7 +149,7 @@ class MistakeBookApp:
         self._practice_entries = resolve_practice_entries(summaries, store.all())
 
         lang_name = config.language_name(self.language_code)
-        self.meta_label.config(
+        self.meta_label.configure(
             text=config.ui(
                 f"{lang_name} · {len(summaries)} từ cần chú ý",
                 f"{lang_name} · {len(summaries)} words need attention",
@@ -144,8 +157,8 @@ class MistakeBookApp:
         )
 
         if not summaries:
-            self.practice_button.state(["disabled"])
-            self.empty_label.config(
+            ui_foundation.set_widget_enabled(self.practice_button, False)
+            self.empty_label.configure(
                 text=config.ui(
                     "Chưa có từ nào cần chú ý.\n"
                     "Hãy tiếp tục học — những từ khó sẽ xuất hiện ở đây.",
@@ -157,8 +170,8 @@ class MistakeBookApp:
             return
 
         if not self._practice_entries:
-            self.practice_button.state(["disabled"])
-            self.info_label.config(
+            ui_foundation.set_widget_enabled(self.practice_button, False)
+            self.info_label.configure(
                 text=config.ui(
                     "Các từ trong sổ lỗi không còn trong kho từ hiện tại, "
                     "nên chưa luyện được. Hãy thêm lại từ hoặc học tiếp.",
@@ -167,10 +180,10 @@ class MistakeBookApp:
                 )
             )
         else:
-            self.practice_button.state(["!disabled"])
+            ui_foundation.set_widget_enabled(self.practice_button, True)
             skipped = len(summaries) - len(self._practice_entries)
             if skipped > 0:
-                self.info_label.config(
+                self.info_label.configure(
                     text=config.ui(
                         f"{skipped} từ trong lịch sử không còn trong kho — sẽ bỏ qua khi luyện.",
                         f"{skipped} history word(s) missing from vocabulary — skipped in practice.",
@@ -194,8 +207,8 @@ class MistakeBookApp:
         entries = resolve_practice_entries(summaries, store.all())
         self._practice_entries = entries
         if not entries:
-            self.practice_button.state(["disabled"])
-            self.info_label.config(
+            ui_foundation.set_widget_enabled(self.practice_button, False)
+            self.info_label.configure(
                 text=config.ui(
                     "Không có từ nào trong kho để luyện lúc này.",
                     "No vocabulary entries are available to practice right now.",
@@ -231,49 +244,58 @@ class MistakeBookApp:
             pass
 
     def _add_row(self, summary: MistakeSummary):
-        card = ttk.Frame(self.scroll.body, padding=(0, 0, 0, 14))
-        card.pack(fill=tk.X, anchor="w")
+        ctk = ui_foundation.init_ctk()
+        outer = ui_foundation.ctk_card(self.scroll_body, corner_radius=14)
+        outer.pack(fill=tk.X, pady=(0, 10), padx=(0, 6))
+        card = ctk.CTkFrame(outer, fg_color="transparent", corner_radius=0)
+        card.pack(fill=tk.X, padx=16, pady=12)
 
-        ttk.Label(card, text=summary.word, style="H2.TLabel").pack(anchor="w")
+        ui_foundation.ctk_label(card, summary.word, size=15, weight="bold").pack(
+            anchor="w"
+        )
         if summary.prompt:
-            ttk.Label(card, text=summary.prompt, style="Muted.TLabel").pack(anchor="w")
+            ui_foundation.ctk_label(card, summary.prompt, size=12, muted=True).pack(
+                anchor="w", pady=(1, 4)
+            )
 
-        ttk.Label(
+        ui_foundation.ctk_label(
             card,
-            text=config.ui(
+            config.ui(
                 f"Bạn trả lời: {summary.last_user_answer or '—'}",
                 f"Your answer: {summary.last_user_answer or '—'}",
             ),
-            style="Muted.TLabel",
+            size=12,
+            muted=True,
         ).pack(anchor="w")
-        ttk.Label(
+        ui_foundation.ctk_label(
             card,
-            text=config.ui(
+            config.ui(
                 f"Đáp án: {summary.expected_answer or '—'}",
                 f"Expected: {summary.expected_answer or '—'}",
             ),
-            style="Muted.TLabel",
+            size=12,
         ).pack(anchor="w")
 
         key = attention_status(summary.last_verdict, summary.last_hint_used)
         if key == STATUS_WRONG:
-            status_color = ui_common.COLOR_BAD
+            status_color = ui_foundation.COLOR_ERROR_TEXT
+            chip_bg = ui_foundation.COLOR_ERROR_BG
         elif key == STATUS_NEAR:
             status_color = ui_common.COLOR_WARN
+            chip_bg = ui_foundation.COLOR_WARM
         else:
-            status_color = ui_common.COLOR_ACCENT
-        ttk.Label(
+            status_color = ui_foundation.COLOR_TEXT
+            chip_bg = ui_foundation.COLOR_SOFT_GREEN
+        ui_foundation.ctk_badge(
             card,
-            text=config.ui(
+            config.ui(
                 f"Cần chú ý: {summary.attention_count} lần · {status_label(summary)}",
                 f"Needs attention: {summary.attention_count}× · {status_label(summary)}",
             ),
-            foreground=status_color,
-            font=ui_common.FONT_SMALL,
-        ).pack(anchor="w")
+            fg_color=chip_bg,
+            text_color=status_color,
+        ).pack(anchor="w", pady=(8, 2))
         if summary.last_timestamp:
-            ttk.Label(
-                card, text=summary.last_timestamp, style="Muted.TLabel"
-            ).pack(anchor="w")
-
-        ttk.Separator(card, orient="horizontal").pack(fill=tk.X, pady=(10, 0))
+            ui_foundation.ctk_label(
+                card, summary.last_timestamp, size=11, muted=True
+            ).pack(anchor="w", pady=(2, 0))

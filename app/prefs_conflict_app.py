@@ -8,6 +8,7 @@ from tkinter import messagebox, ttk
 
 import config
 import ui_common
+import ui_foundation
 
 
 class PrefsConflictApp:
@@ -17,37 +18,58 @@ class PrefsConflictApp:
         self.window.title(
             config.APP_NAME + " — " + config.ui("Xung đột tùy chọn", "Preference conflict")
         )
-        ui_common.apply_theme(window)
-        root = ttk.Frame(window, padding=12)
-        root.pack(fill=tk.BOTH, expand=True)
-        ttk.Label(
+        ctk = ui_foundation.init_ctk()
+        ui_foundation.paint_root(window)
+        try:
+            self.window.geometry("540x360")
+            self.window.minsize(460, 300)
+            self.window.configure(bg=ui_foundation.COLOR_BG)
+        except tk.TclError:
+            pass
+        root = ui_foundation.ctk_shell(window, padx=20, pady=18)
+        ui_foundation.ctk_label(
+            root, config.ui("Xung đột tùy chọn", "Preference conflict"), size=20, weight="bold"
+        ).pack(anchor="w", pady=(0, 6))
+        ui_foundation.ctk_label(
             root,
-            text=config.ui(
+            config.ui(
                 "Thiết bị khác đã đổi tùy chọn học. Chọn giữ bản cục bộ hoặc bản máy chủ. "
                 "Không ghi đè tự động.",
                 "Another device changed learning preferences. Choose Keep local or Keep server. "
                 "Nothing is overwritten automatically.",
             ),
+            size=12,
+            muted=True,
             wraplength=480,
-            style="Muted.TLabel",
-        ).pack(anchor="w", pady=(0, 8))
-        self.local_label = ttk.Label(root, text="", wraplength=480)
+        ).pack(anchor="w", pady=(0, 12))
+        card = ui_foundation.ctk_card(root, corner_radius=14)
+        card.pack(fill=tk.BOTH, expand=True)
+        inner = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+        inner.pack(fill=tk.BOTH, expand=True, padx=16, pady=14)
+        self.local_label = ui_foundation.ctk_label(inner, "", size=12, wraplength=460)
         self.local_label.pack(anchor="w")
-        self.remote_label = ttk.Label(root, text="", wraplength=480)
-        self.remote_label.pack(anchor="w", pady=(4, 12))
+        self.remote_label = ui_foundation.ctk_label(
+            inner, "", size=12, muted=True, wraplength=460
+        )
+        self.remote_label.pack(anchor="w", pady=(8, 0))
         self._shown_account_key = None
-        buttons = ttk.Frame(root)
-        buttons.pack(anchor="e")
-        ttk.Button(
+        buttons = ctk.CTkFrame(root, fg_color="transparent", corner_radius=0)
+        buttons.pack(fill=tk.X, pady=(14, 0))
+        ui_foundation.ctk_secondary_button(
             buttons,
-            text=config.ui("Giữ máy chủ", "Keep server"),
-            command=lambda: self._resolve("server"),
-        ).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Button(
+            config.ui("Giữ cục bộ", "Keep local"),
+            lambda: self._resolve("local"),
+            height=36,
+            width=120,
+            corner_radius=10,
+        ).pack(side=tk.RIGHT)
+        ui_foundation.ctk_primary_button(
             buttons,
-            text=config.ui("Giữ cục bộ", "Keep local"),
-            command=lambda: self._resolve("local"),
-        ).pack(side=tk.LEFT)
+            config.ui("Giữ máy chủ", "Keep server"),
+            lambda: self._resolve("server"),
+            height=36,
+            width=128,
+        ).pack(side=tk.RIGHT, padx=(0, 8))
         self.refresh()
 
     def refresh(self):
@@ -55,7 +77,8 @@ class PrefsConflictApp:
 
         self._shown_account_key = _account_key()
         if not is_signed_in():
-            self.local_label.config(text=config.ui("Cần đăng nhập.", "Sign in required."))
+            self.local_label.configure(text=config.ui("Cần đăng nhập.", "Sign in required."))
+            self.remote_label.configure(text="")
             return
         store = active_account_store()
         if store is None:
@@ -67,11 +90,11 @@ class PrefsConflictApp:
             if k in prefs
         }
         remote = prefs.get("_prefs_conflict_remote_values") or {}
-        self.local_label.config(
+        self.local_label.configure(
             text=config.ui("Cục bộ: ", "Local: ")
             + json.dumps(local, ensure_ascii=False)
         )
-        self.remote_label.config(
+        self.remote_label.configure(
             text=config.ui("Máy chủ: ", "Server: ")
             + json.dumps(remote, ensure_ascii=False)
         )

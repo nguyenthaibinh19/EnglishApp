@@ -136,8 +136,12 @@ class VocabQuizApp:
     # ============================================================
 
     def _build_ui(self):
-        self.container = ttk.Frame(self.window, padding=12)
-        self.container.pack(fill=tk.BOTH, expand=True)
+        ctk = ui_foundation.init_ctk()
+        ui_foundation.paint_root(self.window)
+        self.container = ctk.CTkFrame(
+            self.window, fg_color=ui_foundation.COLOR_BG, corner_radius=0
+        )
+        self.container.pack(fill=tk.BOTH, expand=True, padx=12, pady=12)
 
         if self.manage_only:
             self.quiz_view = None
@@ -153,7 +157,7 @@ class VocabQuizApp:
         # Ô nhập bị khóa lúc đang hiện đáp án, nên Enter phải bắt ở cấp cửa sổ.
         self.window.bind("<Return>", self._on_window_return)
 
-    def _show(self, view: ttk.Frame):
+    def _show(self, view):
         for other in (self.quiz_view, self.practice_view, self.manager_view):
             if other is not None and other is not view:
                 other.pack_forget()
@@ -161,8 +165,11 @@ class VocabQuizApp:
 
     # ---------- Khung làm bài ----------
 
-    def _build_quiz_view(self) -> ttk.Frame:
-        view = ttk.Frame(self.container)
+    def _build_quiz_view(self):
+        ctk = ui_foundation.init_ctk()
+        view = ctk.CTkFrame(
+            self.container, fg_color=ui_foundation.COLOR_BG, corner_radius=0
+        )
         language = config.language_name(self.language_code or config.active_code())
         self.shell = StudyCardShell(
             view,
