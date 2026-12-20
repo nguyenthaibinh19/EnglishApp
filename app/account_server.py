@@ -13,7 +13,11 @@ Tạo tài khoản (tạm thời chỉ dev tạo, chưa có đăng ký):
 import json
 import getpass
 import os
+import re
 import sys
+import threading
+import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import account_store
@@ -21,11 +25,95 @@ import ai_teacher
 import config
 import languages
 import sync_http
+from ai.base import sanitize_lemmatize_ai_payload
 
 # 0.0.0.0 khi chạy trên máy dev. Trên VPS, systemd đặt 127.0.0.1 để chỉ Caddy được vào.
 HOST = (os.getenv("ACCOUNT_BIND") or "0.0.0.0").strip() or "0.0.0.0"
 PORT = int(os.getenv("ACCOUNT_PORT") or "8765")
 _MAX_BODY = 80_000
+
+
+class _LemmatizeUsageGuard:
+    """In-process per-account sliding-window & concurrency guard for /api/lemmatize.
+
+    Note: Protects one running server process against rapid popup bursts and
+    concurrent floods. Persistent cross-restart quotas and global spend caps
+    still require deployment-level controls before VPS rollout.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_per_window: int = 30,
+        window_seconds: float = 60.0,
+        max_concurrent_per_user: int = 2,
+        max_concurrent_global: int = 8,
+    ):
+        self.max_per_window = max(1, int(max_per_window))
+        self.window_seconds = max(1.0, float(window_seconds))
+        self.max_concurrent_per_user = max(1, int(max_concurrent_per_user))
+        self.max_concurrent_global = max(1, int(max_concurrent_global))
+        self._lock = threading.Lock()
+        self._timestamps: dict[int, deque[float]] = {}
+        self._inflight_user: dict[int, int] = {}
+        self._inflight_global: int = 0
+
+    def try_acquire(self, user_id: int, *, now: float = None) -> tuple[bool, str]:
+        ts = time.monotonic() if now is None else float(now)
+        uid = int(user_id)
+        with self._lock:
+            if self._inflight_global >= self.max_concurrent_global:
+                return False, "Hệ thống đang bận, hãy thử lại sau."
+            if self._inflight_user.get(uid, 0) >= self.max_concurrent_per_user:
+                return False, "Đang có yêu cầu chuẩn hóa từ khác đang xử lý."
+            bucket = self._timestamps.setdefault(uid, deque())
+            cutoff = ts - self.window_seconds
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if len(bucket) >= self.max_per_window:
+                return False, "Bạn gửi yêu cầu quá nhanh. Hãy thử lại sau ít phút."
+            bucket.append(ts)
+            self._inflight_user[uid] = self._inflight_user.get(uid, 0) + 1
+            self._inflight_global += 1
+            return True, ""
+
+    def release(self, user_id: int) -> None:
+        uid = int(user_id)
+        with self._lock:
+            current = self._inflight_user.get(uid, 0)
+            if current <= 1:
+                self._inflight_user.pop(uid, None)
+            else:
+                self._inflight_user[uid] = current - 1
+            if self._inflight_global > 0:
+                self._inflight_global -= 1
+
+    def reset(self) -> None:
+        with self._lock:
+            self._timestamps.clear()
+            self._inflight_user.clear()
+            self._inflight_global = 0
+
+
+def _env_pos_int(name: str, default: int) -> int:
+    try:
+        val = int((os.getenv(name) or "").strip() or default)
+        return val if val > 0 else default
+    except ValueError:
+        return default
+
+
+_LEMMATIZE_GUARD = _LemmatizeUsageGuard(
+    max_per_window=_env_pos_int("LEMMATIZE_RATE_LIMIT_PER_MIN", 30),
+    window_seconds=60.0,
+    max_concurrent_per_user=_env_pos_int("LEMMATIZE_MAX_CONCURRENT_PER_USER", 2),
+    max_concurrent_global=_env_pos_int("LEMMATIZE_MAX_CONCURRENT_GLOBAL", 8),
+)
+
+
+def _reset_lemmatize_guard() -> None:
+    """Test helper to clear in-process /api/lemmatize rate/concurrency state."""
+    _LEMMATIZE_GUARD.reset()
 
 
 def _bearer(header: str) -> str:
@@ -122,6 +210,24 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/enrich":
                 self._send(200, _enrich(payload))
+                return
+            if self.path == "/api/lemmatize":
+                uid = int(user["id"])
+                allowed, reason = _LEMMATIZE_GUARD.try_acquire(uid)
+                if not allowed:
+                    self._send(429, {"error": reason})
+                    return
+                try:
+                    self._send(200, _lemmatize(payload))
+                except ValueError as error:
+                    self._send(400, {"error": str(error)})
+                except Exception as error:
+                    sys.stderr.write(
+                        "[lemmatize] contextual lookup failed: %s\n" % type(error).__name__
+                    )
+                    self._send(400, {"error": "Không chuẩn hóa được từ lúc này."})
+                finally:
+                    _LEMMATIZE_GUARD.release(uid)
                 return
             self._send(404, {"error": "Không có chức năng này."})
         except (ValueError, ai_teacher.AITeacherError) as error:
@@ -259,6 +365,58 @@ def _enrich(payload: dict) -> dict:
         profile=_profile(payload),
         native_label=_native_label(payload),
     )
+
+
+def _lemmatize(payload: dict) -> dict:
+    """AI contextual lemmatization — strictly validated; no fallback language; no vocab write."""
+    raw_word = payload.get("word")
+    if not isinstance(raw_word, str) or not raw_word.strip():
+        raise ValueError("Cần có từ để chuẩn hóa.")
+    if "\n" in raw_word or "\r" in raw_word:
+        raise ValueError("Từ không hợp lệ.")
+    word = " ".join(raw_word.strip().split())
+    if len(word) > 120 or not re.search(r"[^\W\d_]", word, re.UNICODE):
+        raise ValueError("Từ không hợp lệ.")
+
+    raw_sentence = payload.get("sentence", "")
+    if raw_sentence is None:
+        raw_sentence = ""
+    if not isinstance(raw_sentence, str):
+        raise ValueError("Câu ngữ cảnh không hợp lệ.")
+    if len(raw_sentence) > 1200:
+        raise ValueError("Câu ngữ cảnh quá dài.")
+    sentence = " ".join(raw_sentence.strip().split())[:600]
+
+    # Strict study-language check — NEVER use _profile()/languages.get() fallback here.
+    raw_lang = payload.get("language")
+    if not isinstance(raw_lang, str):
+        raise ValueError("Ngôn ngữ không được hỗ trợ.")
+    code = raw_lang.strip().lower()
+    if not code or not languages.is_supported_language(code):
+        raise ValueError("Ngôn ngữ không được hỗ trợ.")
+    study = languages.get_language(code)
+    if study is None:
+        raise ValueError("Ngôn ngữ không được hỗ trợ.")
+    profile = study.as_profile(include_code=True)
+
+    # Strict native-language check (only vi | en supported).
+    raw_native = payload.get("native")
+    if not isinstance(raw_native, str):
+        raise ValueError("Ngôn ngữ gốc không hợp lệ.")
+    native = raw_native.strip().lower()
+    if native not in ("vi", "en"):
+        raise ValueError("Ngôn ngữ gốc không hợp lệ.")
+    native_label = "English" if native == "en" else "Tiếng Việt"
+
+    raw_result = ai_teacher.lemmatize_word(
+        word,
+        sentence=sentence,
+        profile=profile,
+        native_label=native_label,
+    )
+    # Re-validate provider payload so malformed AI output never reaches the client.
+    validated = sanitize_lemmatize_ai_payload(raw_result)
+    return validated.as_dict()
 
 
 def serve():

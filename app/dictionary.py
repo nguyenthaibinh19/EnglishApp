@@ -89,7 +89,253 @@ def lookup_keys(word: str, source: str) -> list:
         for suffix in _SUFFIXES.get(source, ()):
             if form.endswith(suffix) and len(form) - len(suffix) >= 3:
                 add(form[: -len(suffix)])
+    try:
+        import lemmatizer
+
+        for cand in lemmatizer.lemma_lookup_keys(base, source):
+            add(cand)
+    except Exception:
+        pass
     return forms
+
+
+def has_headword(word: str, source: str) -> bool:
+    """Fast offline check whether ``word`` exists as a headword in local dict packs.
+
+    Never makes network requests. Checks the downloaded WikDict SQLite
+    (``{source}-en.sqlite3``) and cached ``{source}-vi.sqlite`` when present.
+    Checks exact stripped casing first (preserving German noun headwords like
+    ``Gebiet``) and falls back to normalized lowercase using indexed ``=`` lookups.
+    """
+    raw = str(word or "").strip()
+    key = normalize(raw)
+    if len(key) < 2 or not source:
+        return False
+    probe_keys = [raw, key] if raw and raw != key else [key]
+    en_path = pack_path(source, "en")
+    if os.path.isfile(en_path):
+        connection = None
+        try:
+            connection = sqlite3.connect(en_path)
+            for probe in probe_keys:
+                row = connection.execute(
+                    "SELECT 1 FROM simple_translation WHERE written_rep = ? LIMIT 1",
+                    (probe,),
+                ).fetchone()
+                if row is not None:
+                    return True
+        except sqlite3.Error:
+            pass
+        finally:
+            if connection is not None:
+                connection.close()
+    vi_path = pack_path(source, "vi")
+    if os.path.isfile(vi_path):
+        connection = None
+        try:
+            connection = sqlite3.connect(vi_path)
+            for probe in probe_keys:
+                row = connection.execute(
+                    "SELECT 1 FROM gloss WHERE word = ? LIMIT 1",
+                    (probe,),
+                ).fetchone()
+                if row is not None:
+                    return True
+        except sqlite3.Error:
+            pass
+        finally:
+            if connection is not None:
+                connection.close()
+    return False
+
+
+def _direct_lookup_keys(word: str, source: str, *, extra_keys: list = None) -> list:
+    """Direct headword lookup keys without speculative suffix stripping."""
+    lang = languages.resolve_language(source)
+    articles = lang.articles or ()
+    elisions = lang.elisions or ()
+    keys: list[str] = []
+
+    def add_exact(value: str):
+        v = str(value or "").strip()
+        if len(normalize(v)) < 2 or normalize(v) in articles:
+            return
+        if v not in keys:
+            keys.append(v)
+
+    def add_norm(value: str):
+        nv = normalize(value)
+        if len(nv) < 2 or nv in articles:
+            return
+        if nv not in keys:
+            keys.append(nv)
+        folded = fold_accents(nv)
+        if folded not in keys:
+            keys.append(folded)
+
+    for k in extra_keys or []:
+        add_exact(k)
+        add_norm(k)
+    raw = str(word or "").strip()
+    add_exact(raw)
+    base = normalize(raw)
+    add_norm(base)
+    add_norm(without_article(base, articles))
+    add_norm(without_elision(base, elisions))
+    add_norm(without_elision(without_article(base, articles), elisions))
+    return keys
+
+
+def lookup_wikdict_with_headword(
+    path: str, word: str, source: str, *, extra_keys: list = None
+) -> tuple[str, list]:
+    """Return ``(matched_headword, glosses)`` conservatively from WikDict SQLite.
+
+    Preserves F1 conservative semantics:
+    1. Checks direct/article-stripped headword keys first (no suffix guessing).
+    2. Only if no direct hit exists, consults ``lemmatizer.resolve_lemma`` with
+       this SQLite DB as the headword oracle. Ambiguous multi-candidate words
+       (e.g. Dutch ``paarden`` when both ``paard`` and ``paren`` exist) retain
+       the surface form and return ``("", [])`` instead of arbitrarily picking
+       one candidate.
+    """
+    if not path or not os.path.isfile(path):
+        return "", []
+    direct_keys = _direct_lookup_keys(word, source, extra_keys=extra_keys)
+    if not direct_keys:
+        return "", []
+    try:
+        connection = sqlite3.connect(path)
+    except sqlite3.Error as error:
+        raise DictionaryError(_msg(f"Không mở được từ điển: {error}", f"Couldn't open the dictionary: {error}")) from error
+    try:
+        def _query_key(key: str) -> list:
+            rows = connection.execute(
+                "SELECT trans_list FROM simple_translation WHERE written_rep = ? "
+                "ORDER BY max_score DESC LIMIT 4",
+                (key,),
+            ).fetchall()
+            glosses = []
+            for (trans_list,) in rows:
+                for gloss in split_glosses(trans_list):
+                    if gloss not in glosses:
+                        glosses.append(gloss)
+            return glosses[:6]
+
+        for key in direct_keys:
+            glosses = _query_key(key)
+            if glosses:
+                return key, glosses
+
+        # Conservative morphological/irregular fallback via lemmatizer oracle.
+        try:
+            import lemmatizer
+
+            def _db_has_headword(cand: str, _lang: str) -> bool:
+                raw_c = str(cand or "").strip()
+                norm_c = normalize(raw_c)
+                probes = [raw_c, norm_c] if raw_c and raw_c != norm_c else [norm_c]
+                for p in probes:
+                    if p and connection.execute(
+                        "SELECT 1 FROM simple_translation WHERE written_rep = ? LIMIT 1",
+                        (p,),
+                    ).fetchone() is not None:
+                        return True
+                return False
+
+            resolved = lemmatizer.resolve_lemma(
+                word, source, headword_exists=_db_has_headword
+            )
+            if resolved.changed and resolved.lemma:
+                for key in _direct_lookup_keys(resolved.lemma, source):
+                    glosses = _query_key(key)
+                    if glosses:
+                        return key, glosses
+        except Exception:
+            pass
+    except sqlite3.Error as error:
+        raise DictionaryError(_msg(f"Không tra được từ điển: {error}", f"Couldn't look up the dictionary: {error}")) from error
+    finally:
+        connection.close()
+    return "", []
+
+
+def lookup_with_headword(
+    word: str, source: str, native: str, *, extra_keys: list = None
+) -> tuple[str, list]:
+    """Conservative ``lookup()`` returning ``(matched_headword, glosses)``."""
+    if not word or source == native:
+        return "", []
+    if native == "en":
+        path = pack_path(source, "en")
+        if not os.path.isfile(path):
+            raise DictionaryError(_msg(
+                "Chưa tải từ điển tiếng Anh cho ngôn ngữ này.",
+                "The English dictionary for this language is not downloaded yet.",
+            ))
+        return lookup_wikdict_with_headword(path, word, source, extra_keys=extra_keys)
+    if native != "vi":
+        return "", []
+    direct_keys = _direct_lookup_keys(word, source, extra_keys=extra_keys)
+    if not direct_keys:
+        return "", []
+    path = pack_path(source, "vi")
+    if os.path.isfile(path):
+        connection = None
+        try:
+            connection = sqlite3.connect(path)
+            connection.execute("CREATE TABLE IF NOT EXISTS gloss(word TEXT PRIMARY KEY, gloss TEXT)")
+
+            def _query_vi(key: str) -> list:
+                row = connection.execute(
+                    "SELECT gloss FROM gloss WHERE word = ?", (key,)
+                ).fetchone()
+                return split_glosses(row[0])[:6] if row and row[0] else []
+
+            for key in direct_keys:
+                glosses = _query_vi(key)
+                if glosses:
+                    return key, glosses
+
+            try:
+                import lemmatizer
+
+                def _vi_has_headword(cand: str, _lang: str) -> bool:
+                    raw_c = str(cand or "").strip()
+                    norm_c = normalize(raw_c)
+                    probes = [raw_c, norm_c] if raw_c and raw_c != norm_c else [norm_c]
+                    for p in probes:
+                        if p and connection.execute(
+                            "SELECT 1 FROM gloss WHERE word = ? LIMIT 1",
+                            (p,),
+                        ).fetchone() is not None:
+                            return True
+                    return False
+
+                resolved = lemmatizer.resolve_lemma(
+                    word, source, headword_exists=_vi_has_headword
+                )
+                if resolved.changed and resolved.lemma:
+                    for key in _direct_lookup_keys(resolved.lemma, source):
+                        glosses = _query_vi(key)
+                        if glosses:
+                            return key, glosses
+            except Exception:
+                pass
+        except sqlite3.Error as error:
+            raise DictionaryError(_msg(
+                f"Không đọc được từ điển đã lưu: {error}",
+                f"Couldn't read the saved dictionary: {error}",
+            )) from error
+        finally:
+            if connection is not None:
+                connection.close()
+    cloud_key = normalize(direct_keys[0])
+    glosses = _cloud_glosses(cloud_key, source, "vi")
+    if glosses:
+        _store_cache(source, cloud_key, glosses)
+        return cloud_key, glosses
+    return "", []
 
 
 def split_glosses(text: str) -> list:

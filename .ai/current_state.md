@@ -38,7 +38,13 @@
   - Test evidence on accepted implementation `c7eb6a7e2baf`: focused 13-suite run `197 passed / 3 skipped / 1 host-locale native=vi baseline failure` (`tests/test_locked_adaptive_safety.py` 14/14 PASS); combined full regression (`1,264` total): `test_health_monitor.py` standalone `58 passed / 5 skipped / 0 failed` + remaining suite `1,168 passed / 21 skipped / 12 baseline/env failed / 0 errors` = `1,226 passed / 26 skipped / 12 failed / 0 errors` (zero introduced regressions). Independent Codex QA was not run prior to Owner-authorized `v1.6.0` release.
   - **Public release `v1.6.0`:** Built from `main` (`channel=production`, `version=1.6.0`, `bundled_secrets.json` containing only `account_server_url=https://langstudyguard.com`), installed locally to `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe` (preserving `langstudyguard.v1.5.0.exe.bak` untouched), and published on GitHub Releases as `v1.6.0` (`langstudyguard.zip`).
 - **Owner Memory sync:** run `sync-brain.cmd` / `brain sync --project-id english-app` against verified `origin/main` after `v1.6.0` release push. Layer 4 finding `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` remains tracked separately.
-- **Next planned feature (Owner-approved 2026-12-20):** **Reading Word Saving — Hybrid Contextual Lemmatization & Citation Form** (see [roadmap.md](roadmap.md)).
+- **Active feature PR branch (`feat/reading-lemmatization`, PR [#48](https://github.com/nguyenthaibinh19/EnglishApp/pull/48), branched from `main` @ `b5ff10f0f443`):**
+  - **Reading Word Saving — Hybrid Contextual Lemmatization & Final Contract Closure (F1–F6 + B1–B3 + C1–C2)** (`385292eb441f`, closing baseline `b611f098af7b` — **`DEVELOPER-TESTED` / `PENDING TECH LEAD REVIEW`**):
+    - C1: Explicit `AI refine` preserves manually entered meanings (both same-lemma and changed-lemma proposals stage behind explicit `Dùng gợi ý AI` / `Apply AI` acceptance and invalidate on subsequent edits; seamless AI replacement preserved when no manual meaning exists).
+    - C2: `AIService.lemmatize_word` treats `auth_context.use_account_proxy=True` as authoritative — conflicting routing arguments (`profile` or `use_account_proxy=False`) fail closed with `AIError` and never invoke the direct provider; legitimate server-side and explicit non-account calls remain preserved.
+    - F1–F6 + B1–B3 preserved: conservative offline lemmatization & `dictionary.lookup_with_headword`, word/meaning provenance, empty-word rejection, worker-owned `finally` inflight cleanup, account-bound `LemmatizeAuthContext` + `account_auth_epoch()` + `account_generation`, article-aware duplicates, strict AI/HTTP validation (`max_tokens=160`, `429`), ScreenGuard-safe overlay.
+  - Test evidence (`385292eb441f`): `tests/test_reading_lemmatization.py` **`173 passed / 0 skipped / 0 failed`**; focused + 17 adjacent suites (Reading, Dictionary, AI, Vocab, Account, Env Isolation, ScreenGuard) **`347 passed / 0 skipped / 0 failed`**. Historical `2a48918b7d8d` combined full run: `1,378 passed / 26 skipped / 11 failed / 14 errors` (`10` pre-existing host/baseline failures + transient/dual-Tk single-process artifacts).
+  - VPS deployment prerequisites (NOT YET DEPLOYED): `/api/lemmatize` is not deployed to live `langstudyguard.com`; before production VPS rollout, add persistent/cross-restart rate limits & quotas, global OpenAI spending safeguards, Caddy edge protection, and timeouts.
 - **Coordination:** [ACTIVE_HANDOFF.md](agent_playbook/ACTIVE_HANDOFF.md).
 
 ## Applicable restrictions
@@ -51,8 +57,8 @@
 
 ## Next authorized action
 
-1. Begin next Owner-approved feature branch from `main`: **Reading Word Saving — Hybrid Contextual Lemmatization & Citation Form**.
-2. Track remaining open gates separately as Owner prioritizes: Gate 3 rollback-reader closure (`APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED`), 7 R4 Windows symlink/handle cases, optional independent Codex QA, and Brain Layer 4 freshness (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`).
+1. Await ChatGPT Tech Lead review of PR [#48](https://github.com/nguyenthaibinh19/EnglishApp/pull/48) (`feat/reading-lemmatization`, C1–C2 final contract closure at `385292eb441f`).
+2. Track remaining open gates separately as Owner prioritizes: Gate 3 rollback-reader closure (`APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED`), 7 R4 Windows symlink/handle cases, optional independent Codex QA, VPS deployment prerequisites for `/api/lemmatize`, and Brain Layer 4 freshness (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`).
 
 ## Pointers (WARM)
 

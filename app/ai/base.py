@@ -183,6 +183,137 @@ def sanitize_enrichment_ai_payload(data: Any) -> VocabularyEnrichmentAIResult:
     )
 
 
+_MAX_LEMMA_LEN = 80
+_MAX_LEMMA_MEANING_LEN = 160
+_MAX_LEMMA_NOTE_LEN = 120
+_LEMMA_POS = _ENRICHMENT_POS | frozenset(
+    {"pronoun", "preposition", "conjunction", "interjection", "article"}
+)
+
+
+@dataclass(frozen=True)
+class LemmatizeAuthContext:
+    """Initiating authentication context bound to one contextual lemmatization request.
+
+    ``token`` is excluded from ``repr`` so credentials never leak into logs or
+    diagnostics. Account-proxied requests must revalidate this context before
+    dispatch and must never substitute another account's token or fall back to
+    a direct desktop AI provider.
+    """
+
+    use_account_proxy: bool
+    user_id: int = 0
+    token: str = field(default="", repr=False)
+    auth_epoch: int = 0
+    account_generation: int = 0
+
+    def token_fingerprint(self) -> str:
+        """Non-reversible short digest for cache-key scoping (never raw token)."""
+        import hashlib
+
+        if not self.token:
+            return ""
+        return hashlib.sha256(self.token.encode("utf-8")).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class LemmatizeWordRequest:
+    """Request contextual base/citation form for one clicked word in a sentence."""
+
+    word: str
+    sentence: str = ""
+    study_language: object = None
+    native_label: str = ""
+
+
+@dataclass(frozen=True)
+class LemmatizeWordResult:
+    """Validated contextual lemmatization suggestion. Never mutates vocab storage."""
+
+    lemma: str
+    meaning: str = ""
+    part_of_speech: str = ""
+    note: str = ""
+
+    def as_dict(self) -> dict:
+        return {
+            "lemma": self.lemma,
+            "meaning": self.meaning,
+            "part_of_speech": self.part_of_speech,
+            "note": self.note,
+        }
+
+
+def sanitize_lemmatize_ai_payload(
+    data: object, *, fallback_word: str = ""
+) -> LemmatizeWordResult:
+    """Strictly validate untrusted AI/HTTP lemmatization payload.
+
+    Rejects non-object payloads, missing or non-string lemmas, malformed
+    multiline/punct-only lemmas, and non-string metadata fields by raising
+    ``AIError``. Never substitutes ``fallback_word`` for an invalid AI lemma
+    (preventing corrupted metadata from being combined with another word).
+    """
+    import re
+
+    _ = fallback_word
+    if not isinstance(data, dict):
+        raise AIError("Kết quả chuẩn hóa từ của AI không hợp lệ.")
+
+    if "lemma" in data:
+        raw_lemma = data.get("lemma")
+    else:
+        raw_lemma = data.get("citation_form")
+    if not isinstance(raw_lemma, str):
+        raise AIError("AI không trả về dạng chuẩn hợp lệ.")
+    stripped = raw_lemma.strip()
+    if not stripped or "\n" in stripped or "\r" in stripped:
+        raise AIError("AI không trả về dạng chuẩn hợp lệ.")
+    lemma = " ".join(stripped.split())
+    if (
+        len(lemma) > _MAX_LEMMA_LEN
+        or len(lemma.split()) > 4
+        or not re.search(r"[^\W\d_]", lemma, re.UNICODE)
+    ):
+        raise AIError("AI không trả về dạng chuẩn hợp lệ.")
+
+    if "meaning" in data:
+        raw_meaning = data.get("meaning")
+    else:
+        raw_meaning = data.get("meaning_hint")
+    if raw_meaning is not None and not isinstance(raw_meaning, str):
+        raise AIError("AI trả về nghĩa không hợp lệ.")
+    meaning = ""
+    if isinstance(raw_meaning, str):
+        meaning = " ".join(raw_meaning.strip().split())[:_MAX_LEMMA_MEANING_LEN]
+
+    if "part_of_speech" in data:
+        raw_pos = data.get("part_of_speech")
+    else:
+        raw_pos = data.get("pos")
+    if raw_pos is not None and not isinstance(raw_pos, str):
+        raise AIError("AI trả về loại từ không hợp lệ.")
+    pos = ""
+    if isinstance(raw_pos, str):
+        cand_pos = raw_pos.strip().lower()
+        if cand_pos in _LEMMA_POS:
+            pos = cand_pos
+
+    raw_note = data.get("note")
+    if raw_note is not None and not isinstance(raw_note, str):
+        raise AIError("AI trả về ghi chú không hợp lệ.")
+    note = ""
+    if isinstance(raw_note, str):
+        note = " ".join(raw_note.strip().split())[:_MAX_LEMMA_NOTE_LEN]
+
+    return LemmatizeWordResult(
+        lemma=lemma,
+        meaning=meaning,
+        part_of_speech=pos,
+        note=note,
+    )
+
+
 class AIProvider(ABC):
     """Capability interface for StudyGuard — not a generic chat API."""
 
@@ -206,3 +337,7 @@ class AIProvider(ABC):
     ) -> VocabularyEnrichmentAIResult:
         """Propose POS / forms / examples only. Never mutates vocabulary storage."""
         raise NotImplementedError
+
+    def lemmatize_word(self, request: LemmatizeWordRequest) -> LemmatizeWordResult:
+        """Propose contextual citation form / meaning. Optional capability."""
+        raise NotImplementedError("This AI provider does not support contextual lemmatization.")

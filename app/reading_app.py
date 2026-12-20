@@ -4,20 +4,43 @@ Bài đọc được AI viết mới dựa trên chính những từ bạn vừa
 nên phần đọc luôn bám sát phần từ vựng.
 """
 
+from collections import OrderedDict
+from dataclasses import dataclass
+import inspect
 import re
+import threading
 import tkinter as tk
 from tkinter import ttk
 
 import account_client
+import ai_teacher
 import config
 import dictionary
+import lemmatizer
 import reading_source
 import ui_common
 import ui_foundation
+from ai.base import LemmatizeAuthContext
 from progress import Progress
 from reading_schema import count_questions
-from text_utils import sentence_around, strip_tags, without_article
+from text_utils import entry_word, normalize, sentence_around, strip_tags, without_article
 from vocab_store import VocabStore
+
+_AI_LEMMA_CACHE_MAX = 128
+
+
+@dataclass(frozen=True)
+class _PopupRequestSnapshot:
+    """Immutable popup state snapshot bound to each asynchronous lookup/AI callback."""
+
+    rev: int
+    word_rev: int
+    requested_word: str
+    requested_norm: str
+    source: str
+    native: str
+    scope: tuple
+    auth_context: LemmatizeAuthContext
 
 
 class ReadingApp:
@@ -33,6 +56,7 @@ class ReadingApp:
         on_skip=None,
         required=True,
         locked=True,
+        account_generation_reader=None,
     ):
         self.window = window
         self.window.title(f"{config.APP_NAME} — {config.ui('Đọc', 'Reading')}")
@@ -49,6 +73,7 @@ class ReadingApp:
         self.on_failed = on_failed
         self.on_skip = on_skip
         self.required = required
+        self.account_generation_reader = account_generation_reader
 
         self.completed = False
         self.load_failed = False
@@ -58,6 +83,11 @@ class ReadingApp:
         self._loading = False
         self._bank = None
         self._bank_suspended = False
+        self._word_popup = None
+        self._emergency_btn = None
+        self._ai_lemma_lock = threading.Lock()
+        self._ai_lemma_cache = OrderedDict()
+        self._ai_lemma_inflight = set()
 
         ctk = ui_foundation.init_ctk()
         ui_common.apply_theme(window)
@@ -237,12 +267,13 @@ class ReadingApp:
                 self.on_request_switch,
                 height=34,
             ).pack(side=tk.LEFT, padx=5)
-        ui_foundation.ctk_danger_button(
+        self._emergency_btn = ui_foundation.ctk_danger_button(
             self.loading_buttons,
             config.ui("Thoát khẩn cấp", "Emergency exit"),
             self._emergency_exit,
             height=34,
-        ).pack(side=tk.LEFT, padx=5)
+        )
+        self._emergency_btn.pack(side=tk.LEFT, padx=5)
 
     # ============================================================
     # Khung làm bài
@@ -454,9 +485,122 @@ class ReadingApp:
             canvas.yview_scroll(int(-event.delta / 120), "units")
         return "break"
 
+    def _current_account_generation(self) -> int:
+        reader = getattr(self, "account_generation_reader", None)
+        if callable(reader):
+            try:
+                return int(reader() or 0)
+            except Exception:
+                return -1
+        return 0
+
+    def _capture_auth_context(self) -> LemmatizeAuthContext:
+        """Capture initiating auth mode, account identity, bound token, and monotonic epochs."""
+        use_proxy = bool(config.uses_account_server())
+        return LemmatizeAuthContext(
+            use_account_proxy=use_proxy,
+            user_id=int(config.account_user_id() or 0),
+            token=str(config.account_token() or ""),
+            auth_epoch=int(config.account_auth_epoch()),
+            account_generation=self._current_account_generation(),
+        )
+
+    def _capture_popup_scope(self, auth_ctx: LemmatizeAuthContext = None) -> tuple:
+        """Capture non-sensitive popup scope tuple (uses hashed token fingerprint, never raw token)."""
+        ctx = auth_ctx if auth_ctx is not None else self._capture_auth_context()
+        return (
+            config.active_code(),
+            config.native_code(),
+            ctx.use_account_proxy,
+            ctx.user_id,
+            ctx.token_fingerprint(),
+            ctx.auth_epoch,
+            ctx.account_generation,
+        )
+
+    def _auth_context_still_current(self, expected: LemmatizeAuthContext) -> bool:
+        """Verify initiating auth mode, account id, bound token, and epochs remain unchanged."""
+        live = self._capture_auth_context()
+        if live.auth_epoch != expected.auth_epoch:
+            return False
+        if live.account_generation != expected.account_generation:
+            return False
+        if live.use_account_proxy != expected.use_account_proxy:
+            return False
+        if live.user_id != expected.user_id or live.token != expected.token:
+            return False
+        if expected.use_account_proxy:
+            return bool(expected.token) and bool(live.token)
+        return True
+
+    def _get_ai_lemma_lock(self) -> threading.Lock:
+        lock = getattr(self, "_ai_lemma_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._ai_lemma_lock = lock
+        return lock
+
+    def _get_ai_lemma_cache(self) -> OrderedDict:
+        cache = getattr(self, "_ai_lemma_cache", None)
+        if cache is None:
+            cache = OrderedDict()
+            self._ai_lemma_cache = cache
+        return cache
+
+    def _get_ai_lemma_inflight(self) -> set:
+        inflight = getattr(self, "_ai_lemma_inflight", None)
+        if inflight is None:
+            inflight = set()
+            self._ai_lemma_inflight = inflight
+        return inflight
+
+    @staticmethod
+    def _headword_matches_target(matched_headword: str, target_word: str, lang_code: str) -> bool:
+        """True when a dictionary headword matches the target word without lexical drift."""
+        if not matched_headword:
+            return True
+        mh = normalize(matched_headword)
+        tw = normalize(target_word)
+        if not mh or not tw:
+            return False
+        if mh == tw:
+            return True
+        art, bare = lemmatizer.split_leading_article(target_word, lang_code)
+        return bool(art and bare == mh)
+
+    @staticmethod
+    def _invoke_ai_lemmatize(
+        word: str,
+        sentence: str,
+        *,
+        language_code: str,
+        native_code: str,
+        auth_context: LemmatizeAuthContext,
+        account_generation_reader=None,
+    ):
+        fn = ai_teacher.lemmatize_word
+        try:
+            sig = inspect.signature(fn)
+            params = sig.parameters
+            accepts_kw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+        except (TypeError, ValueError):
+            params = {}
+            accepts_kw = True
+        kwargs = {
+            "language_code": language_code,
+            "native_code": native_code,
+        }
+        if accepts_kw or "auth_context" in params:
+            kwargs["auth_context"] = auth_context
+        if accepts_kw or "account_generation_reader" in params:
+            kwargs["account_generation_reader"] = account_generation_reader
+        return fn(word, sentence, **kwargs)
+
     def _open_word_popup(self, widget, word, start, end, index, x_root, y_root):
         """In-window word-action overlay — never toggles Reading fullscreen/state."""
-        if self._word_popup is not None:
+        if getattr(self, "_word_popup", None) is not None:
             try:
                 if self._word_popup.winfo_exists():
                     self._word_popup.destroy()
@@ -474,179 +618,910 @@ class ReadingApp:
         )
         self._word_popup = pop
 
-        closed = {"done": False}
+        initial_auth = self._capture_auth_context()
+        initial_scope = self._capture_popup_scope(initial_auth)
+        source, native = initial_scope[0], initial_scope[1]
+
+        state = {
+            "closed": False,
+            "rev": 0,
+            "word_rev": 0,
+            "word_edited": False,
+            "meaning_edited": False,
+            "internal_word_write": False,
+            "internal_meaning_write": False,
+            "ai_pending": False,
+            "showing_surface": False,
+            "active_base": word,
+            "meaning_origin": "none",  # none | auto | manual
+            "meaning_for_word": "",
+            "meaning_for_word_rev": None,
+            "manual_draft_needs_confirm": False,
+            "manual_draft_confirm_word": "",
+            "manual_draft_confirm_rev": None,
+            "scope_tainted": False,
+        }
+        user_edited = {"word": False, "meaning": False}
+        word_var = None
+        meaning_var = None
+        word_trace_id = None
+        meaning_trace_id = None
 
         def close(_event=None):
-            if closed["done"]:
+            if state["closed"]:
                 return
-            closed["done"] = True
+            state["closed"] = True
+            state["rev"] += 1
+            if word_var is not None and word_trace_id is not None:
+                try:
+                    word_var.trace_remove("write", word_trace_id)
+                except tk.TclError:
+                    pass
+            if meaning_var is not None and meaning_trace_id is not None:
+                try:
+                    meaning_var.trace_remove("write", meaning_trace_id)
+                except tk.TclError:
+                    pass
             try:
                 pop.grab_release()
             except tk.TclError:
                 pass
+            if getattr(self, "_word_popup", None) is pop:
+                self._word_popup = None
             try:
                 if pop.winfo_exists():
                     pop.destroy()
             except tk.TclError:
                 pass
 
-        pop.bind("<Destroy>", lambda event: close() if event.widget is pop else None)
-        pop.bind("<Escape>", close)
+        try:
+            pop.bind("<Destroy>", lambda event: close() if event.widget is pop else None)
+            pop.bind("<Escape>", close)
 
-        body = ctk.CTkFrame(pop, fg_color=ui_foundation.COLOR_CARD, corner_radius=0)
-        body.pack(padx=14, pady=12)
-        ui_foundation.ctk_label(body, word, size=15, weight="bold").pack(anchor="w")
-        result_label = ui_foundation.ctk_label(
-            body, "", size=12, muted=True, wraplength=260, justify="left"
-        )
-        result_label.pack(anchor="w", pady=(6, 6))
+            def _point_in_widget(target_widget, rx: int, ry: int) -> bool:
+                if target_widget is None:
+                    return False
+                try:
+                    if not target_widget.winfo_exists() or not target_widget.winfo_ismapped():
+                        return False
+                    wx = target_widget.winfo_rootx()
+                    wy = target_widget.winfo_rooty()
+                    ww = target_widget.winfo_width()
+                    wh = target_widget.winfo_height()
+                    return wx <= rx <= wx + ww and wy <= ry <= wy + wh
+                except tk.TclError:
+                    return False
 
-        meaning_var = tk.StringVar()
-        ui_foundation.ctk_entry(
-            body, textvariable=meaning_var, width=250, height=32
-        ).pack(anchor="w", pady=(2, 0))
-
-        def toggle_highlight():
-            if "picked" in widget.tag_names(start):
-                widget.tag_remove("picked", start, end)
-            else:
-                widget.tag_add("picked", start, end)
-
-        source = config.active_code()
-        native = config.native_code()
-
-        def translate_word():
-            result_label.configure(text=config.ui("Đang dịch từ…", "Translating word…"))
-
-            def show(glosses):
-                if closed["done"]:
+            def _on_overlay_button_press(event):
+                if state["closed"]:
                     return
-                self._show_word_glosses(result_label, meaning_var, glosses, source, native)
-
-            def failed(error):
-                if not closed["done"]:
-                    result_label.configure(text=str(error))
-
-            ui_common.run_async(
-                pop, lambda: dictionary.lookup(word, source, native), show, failed
-            )
-
-        def translate_sentence():
-            sentence = self._sentence_at(widget, index)
-            if not sentence:
-                result_label.configure(
-                    text=config.ui("Không thấy câu quanh từ này.", "No sentence around this word.")
+                rx = int(getattr(event, "x_root", 0))
+                ry = int(getattr(event, "y_root", 0))
+                if _point_in_widget(pop, rx, ry):
+                    return
+                hit_emergency = _point_in_widget(
+                    getattr(self, "_emergency_btn", None), rx, ry
                 )
-                return
-            result_label.configure(text=config.ui("Đang dịch câu…", "Translating sentence…"))
+                close()
+                if hit_emergency and callable(getattr(self, "_emergency_exit", None)):
+                    try:
+                        self.window.after_idle(self._emergency_exit)
+                    except tk.TclError:
+                        pass
 
-            def show(text):
-                if closed["done"]:
-                    return
-                if text:
-                    result_label.configure(text=f"{sentence}\n\n{text}")
-                else:
-                    result_label.configure(text=config.ui(
-                        f"Không dịch được câu:\n{sentence}",
-                        f"Couldn't translate:\n{sentence}",
-                    ))
+            pop.bind("<Button-1>", _on_overlay_button_press)
 
-            def failed(error):
-                if not closed["done"]:
-                    result_label.configure(text=str(error))
+            body = ctk.CTkFrame(pop, fg_color=ui_foundation.COLOR_CARD, corner_radius=0)
+            body.pack(padx=14, pady=12)
 
-            ui_common.run_async(
-                pop,
-                lambda: dictionary.translate_sentence(sentence, source, native),
-                show,
-                failed,
+            sentence = self._sentence_at(widget, index)
+            suggestion = lemmatizer.resolve_lemma(
+                word,
+                source,
+                sentence=sentence,
+                native_code=native,
+                ai_resolver=getattr(self, "lemma_ai_resolver", None),
             )
+            initial_word = suggestion.lemma or word
+            state["active_base"] = initial_word
+            if suggestion.meaning_hint:
+                state["meaning_origin"] = "auto"
+                state["meaning_for_word"] = normalize(initial_word)
+                state["meaning_for_word_rev"] = 0
 
-        def remember(meaning: str) -> bool:
-            if self.store.index_of(word) is not None:
+            ui_foundation.ctk_label(body, word, size=15, weight="bold").pack(anchor="w")
+            lemma_hint_label = ui_foundation.ctk_label(
+                body,
+                config.ui(
+                    f"Dạng chuẩn gợi ý: {suggestion.lemma} (trong bài: {word})",
+                    f"Suggested base form: {suggestion.lemma} (in text: {word})",
+                )
+                if suggestion.changed
+                else "",
+                size=11,
+                color=ui_foundation.COLOR_PRIMARY,
+                wraplength=260,
+                justify="left",
+            )
+            if suggestion.changed:
+                lemma_hint_label.pack(anchor="w", pady=(2, 4))
+
+            word_var = tk.StringVar(value=initial_word)
+            meaning_var = tk.StringVar(value=suggestion.meaning_hint or "")
+
+            result_label = None
+            pending_ai = {"data": None}
+            apply_ai_btn = None
+
+            def _clear_pending_ai_suggestion() -> None:
+                pending_ai["data"] = None
+                if apply_ai_btn is not None:
+                    try:
+                        if apply_ai_btn.winfo_exists() and apply_ai_btn.winfo_manager():
+                            apply_ai_btn.pack_forget()
+                    except tk.TclError:
+                        pass
+
+            def _set_meaning_auto(value: str, *, for_word: str) -> None:
+                text = str(value or "")
+                state["internal_meaning_write"] = True
+                try:
+                    meaning_var.set(text)
+                finally:
+                    state["internal_meaning_write"] = False
+                if text.strip():
+                    state["meaning_origin"] = "auto"
+                    state["meaning_for_word"] = normalize(for_word)
+                    state["meaning_for_word_rev"] = state["word_rev"]
+                    state["meaning_edited"] = False
+                    user_edited["meaning"] = False
+                else:
+                    state["meaning_origin"] = "none"
+                    state["meaning_for_word"] = ""
+                    state["meaning_for_word_rev"] = None
+                state["manual_draft_needs_confirm"] = False
+                state["manual_draft_confirm_word"] = ""
+                state["manual_draft_confirm_rev"] = None
+
+            def _handle_meaning_after_word_change(new_word_raw: str) -> None:
+                """Enforce B1 provenance whenever the target word changes."""
+                new_norm = normalize(new_word_raw)
+                origin = state["meaning_origin"]
+                if origin == "auto":
+                    if new_norm != state["meaning_for_word"]:
+                        _set_meaning_auto("", for_word="")
+                        if result_label is not None and not state["closed"]:
+                            try:
+                                result_label.configure(text="")
+                            except tk.TclError:
+                                pass
+                elif origin == "manual" and meaning_var.get().strip():
+                    if new_norm != state["meaning_for_word"]:
+                        # Preserve manual meaning as a draft; require explicit confirmation.
+                        state["manual_draft_needs_confirm"] = True
+                        state["manual_draft_confirm_word"] = ""
+                        state["manual_draft_confirm_rev"] = None
+                    else:
+                        state["manual_draft_needs_confirm"] = False
+                        state["manual_draft_confirm_word"] = ""
+                        state["manual_draft_confirm_rev"] = None
+
+            def _on_word_var_write(*_args):
+                if state["internal_word_write"] or state["closed"]:
+                    return
+                state["word_edited"] = True
+                user_edited["word"] = True
+                state["word_rev"] += 1
+                state["rev"] += 1
+                _clear_pending_ai_suggestion()
+                _handle_meaning_after_word_change(word_var.get())
+
+            def _on_meaning_var_write(*_args):
+                if state["internal_meaning_write"] or state["closed"]:
+                    return
+                state["meaning_edited"] = True
+                user_edited["meaning"] = True
+                state["rev"] += 1
+                _clear_pending_ai_suggestion()
+                cur_m = meaning_var.get().strip()
+                if cur_m:
+                    state["meaning_origin"] = "manual"
+                    state["meaning_for_word"] = normalize(word_var.get().strip())
+                    state["meaning_for_word_rev"] = state["word_rev"]
+                else:
+                    state["meaning_origin"] = "none"
+                    state["meaning_for_word"] = ""
+                    state["meaning_for_word_rev"] = None
+                state["manual_draft_needs_confirm"] = False
+                state["manual_draft_confirm_word"] = ""
+                state["manual_draft_confirm_rev"] = None
+
+            word_trace_id = word_var.trace_add("write", _on_word_var_write)
+            meaning_trace_id = meaning_var.trace_add("write", _on_meaning_var_write)
+
+            def _set_word_var(value: str, *, bump_rev: bool = True, reconcile_meaning: bool = True) -> None:
+                state["internal_word_write"] = True
+                try:
+                    word_var.set(value)
+                finally:
+                    state["internal_word_write"] = False
+                if bump_rev:
+                    state["word_rev"] += 1
+                    state["rev"] += 1
+                if reconcile_meaning:
+                    _handle_meaning_after_word_change(value)
+
+            def _scope_is_current() -> bool:
+                if state["scope_tainted"]:
+                    return False
+                current_ok = (
+                    self._auth_context_still_current(initial_auth)
+                    and self._capture_popup_scope() == initial_scope
+                )
+                if not current_ok:
+                    state["scope_tainted"] = True
+                return current_ok
+
+            def _current_target_word() -> str:
+                # Never silently restore a previous lemma when the input box is empty.
+                return word_var.get().strip()
+
+            def _snapshot_for(target_word: str) -> _PopupRequestSnapshot:
+                return _PopupRequestSnapshot(
+                    rev=state["rev"],
+                    word_rev=state["word_rev"],
+                    requested_word=target_word,
+                    requested_norm=normalize(target_word),
+                    source=source,
+                    native=native,
+                    scope=initial_scope,
+                    auth_context=initial_auth,
+                )
+
+            def _is_snapshot_valid(snap: _PopupRequestSnapshot) -> bool:
+                if state["closed"]:
+                    return False
+                if not _scope_is_current() or snap.scope != initial_scope:
+                    return False
+                if state["rev"] != snap.rev or state["word_rev"] != snap.word_rev:
+                    return False
+                if normalize(_current_target_word()) != snap.requested_norm:
+                    return False
+                return True
+
+            word_row = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
+            word_row.pack(anchor="w", fill=tk.X, pady=(2, 4))
+
+            word_entry = ui_foundation.ctk_entry(
+                word_row,
+                textvariable=word_var,
+                placeholder_text=config.ui("Từ cần lưu…", "Word to save…"),
+                width=186 if suggestion.changed else 250,
+                height=30,
+            )
+            word_entry.pack(side=tk.LEFT)
+            for target_w in (word_entry, getattr(word_entry, "_entry", None)):
+                if target_w is not None:
+                    target_w.bind("<Escape>", close, add="+")
+
+            toggle_form_btn = None
+
+            def toggle_word_form():
+                if state["closed"]:
+                    return
+                _clear_pending_ai_suggestion()
+                state["word_edited"] = True
+                user_edited["word"] = True
+                if state["showing_surface"]:
+                    _set_word_var(state["active_base"] or word, bump_rev=True, reconcile_meaning=True)
+                    state["showing_surface"] = False
+                    if toggle_form_btn is not None:
+                        toggle_form_btn.configure(text=config.ui("Dạng bài", "Text form"))
+                else:
+                    _set_word_var(word, bump_rev=True, reconcile_meaning=True)
+                    state["showing_surface"] = True
+                    if toggle_form_btn is not None:
+                        toggle_form_btn.configure(text=config.ui("Dạng gốc", "Base form"))
+
+            def _ensure_toggle_button():
+                nonlocal toggle_form_btn
+                if toggle_form_btn is not None:
+                    return
+                word_entry.configure(width=186)
+                toggle_form_btn = ui_foundation.ctk_quiet_button(
+                    word_row,
+                    config.ui("Dạng bài", "Text form"),
+                    toggle_word_form,
+                    height=30,
+                    font_size=10,
+                    width=62,
+                )
+                toggle_form_btn.pack(side=tk.LEFT, padx=(4, 0))
+                pop._toggle_word_form = toggle_word_form
+
+            if suggestion.changed:
+                _ensure_toggle_button()
+
+            meaning_entry = ui_foundation.ctk_entry(
+                body,
+                textvariable=meaning_var,
+                placeholder_text=config.ui("Nghĩa…", "Meaning…"),
+                width=250,
+                height=30,
+            )
+            meaning_entry.pack(anchor="w", pady=(0, 4))
+            for target_w in (meaning_entry, getattr(meaning_entry, "_entry", None)):
+                if target_w is not None:
+                    target_w.bind("<Escape>", close, add="+")
+
+            result_label = ui_foundation.ctk_label(
+                body, "", size=12, muted=True, wraplength=260, justify="left"
+            )
+            result_label.pack(anchor="w", pady=(2, 6))
+
+            def toggle_highlight():
+                if state["closed"]:
+                    return
+                if "picked" in widget.tag_names(start):
+                    widget.tag_remove("picked", start, end)
+                else:
+                    widget.tag_add("picked", start, end)
+
+            def _show_lemma_hint(text: str) -> None:
+                lemma_hint_label.configure(text=text)
+                if text and not lemma_hint_label.winfo_manager():
+                    lemma_hint_label.pack(anchor="w", pady=(2, 4), before=word_row)
+
+            def _apply_validated_ai_now(validated: lemmatizer.LemmaSuggestion, base_norm: str) -> None:
+                """Apply a validated AI lemma/meaning atomically (called seamlessly when no
+                manual meaning exists, or after explicit user acceptance)."""
+                chosen = validated.lemma
+                lemma_changed = normalize(chosen) != base_norm
+                state["active_base"] = chosen
+                state["showing_surface"] = False
+                if lemma_changed:
+                    _set_word_var(chosen, bump_rev=True, reconcile_meaning=False)
+                if normalize(chosen) != normalize(word):
+                    _ensure_toggle_button()
+                note_part = f" · {validated.note}" if validated.note else ""
+                _show_lemma_hint(
+                    config.ui(
+                        f"Dạng chuẩn (AI): {chosen}{note_part}",
+                        f"Base form (AI): {chosen}{note_part}",
+                    )
+                )
+                if validated.meaning_hint:
+                    _set_meaning_auto(validated.meaning_hint, for_word=chosen)
+                elif lemma_changed:
+                    _handle_meaning_after_word_change(chosen)
+                result_label.configure(text="")
+
+            def accept_pending_ai_suggestion() -> bool:
+                """Explicitly accept a staged AI (lemma, meaning) suggestion over a manual meaning."""
+                staged = pending_ai["data"]
+                if staged is None or state["closed"] or not _scope_is_current():
+                    _clear_pending_ai_suggestion()
+                    return False
+                validated, expected_rev, expected_word_rev, expected_norm = staged
+                if (
+                    state["rev"] != expected_rev
+                    or state["word_rev"] != expected_word_rev
+                    or normalize(_current_target_word()) != expected_norm
+                ):
+                    _clear_pending_ai_suggestion()
+                    return False
+                _clear_pending_ai_suggestion()
+                _apply_validated_ai_now(validated, expected_norm)
+                return True
+
+            def _apply_ai_context_lemma(ai_payload, snap: _PopupRequestSnapshot) -> str:
+                """Apply AI lemma + meaning atomically, preserving manually entered meanings.
+
+                Returns ``"applied"`` when applied seamlessly, ``"staged"`` when a manual
+                meaning exists and the suggestion awaits explicit acceptance, or
+                ``"rejected"`` when stale or invalid.
+                """
+                if not _is_snapshot_valid(snap):
+                    return "rejected"
+                validated = lemmatizer._sanitize_ai_suggestion(
+                    ai_payload, surface=snap.requested_word, language_code=snap.source
+                )
+                if validated is None:
+                    return "rejected"
+
+                has_manual_meaning = (
+                    state["meaning_origin"] == "manual"
+                    and bool(meaning_var.get().strip())
+                )
+                if has_manual_meaning:
+                    # C1: Never discard a manually entered meaning without explicit acceptance.
+                    pending_ai["data"] = (
+                        validated,
+                        state["rev"],
+                        state["word_rev"],
+                        snap.requested_norm,
+                    )
+                    if apply_ai_btn is not None:
+                        try:
+                            if apply_ai_btn.winfo_exists() and not apply_ai_btn.winfo_manager():
+                                apply_ai_btn.pack(side=tk.LEFT, padx=(0, 6), before=close_btn)
+                        except tk.TclError:
+                            pass
+                    note_part = f" · {validated.note}" if validated.note else ""
+                    meaning_part = f" — {validated.meaning_hint}" if validated.meaning_hint else ""
+                    _show_lemma_hint(
+                        config.ui(
+                            f"Gợi ý AI: {validated.lemma}{meaning_part}{note_part}",
+                            f"AI suggestion: {validated.lemma}{meaning_part}{note_part}",
+                        )
+                    )
+                    result_label.configure(
+                        text=config.ui(
+                            "Nghĩa bạn nhập vẫn được giữ. Bấm “Dùng gợi ý AI” nếu muốn thay bằng gợi ý trên.",
+                            "Your entered meaning is preserved. Press “Apply AI” to replace it with the suggestion.",
+                        )
+                    )
+                    return "staged"
+
+                _clear_pending_ai_suggestion()
+                _apply_validated_ai_now(validated, snap.requested_norm)
+                return "applied"
+
+            ai_refine_btn = None
+
+            def _set_ai_btn_enabled(enabled: bool) -> None:
+                if ai_refine_btn is None or state["closed"]:
+                    return
+                try:
+                    ai_refine_btn.configure(state="normal" if enabled else "disabled")
+                except tk.TclError:
+                    pass
+
+            def request_ai_refine():
+                """Explicit non-blocking contextual AI refinement with B2/B3 lifecycle & auth binding."""
+                if state["closed"] or not _scope_is_current():
+                    return
+                if source == native or not ai_teacher.is_configured():
+                    return
+                if state["ai_pending"]:
+                    return
+                query_word = _current_target_word()
+                if not query_word:
+                    result_label.configure(
+                        text=config.ui("Hãy nhập từ trước khi hỏi AI.", "Enter a word before asking AI.")
+                    )
+                    return
+                snap = _snapshot_for(query_word)
+                cache_key = (
+                    snap.scope,
+                    snap.requested_norm,
+                    normalize(sentence),
+                )
+                lock = self._get_ai_lemma_lock()
+                cache = self._get_ai_lemma_cache()
+                inflight = self._get_ai_lemma_inflight()
+
+                with lock:
+                    if cache_key in cache:
+                        cached = cache[cache_key]
+                        cache.move_to_end(cache_key)
+                    else:
+                        cached = None
+                        if cache_key in inflight:
+                            return
+                        inflight.add(cache_key)
+
+                if cached is not None:
+                    _apply_ai_context_lemma(cached, snap)
+                    return
+
+                state["ai_pending"] = True
+                _set_ai_btn_enabled(False)
+                result_label.configure(
+                    text=config.ui("Đang hỏi AI dạng chuẩn…", "Checking base form with AI…")
+                )
+
+                req_state = {"tainted": False}
+                gen_reader = getattr(self, "account_generation_reader", None)
+
+                def _work():
+                    try:
+                        # B3: Revalidate initiating account/auth context BEFORE dispatch.
+                        if not _scope_is_current() or not self._auth_context_still_current(snap.auth_context):
+                            req_state["tainted"] = True
+                            raise ai_teacher.AITeacherError("Phiên đăng nhập đã thay đổi.")
+                        payload = self._invoke_ai_lemmatize(
+                            snap.requested_word,
+                            sentence,
+                            language_code=snap.source,
+                            native_code=snap.native,
+                            auth_context=snap.auth_context,
+                            account_generation_reader=gen_reader,
+                        )
+                        # B3: Revalidate AFTER request returns (catches switch-while-running
+                        # and taints the request against A -> B -> A switch-back).
+                        if not _scope_is_current() or not self._auth_context_still_current(snap.auth_context):
+                            req_state["tainted"] = True
+                            raise ai_teacher.AITeacherError("Phiên đăng nhập đã thay đổi.")
+                        return payload
+                    finally:
+                        # B2: Always release inflight reservation independently of widget lifecycle.
+                        with lock:
+                            inflight.discard(cache_key)
+
+                def _on_ok(ai_payload):
+                    state["ai_pending"] = False
+                    _set_ai_btn_enabled(True)
+                    if req_state["tainted"] or not _scope_is_current() or not self._auth_context_still_current(snap.auth_context):
+                        return
+                    validated = lemmatizer._sanitize_ai_suggestion(
+                        ai_payload, surface=snap.requested_word, language_code=snap.source
+                    )
+                    if validated is not None:
+                        with lock:
+                            # Double-check scope before caching (never cache under invalid/mismatched scope).
+                            if not req_state["tainted"] and _scope_is_current() and self._auth_context_still_current(snap.auth_context):
+                                cache[cache_key] = {
+                                    "lemma": validated.lemma,
+                                    "meaning": validated.meaning_hint,
+                                    "part_of_speech": validated.part_of_speech,
+                                    "note": validated.note,
+                                }
+                                while len(cache) > _AI_LEMMA_CACHE_MAX:
+                                    cache.popitem(last=False)
+                    if not _is_snapshot_valid(snap):
+                        return
+                    if validated is None:
+                        result_label.configure(
+                            text=config.ui(
+                                "AI không trả về dạng chuẩn hợp lệ — giữ dạng hiện tại.",
+                                "AI returned an invalid base form — keeping current form.",
+                            )
+                        )
+                        return
+                    _apply_ai_context_lemma(ai_payload, snap)
+
+                def _on_err(_error):
+                    state["ai_pending"] = False
+                    _set_ai_btn_enabled(True)
+                    if req_state["tainted"] or not _is_snapshot_valid(snap):
+                        return
+                    result_label.configure(
+                        text=config.ui(
+                            "AI tạm không phản hồi — giữ dạng offline.",
+                            "AI unavailable — keeping offline form.",
+                        )
+                    )
+
+                try:
+                    ui_common.run_async(pop, _work, _on_ok, _on_err)
+                except Exception:
+                    with lock:
+                        inflight.discard(cache_key)
+                    state["ai_pending"] = False
+                    _set_ai_btn_enabled(True)
+                    raise
+
+            def _lookup_target(query_word: str, q_source: str, q_native: str):
+                return dictionary.lookup_with_headword(query_word, q_source, q_native)
+
+            def _report_headword_mismatch(snap: _PopupRequestSnapshot, matched_headword: str, glosses: list) -> None:
+                """Uniform B1 behavior for both Translate and Save on lexical headword mismatch."""
+                first_gloss = glosses[0] if glosses else ""
                 result_label.configure(text=config.ui(
-                    "Từ này đã có trong danh sách.",
-                    "This word is already in your list.",
+                    f"Không thấy mục chính xác cho “{snap.requested_word}” "
+                    f"(từ điển gần nhất: “{matched_headword}” — {first_gloss}). "
+                    "Hãy tự sửa từ hoặc gõ nghĩa rồi bấm Lưu.",
+                    f"No exact match for “{snap.requested_word}” "
+                    f"(closest headword: “{matched_headword}” — {first_gloss}). "
+                    "Edit the word or enter a meaning, then press Save.",
+                ))
+
+            def translate_word():
+                if state["closed"] or not _scope_is_current():
+                    return
+                query_word = _current_target_word()
+                if not query_word:
+                    result_label.configure(
+                        text=config.ui("Hãy nhập từ trước khi dịch.", "Enter a word before translating.")
+                    )
+                    return
+                snap = _snapshot_for(query_word)
+                result_label.configure(text=config.ui("Đang dịch từ…", "Translating word…"))
+
+                def show(outcome):
+                    if not _is_snapshot_valid(snap):
+                        return
+                    if isinstance(outcome, tuple) and len(outcome) == 2:
+                        matched_headword, glosses = outcome
+                    else:
+                        matched_headword, glosses = "", outcome
+                    if glosses and not self._headword_matches_target(
+                        matched_headword, snap.requested_word, snap.source
+                    ):
+                        # Never silently adopt a different lexical headword or fill its gloss.
+                        _report_headword_mismatch(snap, matched_headword, glosses)
+                        return
+                    self._show_word_glosses(
+                        result_label,
+                        meaning_var,
+                        glosses,
+                        snap.source,
+                        snap.native,
+                        set_meaning=lambda m: _set_meaning_auto(m, for_word=snap.requested_word),
+                        allow_fill_meaning=state["meaning_origin"] != "manual",
+                    )
+
+                def failed(error):
+                    if _is_snapshot_valid(snap):
+                        result_label.configure(text=str(error))
+
+                ui_common.run_async(
+                    pop,
+                    lambda q=snap.requested_word, s=snap.source, n=snap.native: _lookup_target(q, s, n),
+                    show,
+                    failed,
+                )
+
+            def translate_sentence():
+                if state["closed"] or not _scope_is_current():
+                    return
+                if not sentence:
+                    result_label.configure(
+                        text=config.ui("Không thấy câu quanh từ này.", "No sentence around this word.")
+                    )
+                    return
+                result_label.configure(text=config.ui("Đang dịch câu…", "Translating sentence…"))
+
+                def show(text):
+                    if state["closed"] or not _scope_is_current():
+                        return
+                    if text:
+                        result_label.configure(text=f"{sentence}\n\n{text}")
+                    else:
+                        result_label.configure(text=config.ui(
+                            f"Không dịch được câu:\n{sentence}",
+                            f"Couldn't translate:\n{sentence}",
+                        ))
+
+                def failed(error):
+                    if not state["closed"] and _scope_is_current():
+                        result_label.configure(text=str(error))
+
+                ui_common.run_async(
+                    pop,
+                    lambda s=source, n=native: dictionary.translate_sentence(sentence, s, n),
+                    show,
+                    failed,
+                )
+
+            def _report_duplicate(dup: lemmatizer.DuplicateCheckResult, target_word: str) -> bool:
+                if dup.status in ("exact", "equivalent") and dup.entry is not None:
+                    existing_label = strip_tags(entry_word(dup.entry)) or target_word
+                    result_label.configure(text=config.ui(
+                        f"Từ này đã có trong danh sách ({existing_label}).",
+                        f"This word is already in your list ({existing_label}).",
+                    ))
+                    return True
+                if dup.status == "ambiguous":
+                    labels = ", ".join(
+                        strip_tags(entry_word(item))
+                        for item in dup.candidates[:4]
+                        if entry_word(item)
+                    )
+                    result_label.configure(text=config.ui(
+                        f"Đã có nhiều mục gần giống ({labels}). Hãy thêm mạo từ để phân biệt rồi lưu lại.",
+                        f"Multiple similar entries exist ({labels}). Add an article to distinguish before saving.",
+                    ))
+                    return True
+                return False
+
+            def remember(target_word: str, meaning: str) -> bool:
+                if state["closed"] or not _scope_is_current():
+                    return False
+                if not str(target_word or "").strip():
+                    result_label.configure(text=config.ui(
+                        "Hãy nhập từ cần lưu trước khi lưu.",
+                        "Enter a word before saving.",
+                    ))
+                    return False
+                dup = lemmatizer.inspect_existing_vocab_entry(self.store, target_word, source)
+                if _report_duplicate(dup, target_word):
+                    return dup.status != "ambiguous"
+                try:
+                    added = (
+                        self.store.add(target_word, meaning, example=sentence)
+                        if sentence
+                        else self.store.add(target_word, meaning)
+                    )
+                except TypeError:
+                    added = self.store.add(target_word, meaning)
+                if not added:
+                    result_label.configure(text=config.ui(
+                        "Chưa lưu được từ này.",
+                        "Couldn't save this word.",
+                    ))
+                    return False
+                result_label.configure(text=config.ui(
+                    f"Đã lưu “{target_word}” vào sổ từ.",
+                    f"Saved “{target_word}” to your word list.",
                 ))
                 return True
-            if not self.store.add(word, meaning):
-                result_label.configure(text=config.ui(
-                    "Chưa lưu được từ này.",
-                    "Couldn't save this word.",
-                ))
-                return False
-            result_label.configure(text=config.ui(
-                "Đã thêm vào danh sách từ.",
-                "Saved to your word list.",
-            ))
-            return True
 
-        def add_word():
-            if self.store.index_of(word) is not None:
-                remember("")
-                return
-            meaning = meaning_var.get().strip()
-            if meaning:
-                remember(meaning)
-                return
-            result_label.configure(
-                text=config.ui("Đang tìm nghĩa để lưu…", "Looking up a meaning to save…")
-            )
-
-            def show(glosses):
-                if closed["done"]:
+            def add_word():
+                if state["closed"] or not _scope_is_current():
                     return
-                self._show_word_glosses(result_label, meaning_var, glosses, source, native)
-                found = meaning_var.get().strip()
-                if found:
-                    remember(found)
-                else:
+                target_word = _current_target_word()
+                if not target_word:
                     result_label.configure(text=config.ui(
-                        "Không thấy nghĩa. Hãy gõ nghĩa vào ô rồi bấm Lưu.",
-                        "No meaning found. Type one in the box, then press Save.",
+                        "Hãy nhập từ cần lưu trước khi lưu.",
+                        "Enter a word before saving.",
                     ))
+                    return
+                dup = lemmatizer.inspect_existing_vocab_entry(self.store, target_word, source)
+                if _report_duplicate(dup, target_word):
+                    return
 
-            def failed(error):
-                if not closed["done"]:
-                    result_label.configure(text=str(error))
+                target_norm = normalize(target_word)
+                meaning = meaning_var.get().strip()
 
-            ui_common.run_async(
-                pop, lambda: dictionary.lookup(word, source, native), show, failed
+                # Defense-in-depth B1: never save an auto-generated meaning that does not
+                # belong to the exact current word & revision.
+                if meaning and state["meaning_origin"] == "auto":
+                    if (
+                        state["meaning_for_word"] != target_norm
+                        or state["meaning_for_word_rev"] != state["word_rev"]
+                    ):
+                        _set_meaning_auto("", for_word="")
+                        meaning = ""
+
+                # B1 manual draft guard: preserve user's manual meaning across word edits,
+                # but require explicit re-confirmation before saving under the changed word.
+                if meaning and state["meaning_origin"] == "manual" and state["manual_draft_needs_confirm"]:
+                    if (
+                        state["manual_draft_confirm_word"] == target_norm
+                        and state["manual_draft_confirm_rev"] == state["word_rev"]
+                    ):
+                        state["manual_draft_needs_confirm"] = False
+                        state["meaning_for_word"] = target_norm
+                        state["meaning_for_word_rev"] = state["word_rev"]
+                    else:
+                        state["manual_draft_confirm_word"] = target_norm
+                        state["manual_draft_confirm_rev"] = state["word_rev"]
+                        result_label.configure(text=config.ui(
+                            f"Từ đã đổi sang “{target_word}” — kiểm tra lại nghĩa đã nhập rồi bấm Lưu lần nữa để xác nhận.",
+                            f"Word changed to “{target_word}” — check your entered meaning and press Save again to confirm.",
+                        ))
+                        return
+
+                if meaning:
+                    remember(target_word, meaning)
+                    return
+
+                snap = _snapshot_for(target_word)
+                result_label.configure(
+                    text=config.ui("Đang tìm nghĩa để lưu…", "Looking up a meaning to save…")
+                )
+
+                def show(outcome):
+                    if not _is_snapshot_valid(snap):
+                        if not state["closed"] and _scope_is_current():
+                            result_label.configure(text=config.ui(
+                                "Từ đã thay đổi khi đang tra nghĩa — hãy bấm Lưu lại.",
+                                "Word changed while looking up meaning — press Save again.",
+                            ))
+                        return
+                    if isinstance(outcome, tuple) and len(outcome) == 2:
+                        matched_headword, glosses = outcome
+                    else:
+                        matched_headword, glosses = "", outcome
+                    if not glosses:
+                        result_label.configure(text=config.ui(
+                            "Không thấy nghĩa. Hãy gõ nghĩa vào ô rồi bấm Lưu.",
+                            "No meaning found. Type one in the box, then press Save.",
+                        ))
+                        return
+                    # Uniform B1 contract: never silently adopt a different lexical headword
+                    # or save its gloss under snap.requested_word.
+                    if not self._headword_matches_target(
+                        matched_headword, snap.requested_word, snap.source
+                    ):
+                        _report_headword_mismatch(snap, matched_headword, glosses)
+                        return
+                    self._show_word_glosses(
+                        result_label,
+                        meaning_var,
+                        glosses,
+                        snap.source,
+                        snap.native,
+                        set_meaning=lambda m: _set_meaning_auto(m, for_word=snap.requested_word),
+                        allow_fill_meaning=True,
+                    )
+                    remember(snap.requested_word, glosses[0])
+
+                def failed(error):
+                    if _is_snapshot_valid(snap):
+                        result_label.configure(text=str(error))
+
+                ui_common.run_async(
+                    pop,
+                    lambda q=snap.requested_word, s=snap.source, n=snap.native: _lookup_target(q, s, n),
+                    show,
+                    failed,
+                )
+
+            pop._word_var = word_var
+            pop._meaning_var = meaning_var
+            pop._suggestion = suggestion
+            pop._save_action = add_word
+            pop._translate_action = translate_word
+            pop._ai_refine_action = request_ai_refine
+            pop._apply_ai_suggestion_action = accept_pending_ai_suggestion
+            pop._close_action = close
+            pop._result_label = result_label
+            pop._toggle_word_form = toggle_word_form if toggle_form_btn is not None else None
+            pop._user_edited = user_edited
+            pop._state = state
+
+            buttons = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
+            buttons.pack(anchor="w", pady=(10, 0))
+            row1 = ctk.CTkFrame(buttons, fg_color="transparent", corner_radius=0)
+            row1.pack(anchor="w")
+            row2 = ctk.CTkFrame(buttons, fg_color="transparent", corner_radius=0)
+            row2.pack(anchor="w", pady=(6, 0))
+            ui_foundation.ctk_quiet_button(
+                row1, config.ui("Tô sáng", "Highlight"), toggle_highlight, height=30, font_size=11
+            ).pack(side=tk.LEFT, padx=(0, 6))
+            ui_foundation.ctk_secondary_button(
+                row1, config.ui("Dịch từ", "Translate word"), translate_word, height=30, font_size=11, corner_radius=8
+            ).pack(side=tk.LEFT, padx=(0, 6))
+            ui_foundation.ctk_secondary_button(
+                row1, config.ui("Dịch câu", "Translate sentence"), translate_sentence, height=30, font_size=11, corner_radius=8
+            ).pack(side=tk.LEFT)
+            ui_foundation.ctk_primary_button(
+                row2, config.ui("Lưu từ", "Save word"), add_word, height=30, font_size=11, corner_radius=8
+            ).pack(side=tk.LEFT, padx=(0, 6))
+            if (
+                getattr(self, "lemma_ai_resolver", None) is None
+                and source != native
+                and ai_teacher.is_configured()
+            ):
+                ai_refine_btn = ui_foundation.ctk_secondary_button(
+                    row2,
+                    config.ui("Gợi ý AI", "AI refine"),
+                    request_ai_refine,
+                    height=30,
+                    font_size=11,
+                    corner_radius=8,
+                )
+                ai_refine_btn.pack(side=tk.LEFT, padx=(0, 6))
+                apply_ai_btn = ui_foundation.ctk_primary_button(
+                    row2,
+                    config.ui("Dùng gợi ý AI", "Apply AI"),
+                    accept_pending_ai_suggestion,
+                    height=30,
+                    font_size=11,
+                    corner_radius=8,
+                )
+            close_btn = ui_foundation.ctk_quiet_button(
+                row2, config.ui("Đóng", "Close"), close, height=30, font_size=11
             )
+            close_btn.pack(side=tk.LEFT)
 
-        buttons = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
-        buttons.pack(anchor="w", pady=(10, 0))
-        row1 = ctk.CTkFrame(buttons, fg_color="transparent", corner_radius=0)
-        row1.pack(anchor="w")
-        row2 = ctk.CTkFrame(buttons, fg_color="transparent", corner_radius=0)
-        row2.pack(anchor="w", pady=(6, 0))
-        ui_foundation.ctk_quiet_button(
-            row1, config.ui("Tô sáng", "Highlight"), toggle_highlight, height=30, font_size=11
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        ui_foundation.ctk_secondary_button(
-            row1, config.ui("Dịch từ", "Translate word"), translate_word, height=30, font_size=11, corner_radius=8
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        ui_foundation.ctk_secondary_button(
-            row1, config.ui("Dịch câu", "Translate sentence"), translate_sentence, height=30, font_size=11, corner_radius=8
-        ).pack(side=tk.LEFT)
-        ui_foundation.ctk_primary_button(
-            row2, config.ui("Lưu từ", "Save word"), add_word, height=30, font_size=11, corner_radius=8
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        ui_foundation.ctk_quiet_button(
-            row2, config.ui("Đóng", "Close"), close, height=30, font_size=11
-        ).pack(side=tk.LEFT)
-
-        self._place_word_overlay(pop, x_root, y_root)
-        try:
-            pop.lift()
-            pop.focus_set()
-            pop.grab_set()
-        except tk.TclError:
-            pass
+            self._place_word_overlay(pop, x_root, y_root)
+            try:
+                pop.lift()
+                pop.focus_set()
+                pop.grab_set()
+            except tk.TclError:
+                pass
+        except Exception:
+            close()
+            raise
         self.window.wait_window(pop)
 
     def _place_word_overlay(self, pop, x_root, y_root):
-        """Place the in-window word overlay near the click, clamped to the Reading window."""
+        """Place the in-window word overlay near the click, never covering Emergency Exit."""
 
         def clamp(_event=None):
             try:
@@ -664,16 +1539,37 @@ class ReadingApp:
                 origin_y = self.window.winfo_rooty()
             except tk.TclError:
                 return
+            max_y = max(8, parent_h - height - 8)
+            em_btn = getattr(self, "_emergency_btn", None)
+            if em_btn is not None:
+                try:
+                    if em_btn.winfo_exists() and em_btn.winfo_ismapped():
+                        em_top = int(em_btn.winfo_rooty()) - int(origin_y)
+                        safe_above = em_top - height - 8
+                        if safe_above >= 8:
+                            max_y = min(max_y, safe_above)
+                except tk.TclError:
+                    pass
             x = int(x_root) - int(origin_x)
             y = int(y_root) - int(origin_y)
             x = min(max(8, x), max(8, parent_w - width - 8))
-            y = min(max(8, y), max(8, parent_h - height - 8))
+            y = min(max(8, y), max_y)
             pop.place(x=x, y=y)
 
         clamp()
         pop.after(30, clamp)
 
-    def _show_word_glosses(self, label, meaning_var, glosses, source, native):
+    def _show_word_glosses(
+        self,
+        label,
+        meaning_var,
+        glosses,
+        source,
+        native,
+        *,
+        set_meaning=None,
+        allow_fill_meaning: bool = True,
+    ):
         native_name = "English" if native == "en" else "tiếng Việt"
         if source == native:
             label.configure(text=config.ui(
@@ -688,8 +1584,11 @@ class ReadingApp:
             ))
             return
         label.configure(text="\n".join(f"• {item}" for item in glosses))
-        if not meaning_var.get():
-            meaning_var.set(glosses[0])
+        if allow_fill_meaning and not meaning_var.get():
+            if callable(set_meaning):
+                set_meaning(glosses[0])
+            else:
+                meaning_var.set(glosses[0])
 
     def _highlight_target_words(self):
         """Tô đậm các từ mục tiêu để dễ thấy chúng được dùng thế nào."""
@@ -928,12 +1827,13 @@ class ReadingApp:
                 height=36,
             ).pack(side=tk.LEFT, padx=(8, 0))
 
-        ui_foundation.ctk_danger_button(
+        self._emergency_btn = ui_foundation.ctk_danger_button(
             footer,
             config.ui("Thoát khẩn cấp", "Emergency exit"),
             self._emergency_exit,
             height=36,
-        ).pack(side=tk.RIGHT)
+        )
+        self._emergency_btn.pack(side=tk.RIGHT)
 
         need = f"{config.READING_PASS_RATIO * 100:.0f}%"
         self.feedback_label = ui_foundation.ctk_label(
