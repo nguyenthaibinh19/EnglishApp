@@ -1372,6 +1372,10 @@ class StudyMasterApp:
             if built.practice.unavailable:
                 app._unsaved_notice = practice_unavailable_message()
                 app._show_unsaved_notice()
+            try:
+                window._adaptive_app = app
+            except Exception:
+                pass
 
         def failed(error):
             store = built.practice.store

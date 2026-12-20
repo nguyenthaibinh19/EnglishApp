@@ -86,10 +86,14 @@ class AdaptiveVocabularyApp:
         self._phase = "answer"
         self._checking = False
         self._completion_calls = 0
+        self._bridge_completed = False
+        self._completion_notified = False
+        self._completion_error = None
         self._applied_writes = 0
         self._authoritative_write_failed = False
         self._authoritative_write_error = None
         self._terminated = False
+        self._finalizing = False
         self._last_completed_word = False
         self._card_token = 0
         self.window.title(
@@ -724,27 +728,48 @@ class AdaptiveVocabularyApp:
             return
         self._close_practice_store()
 
-    def _terminate_without_completion(self, *, notify_leave: bool = True) -> None:
-        """Idempotent, non-recursive teardown that never marks vocabulary complete."""
-        if self._terminated:
-            return
-        self._terminated = True
-        self._phase = "closed"
-        if self.bridge is not None:
-            try:
-                self.bridge.leave()
-            except Exception:
-                pass
-        if notify_leave and callable(self.on_leave):
-            try:
-                self.on_leave()
-            except Exception:
-                pass
+    def _window_alive(self) -> bool:
+        try:
+            return bool(self.window is not None and self.window.winfo_exists())
+        except Exception:
+            return False
+
+    def _finalize_window_teardown(self) -> None:
+        """Always release practice storage and destroy the child window.
+
+        Only marks ``_terminated = True`` once the window is actually gone so
+        authorized Emergency Exit stays available if destruction fails.
+        """
         self._close_practice_store()
         try:
-            self.window.destroy()
-        except tk.TclError:
+            if self._window_alive():
+                self.window.destroy()
+        except Exception:
             pass
+        if not self._window_alive():
+            self._terminated = True
+            self._phase = "closed"
+
+    def _terminate_without_completion(self, *, notify_leave: bool = True) -> None:
+        """Idempotent, non-recursive teardown that never marks vocabulary complete."""
+        if self._terminated or self._finalizing:
+            return
+        self._finalizing = True
+        self._phase = "closing"
+        try:
+            if self.bridge is not None:
+                try:
+                    self.bridge.leave()
+                except Exception:
+                    pass
+            if notify_leave and callable(self.on_leave):
+                try:
+                    self.on_leave()
+                except Exception:
+                    pass
+        finally:
+            self._finalize_window_teardown()
+            self._finalizing = False
 
     def _recover_to_study_master(self) -> None:
         """System-driven recovery for empty, incomplete, stale, or failed sessions.
@@ -755,7 +780,12 @@ class AdaptiveVocabularyApp:
         self._terminate_without_completion(notify_leave=True)
 
     def _close_complete(self) -> None:
-        if self._terminated or self._phase != "complete" or self._completion_calls:
+        if (
+            self._terminated
+            or self._finalizing
+            or self._phase != "complete"
+            or self._completion_calls
+        ):
             return
         if self._authoritative_write_failed or not self._binding_current():
             # Non-recursive terminal teardown: never deliver completion on stale
@@ -763,25 +793,44 @@ class AdaptiveVocabularyApp:
             self._terminate_without_completion(notify_leave=True)
             return
         self._completion_calls += 1
-        self._terminated = True
-        self._phase = "closed"
+        self._finalizing = True
+        self._phase = "closing"
         notified = False
-        if self.bridge is not None and self._binding_current():
-            notified = self.bridge.note_finished()
-        if notified and callable(self.on_completed):
-            self.on_completed()
-        self._close_practice_store()
         try:
-            self.window.destroy()
-        except tk.TclError:
-            pass
+            if self.bridge is not None and self._binding_current():
+                notified = bool(self.bridge.note_finished())
+                self._bridge_completed = notified
+            if notified and callable(self.on_completed):
+                self.on_completed()
+                self._completion_notified = True
+        except Exception as error:
+            self._completion_error = f"{type(error).__name__}: {error}"
+            if not self._bridge_completed and self.bridge is not None:
+                try:
+                    self.bridge.leave()
+                except Exception:
+                    pass
+            print(
+                f"[AdaptiveVocabularyApp] Completion callback failed "
+                f"(bridge_completed={self._bridge_completed}): {self._completion_error}",
+                flush=True,
+            )
+        finally:
+            self._finalize_window_teardown()
+            self._finalizing = False
 
     def _leave(self) -> None:
         """Ordinary user leave (unlocked / optional sessions only)."""
-        if self._terminated:
+        if self._terminated or self._finalizing:
             return
         if self._phase == "complete":
             self._close_complete()
+            return
+        if self._phase == "closing":
+            if self._is_required_locked():
+                self._on_close_attempt()
+            else:
+                self._finalize_window_teardown()
             return
         if self._is_required_locked():
             # Required locked sessions never permit ordinary premature leave.
@@ -790,10 +839,13 @@ class AdaptiveVocabularyApp:
         self._terminate_without_completion(notify_leave=True)
 
     def _on_close_attempt(self) -> None:
-        if self._terminated:
+        if self._terminated or self._finalizing:
             return
         if self._phase == "complete":
             self._close_complete()
+            return
+        if self._phase == "closing":
+            self._finalize_window_teardown()
             return
         if not self._is_required_locked():
             self._terminate_without_completion(notify_leave=True)
@@ -819,32 +871,24 @@ class AdaptiveVocabularyApp:
         )
 
     def _emergency_exit(self) -> None:
-        if self._terminated:
+        if not self._window_alive():
             return
         if not self.guard.confirm_emergency_exit():
             return
-        self._terminated = True
-        self._phase = "closed"
-        if self.bridge is not None:
-            try:
-                self.bridge.leave()
-            except Exception:
-                pass
-        self._close_practice_store()
-        if callable(self.on_emergency):
-            try:
-                self.on_emergency()
-            finally:
+        self._finalizing = True
+        self._phase = "closing"
+        try:
+            if not self._bridge_completed and self.bridge is not None:
                 try:
-                    if self.window.winfo_exists():
-                        self.window.destroy()
-                except tk.TclError:
+                    self.bridge.leave()
+                except Exception:
                     pass
-        else:
-            try:
-                self.window.destroy()
-            except tk.TclError:
-                pass
+            self._close_practice_store()
+            if callable(self.on_emergency):
+                self.on_emergency()
+        finally:
+            self._finalize_window_teardown()
+            self._finalizing = False
 
 
 def _stage_label(kind: str) -> str:

@@ -971,3 +971,395 @@ def test_locked_and_unlocked_optional_review_boundaries(monkeypatch, tmp_path, t
         assert left == ["left"]
     finally:
         _close_widget(w_unlocked)
+
+
+# ============================================================================
+# 11. Real incomplete-session recovery + scheduled parent ScreenGuard resume
+# ============================================================================
+
+def _pump_until(root, predicate, timeout: float = 0.6) -> bool:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        root.update()
+        if predicate():
+            return True
+        time.sleep(0.01)
+    root.update()
+    return bool(predicate())
+
+
+def test_real_incomplete_recovery_restores_parent_screenguard_via_scheduled_callback(
+    monkeypatch, tmp_path, tk_root
+):
+    from main import StudyMasterApp
+
+    _isolate_studymaster(monkeypatch, tmp_path / "real-incomplete-resume")
+    monkeypatch.setattr(adaptive_vocabulary, "DEFER_AFTER_PRESENTATIONS", 1)
+    monkeypatch.setattr(
+        ui_common,
+        "ScreenGuard",
+        lambda w, enabled=None, on_close_attempt=None, on_unlocked_close=None: _ControlledGuard(
+            w,
+            enabled=True if enabled is None else enabled,
+            on_close_attempt=on_close_attempt,
+            on_unlocked_close=on_unlocked_close,
+        ),
+    )
+
+    root = tk.Toplevel(tk_root)
+    root.withdraw()
+    try:
+        app = StudyMasterApp(root)
+        root.update()
+        resumes_before = app.guard.resume_calls
+
+        app.open_adaptive_vocab_section("nl")
+        root.update()
+        child_win = app.vocab_window
+        assert child_win is not None and child_win.winfo_exists()
+        child_app = getattr(child_win, "_adaptive_app", None)
+        assert isinstance(child_app, AdaptiveVocabularyApp)
+        assert app._menu_hidden is True
+        assert app.guard._suspend_depth == 1
+
+        # Drive the actual child session to incomplete_exhausted via wrong answers.
+        for _ in range(4):
+            if child_app._phase == "incomplete":
+                break
+            card = child_app.session.current_card()
+            assert card is not None
+            if card.kind == "multiple_choice":
+                wrong_idx = (card.correct_index + 1) % len(card.choices)
+                child_app.shell.exercise._select(wrong_idx)
+            elif card.kind == "missing_letters":
+                for entry in child_app.shell.exercise.inputs:
+                    entry.delete(0, tk.END)
+                    entry.insert(0, "z")
+            else:
+                child_app.shell.exercise.entry.delete(0, tk.END)
+                child_app.shell.exercise.entry.insert(0, "wrong-answer")
+            child_app._check()
+            child_app._continue()
+            root.update()
+
+        assert child_app._phase == "incomplete"
+        assert child_app.shell.continue_button.cget("text") not in (
+            "Để lúc khác",
+            "Leave for now",
+        )
+
+        # Invoke the real recovery button and wait for the real scheduled after(50) resume.
+        # Do NOT call app._show_menu() manually.
+        child_app.shell.continue_button.invoke()
+        resumed = _pump_until(
+            root, lambda: (not app._menu_hidden) and app.guard._suspend_depth == 0
+        )
+        assert resumed is True
+        assert app.vocab_window is None
+        assert app.guard.resume_calls > resumes_before
+        assert app._session_for("nl").vocabulary_complete() is False
+    finally:
+        _close_widget(root)
+
+
+# ============================================================================
+# 12. Exception-safe terminal finalization (A: bridge raises, C: repeats, D: parent)
+# ============================================================================
+
+def test_bridge_note_finished_exception_cleans_up_restores_parent_and_never_replays(
+    monkeypatch, tmp_path, tk_root
+):
+    from main import StudyMasterApp
+
+    _isolate_studymaster(monkeypatch, tmp_path / "bridge-boom")
+    monkeypatch.setattr(
+        ui_common,
+        "ScreenGuard",
+        lambda w, enabled=None, on_close_attempt=None, on_unlocked_close=None: _ControlledGuard(
+            w,
+            enabled=True if enabled is None else enabled,
+            on_close_attempt=on_close_attempt,
+            on_unlocked_close=on_unlocked_close,
+        ),
+    )
+
+    root = tk.Toplevel(tk_root)
+    root.withdraw()
+    try:
+        app = StudyMasterApp(root)
+        root.update()
+        resumes_before = app.guard.resume_calls
+
+        app.open_adaptive_vocab_section("nl")
+        root.update()
+        child_win = app.vocab_window
+        child_app = child_win._adaptive_app
+        spy_store = _SpyPracticeStore()
+        if child_app.practice_store is not None:
+            child_app.practice_store.close()
+        child_app.practice_store = spy_store
+
+        bridge_calls = []
+        completed_calls = []
+        orig_on_completed = child_app.on_completed
+
+        def _failing_note_finished():
+            bridge_calls.append(1)
+            raise RuntimeError("bridge persistence exploded")
+
+        def _spy_on_completed():
+            completed_calls.append(1)
+            if callable(orig_on_completed):
+                orig_on_completed()
+
+        monkeypatch.setattr(child_app.bridge, "note_finished", _failing_note_finished)
+        child_app.on_completed = _spy_on_completed
+
+        # Complete the single planned word to reach the completion screen.
+        card = child_app.session.current_card()
+        if card.kind == "multiple_choice":
+            child_app.shell.exercise._select(card.correct_index)
+        elif card.kind == "missing_letters":
+            for entry, ch in zip(child_app.shell.exercise.inputs, card.missing_chars):
+                entry.insert(0, ch)
+        else:
+            child_app.shell.exercise.entry.insert(0, card.reveal_word)
+        child_app._check()
+        child_app._continue()
+        root.update()
+        assert child_app._phase == "complete"
+
+        # Trigger completion -> bridge raises, yet cleanup & window destroy MUST run.
+        child_app._close_complete()
+        # Repeated terminal callbacks must be safe no-ops without replaying bridge.
+        child_app._close_complete()
+        child_app._leave()
+        child_app._on_close_attempt()
+        child_app._on_return()
+
+        assert bridge_calls == [1]
+        assert completed_calls == []
+        assert child_app._completion_calls == 1
+        assert child_app._bridge_completed is False
+        assert child_app._completion_notified is False
+        assert child_app._completion_error and "RuntimeError" in child_app._completion_error
+        assert spy_store.closed == 1
+        assert not child_win.winfo_exists()
+        assert child_app._terminated is True
+        assert app._session_for("nl").vocabulary_complete() is False
+
+        # Real scheduled parent ScreenGuard restoration fires without manual _show_menu().
+        resumed = _pump_until(
+            root, lambda: (not app._menu_hidden) and app.guard._suspend_depth == 0
+        )
+        assert resumed is True
+        assert app.guard.resume_calls > resumes_before
+        assert app.vocab_window is None
+    finally:
+        _close_widget(root)
+
+
+# ============================================================================
+# 13. Exception-safe terminal finalization (B: on_completed raises after bridge OK)
+# ============================================================================
+
+def test_on_completed_exception_preserves_bridge_completion_and_cleans_up(
+    monkeypatch, tmp_path, tk_root
+):
+    from main import StudyMasterApp
+
+    _isolate_studymaster(monkeypatch, tmp_path / "on-completed-boom")
+    monkeypatch.setattr(
+        ui_common,
+        "ScreenGuard",
+        lambda w, enabled=None, on_close_attempt=None, on_unlocked_close=None: _ControlledGuard(
+            w,
+            enabled=True if enabled is None else enabled,
+            on_close_attempt=on_close_attempt,
+            on_unlocked_close=on_unlocked_close,
+        ),
+    )
+
+    monkeypatch.setattr(
+        adaptive_vocabulary,
+        "choose_exercise_kind",
+        lambda *_args, **_kwargs: INDEPENDENT_RECALL,
+    )
+
+    root = tk.Toplevel(tk_root)
+    root.withdraw()
+    try:
+        app = StudyMasterApp(root)
+        root.update()
+        resumes_before = app.guard.resume_calls
+
+        app.open_adaptive_vocab_section("nl")
+        root.update()
+        child_win = app.vocab_window
+        child_app = child_win._adaptive_app
+        spy_store = _SpyPracticeStore()
+        if child_app.practice_store is not None:
+            child_app.practice_store.close()
+        child_app.practice_store = spy_store
+
+        card = child_app.session.current_card()
+        assert card.kind == INDEPENDENT_RECALL
+        child_app.shell.exercise.entry.insert(0, card.reveal_word)
+        child_app._check()
+        child_app._continue()
+        root.update()
+        assert child_app._phase == "complete"
+        assert child_app._applied_writes == 1
+        attempts_before = len(app.attempts.load_attempts())
+        assert attempts_before == 1
+
+        on_completed_calls = []
+
+        def _failing_on_completed():
+            on_completed_calls.append(1)
+            raise RuntimeError("downstream notification failure")
+
+        child_app.on_completed = _failing_on_completed
+
+        child_app._close_complete()
+        # Repeated terminal callbacks must not replay bridge, on_completed, or authoritative write.
+        child_app._close_complete()
+        child_app._leave()
+        child_app._on_close_attempt()
+        child_app._on_return()
+
+        assert on_completed_calls == [1]
+        assert child_app._completion_calls == 1
+        assert child_app._bridge_completed is True
+        assert child_app._completion_notified is False
+        assert child_app._completion_error and "RuntimeError" in child_app._completion_error
+        # Legitimate bridge completion and authoritative attempt are preserved (not rolled back or replayed).
+        assert app._session_for("nl").vocabulary_complete() is True
+        assert child_app.bridge.completion_calls == 1
+        assert len(app.attempts.load_attempts()) == attempts_before
+        assert spy_store.closed == 1
+        assert not child_win.winfo_exists()
+        assert child_app._terminated is True
+
+        # Real scheduled parent ScreenGuard restoration fires without manual _show_menu().
+        resumed = _pump_until(
+            root, lambda: (not app._menu_hidden) and app.guard._suspend_depth == 0
+        )
+        assert resumed is True
+        assert app.guard.resume_calls > resumes_before
+        assert app.vocab_window is None
+    finally:
+        _close_widget(root)
+
+
+# ============================================================================
+# 14. Emergency Exit remains usable whenever a locked window remains alive (E)
+# ============================================================================
+
+@pytest.mark.parametrize("failure_stage", ["bridge", "on_completed"])
+def test_emergency_exit_remains_usable_when_window_survives_failed_finalization(
+    monkeypatch, tk_root, failure_stage
+):
+    monkeypatch.setattr(config, "LOCK_SCREEN", True)
+    monkeypatch.setattr(
+        ui_common,
+        "ScreenGuard",
+        lambda w, enabled=False, on_close_attempt=None, on_unlocked_close=None: _ControlledGuard(
+            w,
+            enabled=enabled,
+            on_close_attempt=on_close_attempt,
+            on_unlocked_close=on_unlocked_close,
+            confirm_results=[True],
+        ),
+    )
+
+    study = build_study_session(_plan(1))
+    ctrl = AdaptiveVocabularySession(
+        [_pool()[0]],
+        language_code="nl",
+        pool=_pool(),
+        rng=random.Random(1),
+        level_overrides={FIETS: MULTIPLE_CHOICE},
+    )
+    bridge = AdaptiveSessionBridge(study, ctrl, locked=True)
+    spy_store = _SpyPracticeStore()
+    emergencies = []
+    bridge_calls = []
+    on_completed_calls = []
+
+    if failure_stage == "bridge":
+        def _boom_bridge():
+            bridge_calls.append(1)
+            raise RuntimeError("bridge boom")
+
+        monkeypatch.setattr(bridge, "note_finished", _boom_bridge)
+        on_completed = lambda: on_completed_calls.append(1)
+    else:
+        orig_nf = bridge.note_finished
+
+        def _ok_bridge():
+            bridge_calls.append(1)
+            return orig_nf()
+
+        monkeypatch.setattr(bridge, "note_finished", _ok_bridge)
+
+        def _boom_cb():
+            on_completed_calls.append(1)
+            raise RuntimeError("on_completed boom")
+
+        on_completed = _boom_cb
+
+    window = tk.Toplevel(tk_root)
+    real_destroy = window.destroy
+    try:
+        app = AdaptiveVocabularyApp(
+            window,
+            ctrl,
+            bridge=bridge,
+            practice_store=spy_store,
+            on_completed=on_completed,
+            on_emergency=lambda: emergencies.append("exited"),
+            provider=_SilentVoice(),
+            locked=True,
+            required=True,
+        )
+        window.update()
+        card = ctrl.current_card()
+        app.shell.exercise._select(card.correct_index)
+        app._check()
+        app._continue()
+        window.update()
+        assert app._phase == "complete"
+
+        # Simulate window.destroy() failing during finalization so the locked window remains alive.
+        window.destroy = lambda: (_ for _ in ()).throw(tk.TclError("destroy refused"))
+        app._close_complete()
+
+        assert app._window_alive() is True
+        assert app._terminated is False
+        assert spy_store.closed == 1
+        assert app._completion_calls == 1
+        assert app._completion_error is not None
+
+        # Repeated _close_complete() must NOT re-deliver completion.
+        app._close_complete()
+        assert bridge_calls == [1]
+        assert on_completed_calls == ([] if failure_stage == "bridge" else [1])
+
+        # Authorized Emergency Exit MUST still work while the locked window is alive.
+        window.destroy = real_destroy
+        app._emergency_exit()
+        assert emergencies == ["exited"]
+        assert not window.winfo_exists()
+        assert app._terminated is True
+        if failure_stage == "bridge":
+            assert app._bridge_completed is False
+            assert study.vocabulary_complete() is False
+        else:
+            assert app._bridge_completed is True
+            assert study.vocabulary_complete() is True
+    finally:
+        window.destroy = real_destroy
+        _close_widget(window)
