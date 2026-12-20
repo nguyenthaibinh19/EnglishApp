@@ -1967,3 +1967,223 @@ def test_b2_real_run_async_destroyed_widget_suppresses_callback_and_cleans_infli
     finally:
         allow_worker_finish.set()
         window.destroy()
+
+
+# ============================================================================
+# C1. Preserve manually entered meanings during explicit AI refinement
+# ============================================================================
+
+def test_c1_preserve_manual_meaning_on_same_and_changed_lemma_with_explicit_accept(
+    monkeypatch, tmp_path, tk_root
+):
+    """Pressing AI Refine must never silently discard a manually entered meaning.
+    Tests:
+    - Same lemma with different AI meaning;
+    - Changed lemma with different AI meaning;
+    - Explicit acceptance (and invalidation after subsequent manual edit);
+    - Seamless replacement when only empty or auto-generated meaning exists.
+    """
+    monkeypatch.setattr(config, "data_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(config, "active_code", lambda: "en")
+    monkeypatch.setattr(config, "native_code", lambda: "vi")
+    monkeypatch.setattr(config, "uses_account_server", lambda: False)
+    monkeypatch.setattr(config, "account_user_id", lambda: 0)
+    monkeypatch.setattr(config, "account_token", lambda: "")
+    monkeypatch.setattr(dictionary, "has_headword", lambda _w, _l: False)
+    monkeypatch.setattr(ai_teacher, "is_configured", lambda: True)
+    monkeypatch.setattr(
+        ui_common,
+        "run_async",
+        lambda _w, work, on_ok, _on_err: on_ok(work()),
+    )
+
+    ai_reply = {
+        "data": {
+            "lemma": "saw",
+            "meaning": "cái cưa (AI)",
+            "part_of_speech": "noun",
+            "note": "noun sense",
+        }
+    }
+    monkeypatch.setattr(ai_teacher, "lemmatize_word", lambda w, s="", **_kw: ai_reply["data"])
+    monkeypatch.setattr(
+        dictionary,
+        "lookup_with_headword",
+        lambda q, s, n: ("saw", ["auto dict gloss"]),
+    )
+
+    store = VocabStore(str(tmp_path / "vocab.json"))
+    progress = Progress(str(tmp_path / "progress.json"))
+    window = tk.Toplevel(tk_root)
+    try:
+        app = _make_minimal_reading_app(window, store, progress)
+        passage = tk.Text(window)
+        passage.insert("1.0", "He saw a bird.")
+        passage.pack()
+
+        # 1. Same lemma with a different AI-proposed meaning -> preserves manual meaning
+        def _drive_same_lemma_manual(pop):
+            pop._meaning_var.set("a cutting tool")
+            pop._ai_refine_action()
+            assert pop._word_var.get() == "saw"
+            assert pop._meaning_var.get() == "a cutting tool"
+            # Editing meaning invalidates staged AI suggestion
+            pop._meaning_var.set("my edited cutting tool")
+            assert pop._apply_ai_suggestion_action() is False
+            assert pop._meaning_var.get() == "my edited cutting tool"
+            # Re-requesting AI (from cache) stages again; explicit acceptance applies it
+            pop._ai_refine_action()
+            assert pop._meaning_var.get() == "my edited cutting tool"
+            assert pop._apply_ai_suggestion_action() is True
+            assert pop._word_var.get() == "saw"
+            assert pop._meaning_var.get() == "cái cưa (AI)"
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_same_lemma_manual)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+
+        # 2. Changed lemma with a different AI-proposed meaning -> preserves BOTH word & manual meaning
+        app._get_ai_lemma_cache().clear()
+        ai_reply["data"] = {
+            "lemma": "see",
+            "meaning": "to see",
+            "part_of_speech": "verb",
+            "note": "past of see",
+        }
+
+        def _drive_changed_lemma_manual(pop):
+            pop._meaning_var.set("a cutting tool")
+            pop._ai_refine_action()
+            # Manual entry untouched before explicit acceptance!
+            assert pop._word_var.get() == "saw"
+            assert pop._meaning_var.get() == "a cutting tool"
+            # Explicit acceptance applies the (see, to see) pair atomically with auto provenance
+            assert pop._apply_ai_suggestion_action() is True
+            assert pop._word_var.get() == "see"
+            assert pop._meaning_var.get() == "to see"
+            # Accepting twice is a safe no-op
+            assert pop._apply_ai_suggestion_action() is False
+            # Subsequent word edit clears the newly adopted auto meaning (B1 preserved!)
+            pop._word_var.set("bird")
+            assert pop._meaning_var.get() == ""
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_changed_lemma_manual)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+
+        # 3. Existing auto-generated meaning (not manual) still updates seamlessly via AI Refine
+        def _drive_auto_meaning_seamless(pop):
+            pop._translate_action()
+            assert pop._meaning_var.get() == "auto dict gloss"
+            pop._ai_refine_action()
+            assert pop._word_var.get() == "see"
+            assert pop._meaning_var.get() == "to see"
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_auto_meaning_seamless)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+    finally:
+        window.destroy()
+
+
+# ============================================================================
+# C2. Authoritative authentication context over routing in AIService
+# ============================================================================
+
+def test_c2_bound_account_proxy_context_never_falls_through_to_direct_provider(monkeypatch):
+    from ai.base import LemmatizeAuthContext, LemmatizeWordResult
+
+    direct_calls = []
+    http_calls = []
+
+    class _DirectSentinel:
+        def lemmatize_word(self, req):
+            direct_calls.append(req)
+            return LemmatizeWordResult(lemma="see", meaning="direct")
+
+    monkeypatch.setattr(
+        account_client,
+        "lemmatize_word",
+        lambda word, sentence="", **kwargs: (
+            http_calls.append((word, sentence, kwargs))
+            or {"lemma": "see", "meaning": "proxy", "part_of_speech": "verb", "note": ""}
+        ),
+    )
+
+    auth_epoch = config.account_auth_epoch()
+    monkeypatch.setattr(config, "uses_account_server", lambda: True)
+    monkeypatch.setattr(config, "account_user_id", lambda: 7)
+    monkeypatch.setattr(config, "account_token", lambda: "bound-secret-token")
+
+    svc = AIService(provider=_DirectSentinel())
+    bound_proxy_ctx = LemmatizeAuthContext(
+        use_account_proxy=True,
+        user_id=7,
+        token="bound-secret-token",
+        auth_epoch=auth_epoch,
+        account_generation=0,
+    )
+    en_profile = languages.resolve_language("en").as_profile(include_code=True)
+
+    # 1. Bound proxy auth + conflicting profile -> MUST raise safe AIError (0 direct, 0 HTTP)
+    with pytest.raises(AIError) as exc1:
+        svc.lemmatize_word("saw", "He saw a bird.", profile=en_profile, auth_context=bound_proxy_ctx)
+    assert "bound-secret-token" not in str(exc1.value)
+    assert direct_calls == []
+    assert http_calls == []
+
+    # 2. Bound proxy auth + use_account_proxy=False -> MUST raise safe AIError (0 direct, 0 HTTP)
+    with pytest.raises(AIError) as exc2:
+        svc.lemmatize_word(
+            "saw",
+            "He saw a bird.",
+            language_code="en",
+            native_code="vi",
+            use_account_proxy=False,
+            auth_context=bound_proxy_ctx,
+        )
+    assert "bound-secret-token" not in str(exc2.value)
+    assert direct_calls == []
+    assert http_calls == []
+
+    # 3. Bound proxy auth + consistent args -> dispatches via HTTP proxy with bound token only
+    res_proxy = svc.lemmatize_word(
+        "saw",
+        "He saw a bird.",
+        language_code="en",
+        native_code="vi",
+        auth_context=bound_proxy_ctx,
+    )
+    assert res_proxy.lemma == "see"
+    assert res_proxy.meaning == "proxy"
+    assert direct_calls == []
+    assert len(http_calls) == 1
+    assert http_calls[0][2]["token"] == "bound-secret-token"
+
+    # 4. Legitimate server-side call (no bound proxy auth_context, explicit profile) -> direct provider
+    res_server = svc.lemmatize_word("saw", "He saw a bird.", profile=en_profile)
+    assert res_server.lemma == "see"
+    assert res_server.meaning == "direct"
+    assert len(direct_calls) == 1
+    assert len(http_calls) == 1
+
+    # 5. Legitimate explicitly configured non-account provider call -> direct provider
+    monkeypatch.setattr(config, "uses_account_server", lambda: False)
+    non_account_ctx = LemmatizeAuthContext(
+        use_account_proxy=False,
+        user_id=0,
+        token="",
+        auth_epoch=auth_epoch,
+        account_generation=0,
+    )
+    res_non_acct = svc.lemmatize_word(
+        "saw",
+        "He saw a bird.",
+        language_code="en",
+        native_code="vi",
+        auth_context=non_account_ctx,
+    )
+    assert res_non_acct.lemma == "see"
+    assert res_non_acct.meaning == "direct"
+    assert len(direct_calls) == 2
+    assert len(http_calls) == 1

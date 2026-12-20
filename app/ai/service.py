@@ -277,8 +277,17 @@ class AIService:
                     raise AIError("Chế độ tài khoản đã thay đổi.")
 
         if auth_context is not None:
-            _revalidate_auth_context()
-            should_proxy = bool(auth_context.use_account_proxy) and profile is None
+            if auth_context.use_account_proxy:
+                # Bound account-proxy context is authoritative: contradictory
+                # routing arguments (profile or use_account_proxy=False) must
+                # fail closed rather than falling through to the direct provider.
+                if not use_account_proxy or profile is not None:
+                    raise AIError("Ngữ cảnh định tuyến tài khoản không hợp lệ.")
+                _revalidate_auth_context()
+                should_proxy = True
+            else:
+                _revalidate_auth_context()
+                should_proxy = False
         else:
             should_proxy = bool(use_account_proxy and config.uses_account_server() and profile is None)
 

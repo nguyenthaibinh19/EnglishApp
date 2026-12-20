@@ -750,6 +750,17 @@ class ReadingApp:
             meaning_var = tk.StringVar(value=suggestion.meaning_hint or "")
 
             result_label = None
+            pending_ai = {"data": None}
+            apply_ai_btn = None
+
+            def _clear_pending_ai_suggestion() -> None:
+                pending_ai["data"] = None
+                if apply_ai_btn is not None:
+                    try:
+                        if apply_ai_btn.winfo_exists() and apply_ai_btn.winfo_manager():
+                            apply_ai_btn.pack_forget()
+                    except tk.TclError:
+                        pass
 
             def _set_meaning_auto(value: str, *, for_word: str) -> None:
                 text = str(value or "")
@@ -802,6 +813,7 @@ class ReadingApp:
                 user_edited["word"] = True
                 state["word_rev"] += 1
                 state["rev"] += 1
+                _clear_pending_ai_suggestion()
                 _handle_meaning_after_word_change(word_var.get())
 
             def _on_meaning_var_write(*_args):
@@ -810,6 +822,7 @@ class ReadingApp:
                 state["meaning_edited"] = True
                 user_edited["meaning"] = True
                 state["rev"] += 1
+                _clear_pending_ai_suggestion()
                 cur_m = meaning_var.get().strip()
                 if cur_m:
                     state["meaning_origin"] = "manual"
@@ -896,6 +909,7 @@ class ReadingApp:
             def toggle_word_form():
                 if state["closed"]:
                     return
+                _clear_pending_ai_suggestion()
                 state["word_edited"] = True
                 user_edited["word"] = True
                 if state["showing_surface"]:
@@ -958,17 +972,11 @@ class ReadingApp:
                 if text and not lemma_hint_label.winfo_manager():
                     lemma_hint_label.pack(anchor="w", pady=(2, 4), before=word_row)
 
-            def _apply_ai_context_lemma(ai_payload, snap: _PopupRequestSnapshot) -> bool:
-                """Atomically apply AI lemma + meaning only if ``snap`` is still current."""
-                if not _is_snapshot_valid(snap):
-                    return False
-                validated = lemmatizer._sanitize_ai_suggestion(
-                    ai_payload, surface=snap.requested_word, language_code=snap.source
-                )
-                if validated is None:
-                    return False
+            def _apply_validated_ai_now(validated: lemmatizer.LemmaSuggestion, base_norm: str) -> None:
+                """Apply a validated AI lemma/meaning atomically (called seamlessly when no
+                manual meaning exists, or after explicit user acceptance)."""
                 chosen = validated.lemma
-                lemma_changed = normalize(chosen) != snap.requested_norm
+                lemma_changed = normalize(chosen) != base_norm
                 state["active_base"] = chosen
                 state["showing_surface"] = False
                 if lemma_changed:
@@ -986,7 +994,78 @@ class ReadingApp:
                     _set_meaning_auto(validated.meaning_hint, for_word=chosen)
                 elif lemma_changed:
                     _handle_meaning_after_word_change(chosen)
+                result_label.configure(text="")
+
+            def accept_pending_ai_suggestion() -> bool:
+                """Explicitly accept a staged AI (lemma, meaning) suggestion over a manual meaning."""
+                staged = pending_ai["data"]
+                if staged is None or state["closed"] or not _scope_is_current():
+                    _clear_pending_ai_suggestion()
+                    return False
+                validated, expected_rev, expected_word_rev, expected_norm = staged
+                if (
+                    state["rev"] != expected_rev
+                    or state["word_rev"] != expected_word_rev
+                    or normalize(_current_target_word()) != expected_norm
+                ):
+                    _clear_pending_ai_suggestion()
+                    return False
+                _clear_pending_ai_suggestion()
+                _apply_validated_ai_now(validated, expected_norm)
                 return True
+
+            def _apply_ai_context_lemma(ai_payload, snap: _PopupRequestSnapshot) -> str:
+                """Apply AI lemma + meaning atomically, preserving manually entered meanings.
+
+                Returns ``"applied"`` when applied seamlessly, ``"staged"`` when a manual
+                meaning exists and the suggestion awaits explicit acceptance, or
+                ``"rejected"`` when stale or invalid.
+                """
+                if not _is_snapshot_valid(snap):
+                    return "rejected"
+                validated = lemmatizer._sanitize_ai_suggestion(
+                    ai_payload, surface=snap.requested_word, language_code=snap.source
+                )
+                if validated is None:
+                    return "rejected"
+
+                has_manual_meaning = (
+                    state["meaning_origin"] == "manual"
+                    and bool(meaning_var.get().strip())
+                )
+                if has_manual_meaning:
+                    # C1: Never discard a manually entered meaning without explicit acceptance.
+                    pending_ai["data"] = (
+                        validated,
+                        state["rev"],
+                        state["word_rev"],
+                        snap.requested_norm,
+                    )
+                    if apply_ai_btn is not None:
+                        try:
+                            if apply_ai_btn.winfo_exists() and not apply_ai_btn.winfo_manager():
+                                apply_ai_btn.pack(side=tk.LEFT, padx=(0, 6), before=close_btn)
+                        except tk.TclError:
+                            pass
+                    note_part = f" · {validated.note}" if validated.note else ""
+                    meaning_part = f" — {validated.meaning_hint}" if validated.meaning_hint else ""
+                    _show_lemma_hint(
+                        config.ui(
+                            f"Gợi ý AI: {validated.lemma}{meaning_part}{note_part}",
+                            f"AI suggestion: {validated.lemma}{meaning_part}{note_part}",
+                        )
+                    )
+                    result_label.configure(
+                        text=config.ui(
+                            "Nghĩa bạn nhập vẫn được giữ. Bấm “Dùng gợi ý AI” nếu muốn thay bằng gợi ý trên.",
+                            "Your entered meaning is preserved. Press “Apply AI” to replace it with the suggestion.",
+                        )
+                    )
+                    return "staged"
+
+                _clear_pending_ai_suggestion()
+                _apply_validated_ai_now(validated, snap.requested_norm)
+                return "applied"
 
             ai_refine_btn = None
 
@@ -1033,8 +1112,7 @@ class ReadingApp:
                         inflight.add(cache_key)
 
                 if cached is not None:
-                    if _apply_ai_context_lemma(cached, snap):
-                        result_label.configure(text="")
+                    _apply_ai_context_lemma(cached, snap)
                     return
 
                 state["ai_pending"] = True
@@ -1102,7 +1180,6 @@ class ReadingApp:
                         )
                         return
                     _apply_ai_context_lemma(ai_payload, snap)
-                    result_label.configure(text="")
 
                 def _on_err(_error):
                     state["ai_pending"] = False
@@ -1379,6 +1456,7 @@ class ReadingApp:
             pop._save_action = add_word
             pop._translate_action = translate_word
             pop._ai_refine_action = request_ai_refine
+            pop._apply_ai_suggestion_action = accept_pending_ai_suggestion
             pop._close_action = close
             pop._result_label = result_label
             pop._toggle_word_form = toggle_word_form if toggle_form_btn is not None else None
@@ -1417,9 +1495,18 @@ class ReadingApp:
                     corner_radius=8,
                 )
                 ai_refine_btn.pack(side=tk.LEFT, padx=(0, 6))
-            ui_foundation.ctk_quiet_button(
+                apply_ai_btn = ui_foundation.ctk_primary_button(
+                    row2,
+                    config.ui("Dùng gợi ý AI", "Apply AI"),
+                    accept_pending_ai_suggestion,
+                    height=30,
+                    font_size=11,
+                    corner_radius=8,
+                )
+            close_btn = ui_foundation.ctk_quiet_button(
                 row2, config.ui("Đóng", "Close"), close, height=30, font_size=11
-            ).pack(side=tk.LEFT)
+            )
+            close_btn.pack(side=tk.LEFT)
 
             self._place_word_overlay(pop, x_root, y_root)
             try:
