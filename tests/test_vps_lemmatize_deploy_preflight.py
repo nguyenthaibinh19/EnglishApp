@@ -433,3 +433,188 @@ def test_upgraded_server_preserves_existing_production_api_compatibility(monkeyp
         account_server._reset_lemmatize_guard()
         server.shutdown()
         server.server_close()
+
+
+def test_rollback_rejects_missing_backup_invalid_manifest_and_restart_or_health_failures(tmp_path):
+    """Regression for false ROLLBACK_COMPLETE on missing backup, bad manifest, or restart/health fail."""
+    bash = _find_bash()
+    env = os.environ.copy()
+    env["TEST_PYTHON"] = _to_posix(Path(sys.executable))
+
+    # Every curl call in deploy_lemmatize_update.sh must carry bounded connect & max-time flags.
+    script_text = DEPLOY_SCRIPT.read_text(encoding="utf-8")
+    curl_lines = [line.strip() for line in script_text.splitlines() if "curl " in line and not line.strip().startswith("#")]
+    assert curl_lines, "Expected curl health-check invocations in deploy script"
+    for line in curl_lines:
+        assert "--connect-timeout" in line, f"Missing --connect-timeout on: {line}"
+        assert "--max-time" in line, f"Missing --max-time on: {line}"
+
+    # Run a valid deploy first so we have a real backup directory and upgraded live tree.
+    paths = _build_synthetic_legacy_vps(tmp_path / "rb_base")
+    r_ok = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "langstudyguard.com",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_ok.returncode == 0, r_ok.stdout + r_ok.stderr
+    backup_dir = next(paths["backups"].iterdir())
+    assert "REPLACED_CADDY Caddyfile" in (backup_dir / "manifest.txt").read_text(encoding="utf-8")
+
+    # Snapshot upgraded config.py & account_server.py to prove pre-validation aborts BEFORE any write.
+    upgraded_server_bytes = (paths["app_live"] / "account_server.py").read_bytes()
+    upgraded_config_bytes = (paths["app_live"] / "config.py").read_bytes()
+
+    # 1. Missing backup file for a REPLACED entry -> MUST fail non-zero, NEVER print ROLLBACK_COMPLETE,
+    #    and MUST NOT partially restore earlier entries (all-or-nothing pre-validation).
+    bad_missing = tmp_path / "bak_missing_file"
+    shutil.copytree(backup_dir, bad_missing)
+    (bad_missing / "files" / "config.py").unlink()
+    r_miss = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "--rollback",
+            _to_posix(bad_missing),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_miss.returncode != 0
+    assert "ROLLBACK_COMPLETE" not in r_miss.stdout
+    assert "ROLLBACK_FAILED" in r_miss.stdout
+    assert "Missing backup file" in r_miss.stdout
+    # Live files remained untouched because pre-validation rejected before restoring anything
+    assert (paths["app_live"] / "account_server.py").read_bytes() == upgraded_server_bytes
+    assert (paths["app_live"] / "config.py").read_bytes() == upgraded_config_bytes
+    assert (paths["app_live"] / "app_environment.py").is_file()
+
+    # 2. Missing backup Caddyfile when REPLACED_CADDY is declared -> rejected before restoring anything
+    bad_caddy = tmp_path / "bak_missing_caddy"
+    shutil.copytree(backup_dir, bad_caddy)
+    (bad_caddy / "Caddyfile").unlink()
+    r_bc = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "--rollback",
+            _to_posix(bad_caddy),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_bc.returncode != 0
+    assert "ROLLBACK_COMPLETE" not in r_bc.stdout
+    assert "Missing backup Caddyfile" in r_bc.stdout
+
+    # 3. Invalid manifest entries (traversal, absolute path, unknown action, empty) -> rejected cleanly
+    for label, bad_manifest in (
+        ("traversal", "REPLACED ../escape.py\n"),
+        ("absolute", "REPLACED /etc/passwd.py\n"),
+        ("added_traversal", "ADDED ../evil.py\n"),
+        ("unknown_action", "DELETE config.py\n"),
+        ("empty", "\n"),
+    ):
+        bad_dir = tmp_path / f"bak_bad_{label}"
+        bad_dir.mkdir()
+        (bad_dir / "manifest.txt").write_text(bad_manifest, encoding="utf-8")
+        r_bad = subprocess.run(
+            [
+                bash,
+                _to_posix(DEPLOY_SCRIPT),
+                "--synthetic-test-root",
+                _to_posix(paths["root"]),
+                "--rollback",
+                _to_posix(bad_dir),
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert r_bad.returncode != 0, f"Expected failure for {label}"
+        assert "ROLLBACK_COMPLETE" not in r_bad.stdout, f"False ROLLBACK_COMPLETE for {label}"
+        assert (paths["app_live"] / "account_server.py").read_bytes() == upgraded_server_bytes
+
+    # 4. Failed rollback service restart -> MUST fail non-zero and NEVER print ROLLBACK_COMPLETE
+    r_restart_fail = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "--inject-failure",
+            "rollback_restart",
+            "--rollback",
+            _to_posix(backup_dir),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_restart_fail.returncode != 0
+    assert "ROLLBACK_COMPLETE" not in r_restart_fail.stdout
+    assert "ROLLBACK_FAILED" in r_restart_fail.stdout
+
+    # 5. Failed rollback backend health check -> MUST fail non-zero and NEVER print ROLLBACK_COMPLETE
+    r_health_fail = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "--inject-failure",
+            "rollback_health",
+            "--rollback",
+            _to_posix(backup_dir),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_health_fail.returncode != 0
+    assert "ROLLBACK_COMPLETE" not in r_health_fail.stdout
+    assert "ROLLBACK_FAILED" in r_health_fail.stdout
+
+    # 6. Clean rollback with healthy restart & backend verification -> ROLLBACK_COMPLETE + exit 0
+    r_good_rb = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "--rollback",
+            _to_posix(backup_dir),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_good_rb.returncode == 0, r_good_rb.stdout + r_good_rb.stderr
+    assert "ROLLBACK_COMPLETE" in r_good_rb.stdout
+    _assert_legacy_tree_intact(paths)

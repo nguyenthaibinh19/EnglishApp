@@ -121,9 +121,14 @@ validate_caddyfile() {
 }
 
 restart_services() {
+  local phase="${1:-deploy}"
   if [[ "${TEST_MODE}" -eq 1 ]]; then
-    if [[ "${FAIL_STAGE}" == "restart" ]]; then
+    if [[ "${phase}" == "deploy" && "${FAIL_STAGE}" == "restart" ]]; then
       echo "Injected service restart failure"
+      return 1
+    fi
+    if [[ "${phase}" == "rollback" && "${FAIL_STAGE}" == "rollback_restart" ]]; then
+      echo "Injected rollback service restart failure"
       return 1
     fi
     return 0
@@ -144,12 +149,13 @@ check_live_health() {
   systemctl is-active --quiet language-guard.service
   systemctl is-active --quiet caddy.service
 
-  curl -fsS http://127.0.0.1:8765/
+  curl --connect-timeout 5 --max-time 10 -fsS http://127.0.0.1:8765/
   echo ""
 
   local route code
   for route in /api/lemmatize /api/session /api/grade /api/reading /api/listening /api/enrich; do
-    code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:8765${route}" \
+    code="$(curl --connect-timeout 5 --max-time 10 -s -o /dev/null -w '%{http_code}' \
+      -X POST "http://127.0.0.1:8765${route}" \
       -H 'Content-Type: application/json' \
       -d '{"word":"huis","sentence":"","language":"nl","native":"vi"}')"
     if [[ "${code}" != "401" ]]; then
@@ -160,47 +166,154 @@ check_live_health() {
   return 0
 }
 
+check_rollback_health() {
+  if [[ "${TEST_MODE}" -eq 1 ]]; then
+    if [[ "${FAIL_STAGE}" == "rollback_health" ]]; then
+      echo "Injected rollback health check failure"
+      return 1
+    fi
+    return 0
+  fi
+  sleep 1
+  systemctl is-active --quiet language-guard.service
+  systemctl is-active --quiet caddy.service
+  curl --connect-timeout 5 --max-time 10 -fsS http://127.0.0.1:8765/
+  echo ""
+  return 0
+}
+
+is_safe_manifest_py_relpath() {
+  local rel="$1"
+  [[ -n "${rel}" ]] || return 1
+  [[ "${rel}" != /* ]] || return 1
+  [[ "${rel}" != *".."* ]] || return 1
+  [[ "${rel}" =~ ^[A-Za-z0-9_./-]+\.py$ ]] || return 1
+  return 0
+}
+
+validate_backup_manifest() {
+  local bdir="$1"
+  local manifest="${bdir}/manifest.txt"
+  if [[ ! -f "${manifest}" || -L "${manifest}" ]]; then
+    echo "Rollback manifest missing or invalid: ${manifest}"
+    return 1
+  fi
+
+  local entry_count=0
+  local line action rel extra
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    [[ -z "${line}" ]] && continue
+    read -r action rel extra <<< "${line}"
+    if [[ -n "${extra:-}" || -z "${action:-}" || -z "${rel:-}" ]]; then
+      echo "Invalid rollback manifest line: ${line}"
+      return 1
+    fi
+    case "${action}" in
+      REPLACED)
+        if ! is_safe_manifest_py_relpath "${rel}"; then
+          echo "Unsafe REPLACED manifest path: ${rel}"
+          return 1
+        fi
+        if [[ ! -f "${bdir}/files/${rel}" || -L "${bdir}/files/${rel}" ]]; then
+          echo "Missing backup file for REPLACED entry: ${bdir}/files/${rel}"
+          return 1
+        fi
+        entry_count=$((entry_count + 1))
+        ;;
+      ADDED)
+        if ! is_safe_manifest_py_relpath "${rel}"; then
+          echo "Unsafe ADDED manifest path: ${rel}"
+          return 1
+        fi
+        entry_count=$((entry_count + 1))
+        ;;
+      REPLACED_CADDY)
+        if [[ "${rel}" != "Caddyfile" ]]; then
+          echo "Invalid REPLACED_CADDY target: ${rel}"
+          return 1
+        fi
+        if [[ ! -f "${bdir}/Caddyfile" || -L "${bdir}/Caddyfile" ]]; then
+          echo "Missing backup Caddyfile: ${bdir}/Caddyfile"
+          return 1
+        fi
+        entry_count=$((entry_count + 1))
+        ;;
+      *)
+        echo "Unknown rollback manifest action: ${action}"
+        return 1
+        ;;
+    esac
+  done < "${manifest}"
+
+  if [[ "${entry_count}" -lt 1 ]]; then
+    echo "Rollback manifest is empty: ${manifest}"
+    return 1
+  fi
+  return 0
+}
+
 restore_from_backup() {
   local bdir="$1"
   local manifest="${bdir}/manifest.txt"
-  if [[ ! -f "${manifest}" ]]; then
-    echo "Rollback manifest missing: ${manifest}"
+
+  # 1. Validate EVERY manifest entry and backup file BEFORE modifying anything.
+  if ! validate_backup_manifest "${bdir}"; then
+    echo "ROLLBACK_FAILED: backup validation failed for ${bdir}"
     return 1
   fi
+
   echo "Rolling back from ${bdir} ..."
-  while IFS=' ' read -r action rel; do
-    [[ -z "${action}" || -z "${rel}" ]] && continue
+  local line action rel
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    [[ -z "${line}" ]] && continue
+    read -r action rel <<< "${line}"
     if [[ "${action}" == "REPLACED" ]]; then
-      if [[ -f "${bdir}/files/${rel}" ]]; then
-        mkdir -p "${APP_DIR}/$(dirname "${rel}")"
-        cp -p "${bdir}/files/${rel}" "${APP_DIR}/${rel}"
-        if [[ "${TEST_MODE}" -eq 0 ]]; then
-          chown "${APP_USER}:${APP_USER}" "${APP_DIR}/${rel}"
-          chmod 0644 "${APP_DIR}/${rel}"
-        fi
-        echo "RESTORED ${rel}"
+      mkdir -p "${APP_DIR}/$(dirname "${rel}")"
+      cp -p "${bdir}/files/${rel}" "${APP_DIR}/${rel}"
+      if [[ "${TEST_MODE}" -eq 0 ]]; then
+        chown "${APP_USER}:${APP_USER}" "${APP_DIR}/${rel}"
+        chmod 0644 "${APP_DIR}/${rel}"
       fi
+      local bak_sum dst_sum
+      bak_sum="$(sha256sum "${bdir}/files/${rel}" | awk '{print $1}')"
+      dst_sum="$(sha256sum "${APP_DIR}/${rel}" | awk '{print $1}')"
+      if [[ "${bak_sum}" != "${dst_sum}" ]]; then
+        echo "ROLLBACK_FAILED: checksum mismatch restoring ${rel}"
+        return 1
+      fi
+      echo "RESTORED ${rel}"
     elif [[ "${action}" == "ADDED" ]]; then
-      if [[ -f "${APP_DIR}/${rel}" ]]; then
+      if [[ -e "${APP_DIR}/${rel}" || -L "${APP_DIR}/${rel}" ]]; then
         rm -f "${APP_DIR}/${rel}"
+        if [[ -e "${APP_DIR}/${rel}" || -L "${APP_DIR}/${rel}" ]]; then
+          echo "ROLLBACK_FAILED: could not remove added file ${rel}"
+          return 1
+        fi
         echo "REMOVED_ADDED ${rel}"
       fi
+    elif [[ "${action}" == "REPLACED_CADDY" ]]; then
+      if [[ "${TEST_MODE}" -eq 1 ]]; then
+        cp -p "${bdir}/Caddyfile" "${CADDYFILE_PATH}"
+      else
+        caddy validate --config "${bdir}/Caddyfile" --adapter caddyfile
+        install -m 0644 "${bdir}/Caddyfile" "${CADDYFILE_PATH}"
+      fi
+      echo "RESTORED Caddyfile"
     fi
   done < "${manifest}"
 
-  if [[ -f "${bdir}/Caddyfile" ]]; then
-    if [[ "${TEST_MODE}" -eq 1 ]]; then
-      cp -p "${bdir}/Caddyfile" "${CADDYFILE_PATH}"
-    else
-      install -m 0644 "${bdir}/Caddyfile" "${CADDYFILE_PATH}"
-    fi
-    echo "RESTORED Caddyfile"
+  # 2. Restart services and verify backend health — NEVER silently ignore failures.
+  if ! restart_services "rollback"; then
+    echo "ROLLBACK_FAILED: service restart failed after restoring files"
+    return 1
   fi
-  if [[ "${TEST_MODE}" -eq 0 ]]; then
-    systemctl restart language-guard.service || true
-    systemctl reload caddy || systemctl restart caddy || true
+  if ! check_rollback_health; then
+    echo "ROLLBACK_FAILED: backend health verification failed after rollback"
+    return 1
   fi
+
   echo "ROLLBACK_COMPLETE ${bdir}"
+  return 0
 }
 
 if [[ "${MODE}" == "rollback" ]]; then
@@ -209,7 +322,7 @@ if [[ "${MODE}" == "rollback" ]]; then
     exit 1
   fi
   restore_from_backup "${ROLLBACK_DIR}"
-  exit 0
+  exit $?
 fi
 
 if [[ -z "${DOMAIN}" || "${DOMAIN}" == *" "* ]]; then
@@ -250,7 +363,7 @@ cleanup_and_maybe_rollback() {
   rm -rf "${STAGE_DIR}" "${TMP_CADDY}"
   if [[ "${exit_code}" -ne 0 && "${LIVE_MODIFIED}" -eq 1 && -n "${BACKUP_DIR}" ]]; then
     echo "ERROR: Deployment failed (exit=${exit_code}); invoking automatic rollback..."
-    restore_from_backup "${BACKUP_DIR}" || echo "WARNING: Automatic rollback reported an error!"
+    restore_from_backup "${BACKUP_DIR}" || echo "ERROR: Automatic rollback failed!"
   fi
   exit "${exit_code}"
 }
@@ -300,7 +413,11 @@ for rel in "${FILES[@]}"; do
 done
 if [[ -f "${CADDYFILE_PATH}" ]]; then
   cp -p "${CADDYFILE_PATH}" "${BACKUP_DIR}/Caddyfile"
+  echo "REPLACED_CADDY Caddyfile" >> "${MANIFEST}"
 fi
+
+# Verify backup completeness before modifying any live file.
+validate_backup_manifest "${BACKUP_DIR}"
 
 # 5. Copy verified closure into APP_DIR (automatic rollback armed from this point).
 LIVE_MODIFIED=1
@@ -335,7 +452,7 @@ else
 fi
 
 # 8. Restart services and verify live health + existing API compatibility.
-restart_services
+restart_services "deploy"
 check_live_health
 
 LIVE_MODIFIED=0
