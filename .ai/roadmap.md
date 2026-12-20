@@ -2,27 +2,27 @@
 
 Directional plan — **not** a rigid release commitment. HOT compact view (~8–12 KB). Older checkpoint narratives: Git `3c116b2497ccb7f61d31dc05852dd12250bfebbf:.ai/roadmap.md` and [archive/INDEX.md](archive/INDEX.md).
 
-## Now (2026-12-19)
+## Now (2026-12-20)
 
 | Priority | Status | Notes |
 |----------|--------|-------|
-| **Phase 20.3A production RC** | **CLOSED** on main | `APP_20D3A_ARCHITECT_ACCEPTED_CLOSED`; PR [#45](https://github.com/nguyenthaibinh19/EnglishApp/pull/45) `81b53d7…`; proposed v1.6.0 merged **unreleased**. [Plan](plans/PHASE-20.3-production-activation-checklist.md) |
-| **Phase 20.3B** | Preflight R4 accepted; connected/upgrade **NOT STARTED** | Unmerged PR #46. Actual frozen EXE and production-connected execution remain Owner-gated. [Checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md) |
+| **Public product (`v1.6.0`)** | **RELEASED** (Owner-authorized, 2026-12-20) | Merged PR #46 (`7230ab0`) + PR #47 (`9c5bfed…`, `APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED` at source-review level). Includes CustomTkinter UI unification, unified single-exercise Adaptive Vocabulary for both unlocked and locked ScreenGuard sessions (with F1–F3 boundaries, purpose-aware rotation, and exception-safe terminal finalization), Dutch A1 Sentence Practice (unlocked), device-local practice/sentence persistence, and Phase 20.3B R4 activation-safety preflight. Independent Codex QA and Gate 3 rollback-reader closure remain unrun/deferred. |
+| **Next planned feature** | **APPROVED BY OWNER (2026-12-20)** | **Reading Word Saving — Hybrid Contextual Lemmatization & Citation Form:** offline dictionary/lightweight lemma lookup + online context-aware AI citation form (e.g. `fietsten` → `fietsen`, `kinderen` → `het kind`, irregular verbs/separable verbs using sentence context) + human-in-the-loop editable Save popup with automatic example sentence from the Reading passage. |
+| **Phase 20.3A production RC** | **CLOSED** on main | `APP_20D3A_ARCHITECT_ACCEPTED_CLOSED`; PR [#45](https://github.com/nguyenthaibinh19/EnglishApp/pull/45) `81b53d7…`. [Plan](plans/PHASE-20.3-production-activation-checklist.md) |
+| **Phase 20.3B** | Preflight R4 accepted & **MERGED** (`7230ab0`) | PR #46 merged into `main`. Deferred Gate 3 (`APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED`) and 7 Windows symlink/handle skips remain recorded as UNVERIFIED. [Checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md) |
 | Knowledge lifecycle V1 | **Architect-accepted closed** | `APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED` |
 | Phase 20.2 integrated RC | CLOSED | `APP_20D2_CLOSED_INTEGRATED_RC` |
 | Phase 20.1 local candidate | CLOSED / Architect-accepted | PR #43 |
-| Public product | **v1.5.0** | Installed download; Study button = legacy locked quiz. Proposed v1.6.0 merged source adds unlocked Adaptive; public release remains separately gated. |
-| Learning 19.2B–19.6 + 20.x | Merged, **unreleased** | Adaptive / practice / sentence / Library-Progress-Settings + 20.3A RC source |
 | **18B.9 off-box** | **PAUSED, NOT CLOSED** | Drive NOT CONFIGURED; do not resume without brief |
 | 18B.10B–E | NOT AUTHORIZED | 18B.10A audit accepted / implementation deferred |
 | AI Memory **in product** | NOT AUTHORIZED | External read-only MCP pilot **is** approved |
 | Taste Skill | NOT AUTHORIZED | [AI-TOOLCHAIN…](plans/AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md) |
 
-## Proposed v1.6.0 scope (merged, unreleased)
+## Released v1.6.0 scope (merged on `main`)
 
-In scope for later Owner-gated activation: unlocked Adaptive Vocabulary, optional Dutch A1 Sentence Practice, device-local practice/sentence persistence, existing account/vocab sync contracts, ADR-025 production RC path.
+Shipped in `v1.6.0` (Owner-authorized 2026-12-20): CustomTkinter UI unification, unified single-exercise Adaptive Vocabulary across both unlocked and locked ScreenGuard sessions (purpose-aware LRU rotation, exercise completion separate from SRS mastery, practice-only `FUTURE` fallback and `free_review`, exception-safe terminal finalization, resilient Emergency Exit), optional Dutch A1 Sentence Practice (unlocked), device-local practice/sentence persistence, existing account/vocab sync contracts, and ADR-025/Phase 20.3B R4 runtime authorization.
 
-**Deferred** for initial v1.6.0 unless separately accepted: locked Adaptive replacement; full C-APP-AI-001 structured sentence wire extension; live AI grading as default.
+**Still deferred / open:** Gate 3 v1.5.0 rollback-reader closure (`APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED`); 7 R4 Windows symlink/handle preflight skips; full C-APP-AI-001 structured sentence wire extension; live AI grading as default; independent Codex QA (not run prior to Owner release).
 
 ## Closed learning work (merged / unreleased)
 
@@ -54,8 +54,8 @@ Phases **1–14** established scheduler separation, language registry, AI abstra
 
 ## Near-term (directional)
 
-1. After documentation closeout: Antigravity recovers architecture/source/tests with the Owner. Next product gates remain actual frozen RC build / isolated smoke, then separately scoped connected smoke / controlled upgrade. Public release stays separately gated. PR #46 remains unmerged.
-2. After an **accepted merge to verified remote `main`**, Owner may run `brain sync --project-id english-app`. Do not sync from this unmerged review branch. Sync does not necessarily refresh Layer 4 checkpoints.
+1. **Reading Word Saving — Hybrid Contextual Lemmatization & Citation Form** (Owner-approved 2026-12-20): design and implement offline lemma index (`dictionary.py` / lightweight lemmatizer) + online context-aware AI citation form (`reading_app.py` `_sentence_at`) + editable Save popup.
+2. Synchronize Personal AI Brain (`brain sync --project-id english-app`) against verified `origin/main` after `v1.6.0` release; track Layer 4 staleness separately (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`).
 3. Resume 18B.9 only under a new Owner brief (Drive/OAuth/age provisioning still outstanding).
 4. Optional later product: dictionary enrichment, Reading Lab, Listening analytics (not mastery), website (Antigravity workspace).
 

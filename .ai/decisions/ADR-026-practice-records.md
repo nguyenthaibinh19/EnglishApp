@@ -50,7 +50,7 @@ Still refused: production install directory, recovery/incident paths, protected 
 
 ## Amendment — Unified single-exercise vocabulary, F1–F3 boundaries & locked ScreenGuard safety (2026-12-20, TECH LEAD ACCEPTED AT SOURCE-REVIEW LEVEL)
 
-Status: **TECH LEAD ACCEPTED AT SOURCE-REVIEW LEVEL** (`APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED`, 2026-12-20; branch `feat/ui-unification`, accepted implementation `c7eb6a7e2baf6a2df84c2555b2de2e80cc837fb1`, reviewed HEAD `bf42d4d3717d64b13037994127a72c7a6e668687`; prior reviewed milestones `8d2f15b1b035`, `96ef8bfcc985`, `4d2aab8c5ba8`, `6c4fb4f84d10`, `9e3af9fa5293`). All original Accepted ADR-026 text above remains unchanged. **Source-review acceptance is not independent QA, PR merge, or public release approval** (PR #47 remains unmerged; independent Codex QA not run; public release remains v1.5.0).
+Status: **ACCEPTED AT SOURCE-REVIEW LEVEL & MERGED ON `main` / RELEASED IN `v1.6.0`** (`APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED`, 2026-12-20; PR #47 merge `9c5bfed5cdd1`, accepted implementation `c7eb6a7e2baf6a2df84c2555b2de2e80cc837fb1`, reviewed HEAD `bf42d4d3717d64b13037994127a72c7a6e668687`; prior reviewed milestones `8d2f15b1b035`, `96ef8bfcc985`, `4d2aab8c5ba8`, `6c4fb4f84d10`, `9e3af9fa5293`). All original Accepted ADR-026 text above remains unchanged. Note: `v1.6.0` was released under explicit Owner authorization; independent Codex QA was not executed prior to release.
 
 ### Context
 
@@ -85,4 +85,4 @@ Owner trial feedback found the 5-step per-word intra-session climb (`introductio
 - Because rotation history is device-local, exercise order across different PCs is not guaranteed to be identical.
 - Older `practice_records.db` files lacking `exercise_history` open safely (`exercise_history_for_vocab` returns `[]` on missing table; `_prepare()` creates the table idempotently).
 - No weighted SRS algorithm is introduced in this task.
-- Open note: the locally installed EXE (`8432D68B…`, built from `6c4fb4f84d10`; historical `8d2f15b1b035` build `7875692B…` was replaced during Owner trials) predates `9e3af9fa5293` and `c7eb6a7e2baf` and remains untouched pending explicit Owner authorization. Public GitHub Release remains **v1.5.0**.
+- Release note: Owner-authorized `v1.6.0` production EXE rebuilt from canonical `main` and published on GitHub Releases (`langstudyguard.zip`); original `v1.5.0` local backup (`langstudyguard.v1.5.0.exe.bak`, `6954DBDA…`) preserved untouched.
