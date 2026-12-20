@@ -1215,19 +1215,24 @@ def test_f2_toggle_and_different_headword_confirmation_and_f4_popup_fallback(
         monkeypatch.setattr(window, "wait_window", _drive_toggle_invalidates)
         app._open_word_popup(passage, "went", "1.3", "1.7", "1.4", 100, 100)
 
-        # 2. Save lookup matching a DIFFERENT headword ("see" for "saw") requires re-confirm
+        # 2. Save lookup matching a DIFFERENT headword ("see" for "saw") must NOT silently
+        # adopt "see", fill its gloss into meaning_var, or save under "saw".
         def _drive_different_headword(pop):
             assert pop._word_var.get() == "saw"
             pop._save_action()
             assert len(pending) == 1
             work, on_ok, _ = pending.pop(0)
             on_ok(work())
-            # Must NOT have silently saved yet; updates field & meaning for explicit confirm
             assert store.count() == 0
-            assert pop._word_var.get() == "see"
-            assert pop._meaning_var.get() == "nhìn thấy"
-            # Second explicit Save confirms and saves "see = nhìn thấy"
+            assert pop._word_var.get() == "saw"
+            assert pop._meaning_var.get() == ""
+            assert "see" in pop._result_label.cget("text")
+            # User explicitly edits word to "see" and enters/looks up meaning -> saves cleanly
+            pop._word_var.set("see")
             pop._save_action()
+            assert len(pending) == 1
+            work2, on_ok2, _ = pending.pop(0)
+            on_ok2(work2())
             assert store.index_of("see") is not None
             assert store.get(store.index_of("see"))["meaning"] == "nhìn thấy"
             pop.destroy()
@@ -1316,4 +1321,649 @@ def test_f6_outside_click_not_on_emergency_dismisses_without_triggering_emergenc
         assert window.grab_current() is None
         assert emergency_calls == []
     finally:
+        window.destroy()
+
+
+# ============================================================================
+# B1. Word/meaning provenance, empty-word rejection & conservative Reading dict
+# ============================================================================
+
+def test_b1_completed_dict_and_ai_meanings_invalidated_on_word_edit_and_toggle(
+    monkeypatch, tmp_path, tk_root
+):
+    """Completed dictionary or AI auto-meanings must be cleared when word changes."""
+    monkeypatch.setattr(config, "data_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(config, "active_code", lambda: "en")
+    monkeypatch.setattr(config, "native_code", lambda: "vi")
+    monkeypatch.setattr(config, "uses_account_server", lambda: False)
+    monkeypatch.setattr(config, "account_user_id", lambda: 0)
+    monkeypatch.setattr(config, "account_token", lambda: "")
+    monkeypatch.setattr(dictionary, "has_headword", lambda _w, _l: False)
+    monkeypatch.setattr(ai_teacher, "is_configured", lambda: True)
+
+    pending = []
+    monkeypatch.setattr(
+        ui_common,
+        "run_async",
+        lambda _w, work, on_ok, on_err: pending.append((work, on_ok, on_err)),
+    )
+    monkeypatch.setattr(
+        dictionary,
+        "lookup_with_headword",
+        lambda q, s, n: ("saw", ["a cutting tool"]) if q == "saw" else ("", []),
+    )
+    monkeypatch.setattr(
+        ai_teacher,
+        "lemmatize_word",
+        lambda w, s="", **_kw: {"lemma": "see", "meaning": "to see", "part_of_speech": "verb", "note": ""},
+    )
+
+    store = VocabStore(str(tmp_path / "vocab.json"))
+    progress = Progress(str(tmp_path / "progress.json"))
+    window = tk.Toplevel(tk_root)
+    try:
+        app = _make_minimal_reading_app(window, store, progress)
+        passage = tk.Text(window)
+        passage.insert("1.0", "He saw a bird.")
+        passage.pack()
+
+        # 1. Completed dictionary result followed by manual word edit -> NEVER saves bird = a cutting tool
+        def _drive_dict_then_edit(pop):
+            pop._translate_action()
+            work, on_ok, _ = pending.pop(0)
+            on_ok(work())
+            assert pop._meaning_var.get() == "a cutting tool"
+            pop._word_var.set("bird")
+            assert pop._meaning_var.get() == ""
+            pop._save_action()
+            assert len(pending) == 1  # triggers lookup for "bird", does NOT save stale gloss
+            w2, ok2, _ = pending.pop(0)
+            ok2(w2())
+            assert store.count() == 0
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_dict_then_edit)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+
+        # 2. Completed AI result followed by manual word edit -> clears AI meaning
+        def _drive_ai_then_edit(pop):
+            pop._ai_refine_action()
+            work, on_ok, _ = pending.pop(0)
+            on_ok(work())
+            assert pop._word_var.get() == "see"
+            assert pop._meaning_var.get() == "to see"
+            pop._word_var.set("bird")
+            assert pop._meaning_var.get() == ""
+            assert store.count() == 0
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_ai_then_edit)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+
+        # 3. Surface/base toggle with already resolved auto meaning -> clears auto meaning
+        def _drive_toggle_clears_auto(pop):
+            pop._ai_refine_action()
+            # Served from cache for same scope/word/sentence
+            assert pop._word_var.get() == "see"
+            assert pop._meaning_var.get() == "to see"
+            pop._toggle_word_form()
+            assert pop._word_var.get() == "saw"
+            assert pop._meaning_var.get() == ""
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_toggle_clears_auto)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+
+        # 4. Empty target word rejected instead of silently restoring previous lemma
+        def _drive_empty_word_rejected(pop):
+            pop._meaning_var.set("đi")
+            pop._word_var.set("   ")
+            pop._save_action()
+            assert store.count() == 0
+            assert pending == []
+            pop._translate_action()
+            assert pending == []
+            pop._ai_refine_action()
+            assert pending == []
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_empty_word_rejected)
+        app._open_word_popup(passage, "went", "1.0", "1.2", "1.1", 100, 100)
+        assert store.count() == 0
+    finally:
+        window.destroy()
+
+
+def test_b1_manual_meaning_preserved_as_draft_and_requires_reconfirmation(
+    monkeypatch, tmp_path, tk_root
+):
+    monkeypatch.setattr(config, "data_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(config, "active_code", lambda: "en")
+    monkeypatch.setattr(config, "native_code", lambda: "vi")
+    monkeypatch.setattr(config, "uses_account_server", lambda: False)
+    monkeypatch.setattr(config, "account_user_id", lambda: 0)
+    monkeypatch.setattr(config, "account_token", lambda: "")
+    monkeypatch.setattr(dictionary, "has_headword", lambda _w, _l: False)
+    monkeypatch.setattr(ai_teacher, "is_configured", lambda: False)
+
+    store = VocabStore(str(tmp_path / "vocab.json"))
+    progress = Progress(str(tmp_path / "progress.json"))
+    window = tk.Toplevel(tk_root)
+    try:
+        app = _make_minimal_reading_app(window, store, progress)
+        passage = tk.Text(window)
+        passage.insert("1.0", "He saw a bird.")
+        passage.pack()
+
+        def _drive_manual_draft(pop):
+            # Enter manual meaning for "saw"
+            pop._meaning_var.set("con chim")
+            # Change word to "bird" -> manual draft preserved, confirmation required!
+            pop._word_var.set("bird")
+            assert pop._meaning_var.get() == "con chim"
+            # First Save prompts for explicit confirmation, does NOT save yet
+            pop._save_action()
+            assert store.count() == 0
+            assert "bird" in pop._result_label.cget("text")
+            # Changing word again resets confirmation
+            pop._word_var.set("sparrow")
+            assert pop._meaning_var.get() == "con chim"
+            pop._save_action()
+            assert store.count() == 0
+            # Second Save on unchanged "sparrow" confirms and saves!
+            pop._save_action()
+            assert store.index_of("sparrow") is not None
+            assert store.get(store.index_of("sparrow"))["meaning"] == "con chim"
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_manual_draft)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+    finally:
+        window.destroy()
+
+
+def test_b1_ambiguous_dutch_paarden_and_different_headword_in_translate_and_save(
+    monkeypatch, tmp_path, tk_root
+):
+    """Ambiguous Dutch 'paarden' with both 'paard' and 'paren' in WikDict SQLite must stay
+    conservative throughout resolve_lemma, dictionary.lookup_with_headword, Translate, and Save."""
+    monkeypatch.setattr(config, "data_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(config, "active_code", lambda: "nl")
+    monkeypatch.setattr(config, "native_code", lambda: "en")
+    monkeypatch.setattr(config, "uses_account_server", lambda: False)
+    monkeypatch.setattr(config, "account_user_id", lambda: 0)
+    monkeypatch.setattr(config, "account_token", lambda: "")
+    monkeypatch.setattr(ai_teacher, "is_configured", lambda: False)
+
+    dicts = tmp_path / "dicts"
+    dicts.mkdir()
+    db_path = dicts / "nl-en.sqlite3"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "CREATE TABLE simple_translation (written_rep TEXT, trans_list TEXT, max_score REAL)"
+        )
+        conn.executemany(
+            "INSERT INTO simple_translation VALUES (?, ?, ?)",
+            [
+                ("paard", "horse", 1.0),
+                ("paren", "to mate | pairs", 1.0),
+                ("fietsen", "to cycle", 1.0),
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Conservative F1 holds end-to-end in dictionary.lookup_with_headword too!
+    assert lemmatizer.resolve_lemma("paarden", "nl").lemma == "paarden"
+    assert dictionary.lookup_with_headword("paarden", "nl", "en") == ("", [])
+    # Unambiguous inflection still resolves cleanly
+    assert dictionary.lookup_with_headword("fietsten", "nl", "en") == ("fietsen", ["to cycle"])
+
+    monkeypatch.setattr(
+        ui_common,
+        "run_async",
+        lambda _w, work, on_ok, _on_err: on_ok(work()),
+    )
+
+    store = VocabStore(str(tmp_path / "vocab.json"))
+    progress = Progress(str(tmp_path / "progress.json"))
+    window = tk.Toplevel(tk_root)
+    try:
+        app = _make_minimal_reading_app(window, store, progress)
+        passage = tk.Text(window)
+        passage.insert("1.0", "De paarden lopen in het veld.")
+        passage.pack()
+
+        def _drive_paarden(pop):
+            assert pop._word_var.get() == "paarden"
+            pop._translate_action()
+            assert pop._word_var.get() == "paarden"
+            assert pop._meaning_var.get() == ""
+            pop._save_action()
+            assert store.count() == 0
+            assert pop._word_var.get() == "paarden"
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_paarden)
+        app._open_word_popup(passage, "paarden", "1.3", "1.10", "1.5", 100, 100)
+
+        # Dictionary returning a different headword after manual word selection:
+        # BOTH Translate and Save refuse to silently adopt or fill its gloss.
+        monkeypatch.setattr(
+            dictionary,
+            "lookup_with_headword",
+            lambda q, s, n: ("paren", ["to mate"]),
+        )
+
+        def _drive_manual_mismatch(pop):
+            pop._word_var.set("paarden")
+            pop._translate_action()
+            assert pop._word_var.get() == "paarden"
+            assert pop._meaning_var.get() == ""
+            assert "paren" in pop._result_label.cget("text")
+            pop._save_action()
+            assert store.count() == 0
+            assert pop._word_var.get() == "paarden"
+            assert pop._meaning_var.get() == ""
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_manual_mismatch)
+        app._open_word_popup(passage, "paarden", "1.3", "1.10", "1.5", 100, 100)
+    finally:
+        window.destroy()
+
+
+# ============================================================================
+# B2. Inflight request lifecycle independent of widget destruction
+# ============================================================================
+
+def test_b2_inflight_cleanup_on_destroyed_popup_success_and_failure_and_reopen(
+    monkeypatch, tmp_path, tk_root
+):
+    """Closing popup while AI refinement is pending suppresses UI callbacks (as real
+    ui_common.run_async does), yet worker finally MUST release the inflight key on both
+    success and failure without allowing duplicate concurrent calls or modifying new popups."""
+    monkeypatch.setattr(config, "data_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(config, "active_code", lambda: "en")
+    monkeypatch.setattr(config, "native_code", lambda: "vi")
+    monkeypatch.setattr(config, "uses_account_server", lambda: False)
+    monkeypatch.setattr(config, "account_user_id", lambda: 0)
+    monkeypatch.setattr(config, "account_token", lambda: "")
+    monkeypatch.setattr(dictionary, "has_headword", lambda _w, _l: False)
+    monkeypatch.setattr(ai_teacher, "is_configured", lambda: True)
+
+    pending = []
+    monkeypatch.setattr(
+        ui_common,
+        "run_async",
+        lambda widget, work, on_ok, on_err: pending.append((widget, work, on_ok, on_err)),
+    )
+
+    ai_calls = []
+    ai_behavior = {"mode": "ok"}
+
+    def _fake_ai(w, s="", **_kw):
+        ai_calls.append((w, s))
+        if ai_behavior["mode"] == "fail":
+            raise RuntimeError("transient network failure")
+        return {"lemma": "see", "meaning": "nhìn thấy", "part_of_speech": "verb", "note": ""}
+
+    monkeypatch.setattr(ai_teacher, "lemmatize_word", _fake_ai)
+
+    store = VocabStore(str(tmp_path / "vocab.json"))
+    progress = Progress(str(tmp_path / "progress.json"))
+    window = tk.Toplevel(tk_root)
+    try:
+        app = _make_minimal_reading_app(window, store, progress)
+        passage = tk.Text(window)
+        passage.insert("1.0", "He saw a bird.")
+        passage.pack()
+
+        # 1. Start AI refine, close popup BEFORE worker runs (success path, callback suppressed)
+        def _drive_open_and_close(pop):
+            pop._ai_refine_action()
+            assert len(pending) == 1
+            assert len(app._get_ai_lemma_inflight()) == 1
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_open_and_close)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+
+        # While worker #1 is STILL running, reopening popup must NOT spawn a duplicate concurrent call!
+        def _drive_reopen_while_inflight(pop):
+            pop._ai_refine_action()
+            assert len(pending) == 1  # deduplicated!
+            # Now worker #1 finishes while popup #1 is destroyed (UI callback suppressed as in run_async)
+            w1, work1, on_ok1, on_err1 = pending.pop(0)
+            assert not w1.winfo_exists()
+            result1 = work1()
+            if w1.winfo_exists():
+                on_ok1(result1)
+            # Inflight MUST be released immediately by worker finally!
+            assert len(app._get_ai_lemma_inflight()) == 0
+            # Replacement popup #2 was NOT modified by stale popup #1!
+            assert pop._word_var.get() == "saw"
+            assert pop._meaning_var.get() == ""
+            # Now a subsequent request on popup #2 succeeds cleanly!
+            pop._ai_refine_action()
+            assert len(pending) == 1
+            w2, work2, on_ok2, _ = pending.pop(0)
+            on_ok2(work2())
+            assert pop._word_var.get() == "see"
+            assert pop._meaning_var.get() == "nhìn thấy"
+            assert len(app._get_ai_lemma_inflight()) == 0
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_reopen_while_inflight)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+        assert len(ai_calls) == 2
+
+        # 2. Failure path on destroyed popup also releases inflight cleanly
+        app._get_ai_lemma_cache().clear()
+        ai_behavior["mode"] = "fail"
+
+        monkeypatch.setattr(window, "wait_window", _drive_open_and_close)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+        w_fail, work_fail, _ok_fail, on_err_fail = pending.pop(0)
+        assert not w_fail.winfo_exists()
+        with pytest.raises(RuntimeError, match="transient network failure"):
+            work_fail()
+        # Even though on_err_fail is suppressed on destroyed widget, inflight is clean!
+        assert len(app._get_ai_lemma_inflight()) == 0
+
+        # Subsequent request after failure recovers and succeeds!
+        ai_behavior["mode"] = "ok"
+
+        def _drive_recover_after_failure(pop):
+            pop._ai_refine_action()
+            assert len(pending) == 1
+            _, work_ok, on_ok_ok, _ = pending.pop(0)
+            on_ok_ok(work_ok())
+            assert pop._word_var.get() == "see"
+            assert pop._meaning_var.get() == "nhìn thấy"
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_recover_after_failure)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+    finally:
+        window.destroy()
+
+
+# ============================================================================
+# B3. Account-bound AI request dispatch, logout/switch & non-account mode
+# ============================================================================
+
+def test_b3_account_bound_dispatch_switch_logout_roundtrip_and_non_account(
+    monkeypatch, tmp_path, tk_root
+):
+    """Verify every B3 scenario end-to-end through ReadingApp -> ai_teacher -> AIService -> account_client."""
+    auth_state = {
+        "uses_proxy": True,
+        "uid": 101,
+        "token": "secret-token-A",
+        "epoch": 1,
+        "gen": 1,
+    }
+    monkeypatch.setattr(config, "data_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(config, "active_code", lambda: "en")
+    monkeypatch.setattr(config, "native_code", lambda: "vi")
+    monkeypatch.setattr(config, "uses_account_server", lambda: auth_state["uses_proxy"])
+    monkeypatch.setattr(config, "account_user_id", lambda: auth_state["uid"])
+    monkeypatch.setattr(config, "account_token", lambda: auth_state["token"])
+    monkeypatch.setattr(config, "account_auth_epoch", lambda: auth_state["epoch"])
+    monkeypatch.setattr(dictionary, "has_headword", lambda _w, _l: False)
+    monkeypatch.setattr(ai_teacher, "is_configured", lambda: True)
+
+    direct_provider_calls = []
+
+    class _SpyDirectProvider:
+        def lemmatize_word(self, request):
+            direct_provider_calls.append(request)
+            from ai.base import LemmatizeWordResult
+
+            return LemmatizeWordResult(
+                lemma="see", meaning="nhìn thấy (direct)", part_of_speech="verb", note=""
+            )
+
+    svc = AIService(provider=_SpyDirectProvider())
+    monkeypatch.setattr("ai.service._service", svc)
+
+    client_dispatches = []
+    on_client_call = {"hook": None}
+
+    def _fake_client_lemmatize(
+        word,
+        sentence="",
+        *,
+        language_code=None,
+        native_language=None,
+        token=None,
+        auth_revalidator=None,
+    ):
+        if callable(auth_revalidator):
+            auth_revalidator()
+        client_dispatches.append((word, language_code, native_language, token))
+        if callable(on_client_call["hook"]):
+            on_client_call["hook"]()
+        return {"lemma": "see", "meaning": "nhìn thấy", "part_of_speech": "verb", "note": ""}
+
+    monkeypatch.setattr(account_client, "lemmatize_word", _fake_client_lemmatize)
+
+    pending = []
+    monkeypatch.setattr(
+        ui_common,
+        "run_async",
+        lambda _w, work, on_ok, on_err: pending.append((work, on_ok, on_err)),
+    )
+
+    store = VocabStore(str(tmp_path / "vocab.json"))
+    progress = Progress(str(tmp_path / "progress.json"))
+    window = tk.Toplevel(tk_root)
+    try:
+        app = _make_minimal_reading_app(window, store, progress)
+        app.account_generation_reader = lambda: auth_state["gen"]
+        passage = tk.Text(window)
+        passage.insert("1.0", "He saw a bird.")
+        passage.pack()
+
+        # 1. Account A schedules, then Account B becomes active BEFORE worker dispatch -> REFUSED!
+        def _drive_switch_before_dispatch(pop):
+            pop._ai_refine_action()
+            assert len(pending) == 1
+            auth_state["uid"] = 202
+            auth_state["token"] = "secret-token-B"
+            auth_state["epoch"] += 1
+            auth_state["gen"] += 1
+            work, on_ok, on_err = pending.pop(0)
+            with pytest.raises(AIError) as exc_info:
+                work()
+            # Token must NEVER leak in error message or repr
+            assert "secret-token-A" not in str(exc_info.value)
+            assert "secret-token-B" not in str(exc_info.value)
+            on_err(exc_info.value)
+            assert client_dispatches == []
+            assert direct_provider_calls == []
+            assert len(app._get_ai_lemma_cache()) == 0
+            assert len(app._get_ai_lemma_inflight()) == 0
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_switch_before_dispatch)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+
+        # 2. Account logout before dispatch (even if OPENAI_API_KEY exists) -> NEVER falls back to direct provider!
+        auth_state.update({"uses_proxy": True, "uid": 101, "token": "secret-token-A", "epoch": 10, "gen": 10})
+        monkeypatch.setattr(config, "OPENAI_API_KEY", "sk-dev-test-key-must-not-be-used")
+
+        def _drive_logout_before_dispatch(pop):
+            pop._ai_refine_action()
+            assert len(pending) == 1
+            auth_state["uses_proxy"] = False
+            auth_state["uid"] = 0
+            auth_state["token"] = ""
+            auth_state["epoch"] += 1
+            auth_state["gen"] += 1
+            work, _on_ok, on_err = pending.pop(0)
+            with pytest.raises(AIError) as exc_info:
+                work()
+            on_err(exc_info.value)
+            assert client_dispatches == []
+            assert direct_provider_calls == []
+            assert len(app._get_ai_lemma_cache()) == 0
+            assert len(app._get_ai_lemma_inflight()) == 0
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_logout_before_dispatch)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+
+        # 3. Account switch WHILE request is running -> rejected after return, NOT cached, NOT applied
+        auth_state.update({"uses_proxy": True, "uid": 101, "token": "secret-token-A", "epoch": 20, "gen": 20})
+
+        def _switch_mid_flight():
+            auth_state["uid"] = 202
+            auth_state["token"] = "secret-token-B"
+            auth_state["epoch"] += 1
+            auth_state["gen"] += 1
+
+        on_client_call["hook"] = _switch_mid_flight
+
+        def _drive_switch_while_running(pop):
+            pop._ai_refine_action()
+            work, on_ok, on_err = pending.pop(0)
+            with pytest.raises(AIError) as exc_info:
+                work()
+            on_err(exc_info.value)
+            # Dispatched with Account A's bound token only; never Account B's token!
+            assert client_dispatches == [("saw", "en", "vi", "secret-token-A")]
+            assert len(app._get_ai_lemma_cache()) == 0
+            assert pop._word_var.get() == "saw"
+            assert pop._meaning_var.get() == ""
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_switch_while_running)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+
+        # 4. Switch away and back (A -> B -> A) BEFORE callback completes -> MUST BE REJECTED!
+        client_dispatches.clear()
+        on_client_call["hook"] = None
+        auth_state.update({"uses_proxy": True, "uid": 101, "token": "secret-token-A", "epoch": 30, "gen": 30})
+
+        def _drive_switch_away_and_back(pop):
+            pop._ai_refine_action()
+            work, on_ok, _on_err = pending.pop(0)
+            result = work()
+            # Switch A -> B -> A before UI callback runs (epoch/generation bumped!)
+            auth_state.update({"uid": 202, "token": "secret-token-B", "epoch": 31, "gen": 31})
+            auth_state.update({"uid": 101, "token": "secret-token-A", "epoch": 32, "gen": 32})
+            on_ok(result)
+            assert pop._word_var.get() == "saw"
+            assert pop._meaning_var.get() == ""
+            assert len(app._get_ai_lemma_cache()) == 0
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_switch_away_and_back)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+
+        # 5. Normal unchanged-account request -> succeeds, caches with hashed fingerprint (NO raw token!)
+        client_dispatches.clear()
+        auth_state.update({"uses_proxy": True, "uid": 101, "token": "secret-token-A", "epoch": 40, "gen": 40})
+
+        def _drive_normal_account(pop):
+            pop._ai_refine_action()
+            work, on_ok, _ = pending.pop(0)
+            on_ok(work())
+            assert client_dispatches == [("saw", "en", "vi", "secret-token-A")]
+            assert pop._word_var.get() == "see"
+            assert pop._meaning_var.get() == "nhìn thấy"
+            assert len(app._get_ai_lemma_cache()) == 1
+            for k in app._get_ai_lemma_cache().keys():
+                assert "secret-token-A" not in repr(k)
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_normal_account)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+
+        # 6. Explicit non-account provider behavior preserved cleanly
+        client_dispatches.clear()
+        direct_provider_calls.clear()
+        auth_state.update({"uses_proxy": False, "uid": 0, "token": "", "epoch": 50, "gen": 50})
+
+        def _drive_explicit_non_account(pop):
+            pop._ai_refine_action()
+            work, on_ok, _ = pending.pop(0)
+            on_ok(work())
+            assert client_dispatches == []
+            assert len(direct_provider_calls) == 1
+            assert pop._word_var.get() == "see"
+            assert pop._meaning_var.get() == "nhìn thấy (direct)"
+            pop._close_action()
+
+        monkeypatch.setattr(window, "wait_window", _drive_explicit_non_account)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+    finally:
+        window.destroy()
+
+
+def test_b2_real_run_async_destroyed_widget_suppresses_callback_and_cleans_inflight(
+    monkeypatch, tmp_path, tk_root
+):
+    """Exercise the REAL ui_common.run_async thread + Tk after() delivery on a destroyed popup."""
+    monkeypatch.setattr(config, "data_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(config, "active_code", lambda: "en")
+    monkeypatch.setattr(config, "native_code", lambda: "vi")
+    monkeypatch.setattr(config, "uses_account_server", lambda: False)
+    monkeypatch.setattr(config, "account_user_id", lambda: 0)
+    monkeypatch.setattr(config, "account_token", lambda: "")
+    monkeypatch.setattr(dictionary, "has_headword", lambda _w, _l: False)
+    monkeypatch.setattr(ai_teacher, "is_configured", lambda: True)
+
+    worker_started = threading.Event()
+    allow_worker_finish = threading.Event()
+    worker_exited = threading.Event()
+
+    def _blocking_ai(w, s="", **_kw):
+        worker_started.set()
+        allow_worker_finish.wait(timeout=5.0)
+        try:
+            return {"lemma": "see", "meaning": "nhìn thấy", "part_of_speech": "verb", "note": ""}
+        finally:
+            worker_exited.set()
+
+    monkeypatch.setattr(ai_teacher, "lemmatize_word", _blocking_ai)
+
+    store = VocabStore(str(tmp_path / "vocab.json"))
+    progress = Progress(str(tmp_path / "progress.json"))
+    window = tk.Toplevel(tk_root)
+    try:
+        app = _make_minimal_reading_app(window, store, progress)
+        passage = tk.Text(window)
+        passage.insert("1.0", "He saw a bird.")
+        passage.pack()
+
+        def _drive(pop):
+            pop._ai_refine_action()
+            assert worker_started.wait(timeout=3.0)
+            assert len(app._get_ai_lemma_inflight()) == 1
+            # Destroy popup while real worker thread is still blocked!
+            pop._close_action()
+            assert not pop.winfo_exists()
+
+        monkeypatch.setattr(window, "wait_window", _drive)
+        app._open_word_popup(passage, "saw", "1.3", "1.6", "1.4", 100, 100)
+
+        # Unblock worker thread; real ui_common.run_async drops UI callback because pop is gone.
+        allow_worker_finish.set()
+        assert worker_exited.wait(timeout=3.0)
+
+        # Poll briefly for worker's finally block to release inflight under lock
+        import time
+
+        deadline = time.monotonic() + 2.0
+        while app._get_ai_lemma_inflight() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        window.update()
+        assert len(app._get_ai_lemma_inflight()) == 0
+    finally:
+        allow_worker_finish.set()
         window.destroy()

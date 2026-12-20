@@ -192,6 +192,31 @@ _LEMMA_POS = _ENRICHMENT_POS | frozenset(
 
 
 @dataclass(frozen=True)
+class LemmatizeAuthContext:
+    """Initiating authentication context bound to one contextual lemmatization request.
+
+    ``token`` is excluded from ``repr`` so credentials never leak into logs or
+    diagnostics. Account-proxied requests must revalidate this context before
+    dispatch and must never substitute another account's token or fall back to
+    a direct desktop AI provider.
+    """
+
+    use_account_proxy: bool
+    user_id: int = 0
+    token: str = field(default="", repr=False)
+    auth_epoch: int = 0
+    account_generation: int = 0
+
+    def token_fingerprint(self) -> str:
+        """Non-reversible short digest for cache-key scoping (never raw token)."""
+        import hashlib
+
+        if not self.token:
+            return ""
+        return hashlib.sha256(self.token.encode("utf-8")).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
 class LemmatizeWordRequest:
     """Request contextual base/citation form for one clicked word in a sentence."""
 

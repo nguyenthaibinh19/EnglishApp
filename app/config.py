@@ -497,6 +497,25 @@ def _write_settings(payload: dict):
     os.replace(tmp, path)
 
 
+# Trạng thái tài khoản trong phiên chạy: tăng đơn điệu mỗi khi phiên đăng nhập đổi.
+_ACCOUNT_AUTH_EPOCH = 0
+_LAST_AUTH_IDENTITY = ("", 0)
+
+
+def account_auth_epoch() -> int:
+    """Monotonic counter bumped on account login, logout, or identity change.
+
+    Allows async callers to detect switch-away-and-back (A -> B -> A) transitions.
+    """
+    return _ACCOUNT_AUTH_EPOCH
+
+
+def _bump_account_auth_epoch() -> int:
+    global _ACCOUNT_AUTH_EPOCH
+    _ACCOUNT_AUTH_EPOCH += 1
+    return _ACCOUNT_AUTH_EPOCH
+
+
 def save_account(username: str, token: str, user_id: int = None):
     """Nhớ phiên đăng nhập. Không lưu API key trên máy người học."""
     identity = environment_identity()
@@ -516,6 +535,7 @@ def save_account(username: str, token: str, user_id: int = None):
     if user_id is not None:
         payload["account_user_id"] = int(user_id)
     _write_settings(payload)
+    _bump_account_auth_epoch()
     reload()
 
 
@@ -541,6 +561,7 @@ def clear_account():
     payload.pop("account_user_id", None)
     payload.pop("openai_api_key", None)
     _write_settings(payload)
+    _bump_account_auth_epoch()
     reload()
     try:
         import account_sync_engine
@@ -836,7 +857,7 @@ def reload():
     """
     global OPENAI_API_KEY, OPENAI_MODEL, OPENAI_BASE_URL
     global ACCOUNT_SERVER_URL, ACCOUNT_TOKEN, APP_VERSION, SETTINGS_FILE
-    global _DATA_ROOT_ERROR
+    global _DATA_ROOT_ERROR, _LAST_AUTH_IDENTITY
 
     app_environment.reset_identity_cache()
     identity = environment_identity()
@@ -1002,6 +1023,10 @@ def reload():
     if token and not app_environment.settings_token_compatible(settings, identity):
         token = ""
     ACCOUNT_TOKEN = token
+    new_identity = (ACCOUNT_TOKEN, account_user_id())
+    if new_identity != _LAST_AUTH_IDENTITY:
+        _LAST_AUTH_IDENTITY = new_identity
+        _bump_account_auth_epoch()
 
 
 def ai_is_configured() -> bool:

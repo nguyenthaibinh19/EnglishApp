@@ -237,10 +237,25 @@ def lemmatize_word(
     language_code: str = None,
     native_language: str = None,
     token: str = None,
+    auth_revalidator=None,
 ) -> dict:
-    """Request contextual lemma / citation form via account server. Never receives an API key."""
+    """Request contextual lemma / citation form via account server. Never receives an API key.
+
+    When ``auth_revalidator`` is supplied, it is invoked immediately before HTTP
+    dispatch so stale or switched account sessions are refused without sending
+    another account's credentials.
+    """
+    if callable(auth_revalidator):
+        try:
+            auth_revalidator()
+        except AccountError:
+            raise
+        except Exception as error:
+            raise AccountError(str(error)) from error
     profile = config.current_language()
-    auth_token = config.account_token() if token is None else token
+    auth_token = config.account_token() if token is None else str(token or "")
+    if token is not None and not auth_token:
+        raise AccountError("Phiên đăng nhập đã thay đổi hoặc đã đăng xuất.")
     return _post(
         "/api/lemmatize",
         {

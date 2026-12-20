@@ -1706,6 +1706,9 @@ class StudyMasterApp:
                 on_skip=self._skip_reading,
                 required=False,
                 locked=True,
+                account_generation_reader=lambda: int(
+                    getattr(self, "_account_generation", 0) or 0
+                ),
             )
 
         def failed(error):
