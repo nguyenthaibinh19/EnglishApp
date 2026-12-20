@@ -30,6 +30,7 @@ FILES=(
   app_environment.py
   config.py
   languages.py
+  lemmatize_quota.py
   listening.py
   listening_content.py
   reading_schema.py

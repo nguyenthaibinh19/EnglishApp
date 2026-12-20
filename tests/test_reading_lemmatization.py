@@ -527,6 +527,7 @@ def _raw_post(url: str, body: dict, token: str = "") -> tuple[int, dict]:
 
 
 def test_f4_f5_account_server_lemmatize_validation_auth_and_rate_limit(monkeypatch, tmp_path):
+    monkeypatch.setenv("LEMMATIZE_QUOTA_DIR", str(tmp_path))
     account_server._reset_lemmatize_guard()
     accounts_dir = tmp_path / "accounts"
     accounts_dir.mkdir(parents=True, exist_ok=True)
@@ -635,9 +636,14 @@ def test_f4_f5_account_server_lemmatize_validation_auth_and_rate_limit(monkeypat
             "note": "",
         }
 
-        # 7. F5 per-account rate limit returns 429 without invoking provider
+        # 7. F5 persistent per-account rate limit returns 429 without invoking provider
         tight_guard = account_server._LemmatizeUsageGuard(
-            max_per_window=2, window_seconds=60.0, max_concurrent_per_user=1
+            db_path=str(tmp_path / "tight_quota.db"),
+            max_per_window=2,
+            window_seconds=60.0,
+            max_per_user_day=10,
+            max_global_day=50,
+            max_concurrent_per_user=1,
         )
         monkeypatch.setattr(account_server, "_LEMMATIZE_GUARD", tight_guard)
         calls_before = len(ai_calls)
@@ -2187,3 +2193,80 @@ def test_c2_bound_account_proxy_context_never_falls_through_to_direct_provider(m
     assert res_non_acct.meaning == "direct"
     assert len(direct_calls) == 2
     assert len(http_calls) == 1
+
+
+# ============================================================================
+# VPS Production Hardening: Persistent Quota, Global Cap, Fail-Closed & Caddy
+# ============================================================================
+
+def test_vps_persistent_lemmatize_quota_survives_restart_and_enforces_daily_global_caps(tmp_path):
+    import lemmatize_quota
+
+    db_file = tmp_path / "lemmatize_quota.db"
+    t0 = 1_766_000_000.0  # fixed UTC day
+
+    # Instance 1: consume 2 of 2 per-minute window & 2 of 3 per-user daily quota
+    g1 = lemmatize_quota.PersistentLemmatizeGuard(
+        db_path=str(db_file),
+        max_per_window=2,
+        window_seconds=60.0,
+        max_per_user_day=3,
+        max_global_day=4,
+        max_concurrent_per_user=2,
+        max_concurrent_global=4,
+    )
+    ok1, st1, _ = g1.try_acquire(10, now=t0)
+    assert (ok1, st1) == (True, 200)
+    g1.release(10)
+    ok2, st2, _ = g1.try_acquire(10, now=t0 + 5)
+    assert (ok2, st2) == (True, 200)
+    g1.release(10)
+
+    # Simulate service restart -> brand new instance reading same SQLite file!
+    g2 = lemmatize_quota.PersistentLemmatizeGuard(
+        db_path=str(db_file),
+        max_per_window=2,
+        window_seconds=60.0,
+        max_per_user_day=3,
+        max_global_day=4,
+        max_concurrent_per_user=2,
+        max_concurrent_global=4,
+    )
+    # Still within 60s window -> 3rd hit for user 10 blocked with 429!
+    ok3, st3, _ = g2.try_acquire(10, now=t0 + 10)
+    assert (ok3, st3) == (False, 429)
+
+    # After 61s window rolls over -> user 10 gets 3rd daily hit, then 4th daily hit blocked!
+    ok4, st4, _ = g2.try_acquire(10, now=t0 + 61)
+    assert (ok4, st4) == (True, 200)
+    g2.release(10)
+    ok5, st5, _ = g2.try_acquire(10, now=t0 + 122)
+    assert (ok5, st5) == (False, 429)
+
+    # User 20 consumes the 4th global daily hit -> global cap reached -> User 30 gets 429!
+    ok6, st6, _ = g2.try_acquire(20, now=t0 + 123)
+    assert (ok6, st6) == (True, 200)
+    g2.release(20)
+    ok7, st7, _ = g2.try_acquire(30, now=t0 + 124)
+    assert (ok7, st7) == (False, 429)
+
+    # Fail-closed (503) when DB path is an existing directory (cannot open SQLite file)
+    bad_dir = tmp_path / "not_a_file"
+    bad_dir.mkdir()
+    g_bad = lemmatize_quota.PersistentLemmatizeGuard(db_path=str(bad_dir))
+    ok_bad, st_bad, _ = g_bad.try_acquire(10, now=t0)
+    assert (ok_bad, st_bad) == (False, 503)
+
+
+def test_vps_caddyfile_has_edge_timeouts_body_cap_and_security_headers():
+    from pathlib import Path
+
+    caddy = (Path(__file__).resolve().parents[1] / "deploy" / "hetzner" / "Caddyfile").read_text(
+        encoding="utf-8"
+    )
+    assert "read_body" in caddy
+    assert "read_header" in caddy
+    assert "max_size 80KB" in caddy
+    assert "response_header_timeout" in caddy
+    assert "X-Content-Type-Options" in caddy
+    assert "reverse_proxy 127.0.0.1:8765" in caddy

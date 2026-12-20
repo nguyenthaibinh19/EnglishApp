@@ -1,5 +1,32 @@
 # setup.sh thay TEN_MIEN bằng tên miền thật.
+{
+	servers {
+		timeouts {
+			read_body 15s
+			read_header 10s
+			write 90s
+			idle 2m
+		}
+	}
+}
+
 TEN_MIEN {
 	encode gzip
-	reverse_proxy 127.0.0.1:8765
+
+	request_body {
+		max_size 80KB
+	}
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+	}
+
+	reverse_proxy 127.0.0.1:8765 {
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 75s
+		}
+	}
 }

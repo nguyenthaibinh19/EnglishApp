@@ -15,15 +15,13 @@ import getpass
 import os
 import re
 import sys
-import threading
-import time
-from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import account_store
 import ai_teacher
 import config
 import languages
+import lemmatize_quota
 import sync_http
 from ai.base import sanitize_lemmatize_ai_payload
 
@@ -31,89 +29,16 @@ from ai.base import sanitize_lemmatize_ai_payload
 HOST = (os.getenv("ACCOUNT_BIND") or "0.0.0.0").strip() or "0.0.0.0"
 PORT = int(os.getenv("ACCOUNT_PORT") or "8765")
 _MAX_BODY = 80_000
+_LEMMATIZE_MAX_BODY = 8_192
+
+# Backward-compatible alias for tests that instantiate a custom guard.
+_LemmatizeUsageGuard = lemmatize_quota.PersistentLemmatizeGuard
+_LEMMATIZE_GUARD = lemmatize_quota.build_default_guard()
 
 
-class _LemmatizeUsageGuard:
-    """In-process per-account sliding-window & concurrency guard for /api/lemmatize.
-
-    Note: Protects one running server process against rapid popup bursts and
-    concurrent floods. Persistent cross-restart quotas and global spend caps
-    still require deployment-level controls before VPS rollout.
-    """
-
-    def __init__(
-        self,
-        *,
-        max_per_window: int = 30,
-        window_seconds: float = 60.0,
-        max_concurrent_per_user: int = 2,
-        max_concurrent_global: int = 8,
-    ):
-        self.max_per_window = max(1, int(max_per_window))
-        self.window_seconds = max(1.0, float(window_seconds))
-        self.max_concurrent_per_user = max(1, int(max_concurrent_per_user))
-        self.max_concurrent_global = max(1, int(max_concurrent_global))
-        self._lock = threading.Lock()
-        self._timestamps: dict[int, deque[float]] = {}
-        self._inflight_user: dict[int, int] = {}
-        self._inflight_global: int = 0
-
-    def try_acquire(self, user_id: int, *, now: float = None) -> tuple[bool, str]:
-        ts = time.monotonic() if now is None else float(now)
-        uid = int(user_id)
-        with self._lock:
-            if self._inflight_global >= self.max_concurrent_global:
-                return False, "Hệ thống đang bận, hãy thử lại sau."
-            if self._inflight_user.get(uid, 0) >= self.max_concurrent_per_user:
-                return False, "Đang có yêu cầu chuẩn hóa từ khác đang xử lý."
-            bucket = self._timestamps.setdefault(uid, deque())
-            cutoff = ts - self.window_seconds
-            while bucket and bucket[0] <= cutoff:
-                bucket.popleft()
-            if len(bucket) >= self.max_per_window:
-                return False, "Bạn gửi yêu cầu quá nhanh. Hãy thử lại sau ít phút."
-            bucket.append(ts)
-            self._inflight_user[uid] = self._inflight_user.get(uid, 0) + 1
-            self._inflight_global += 1
-            return True, ""
-
-    def release(self, user_id: int) -> None:
-        uid = int(user_id)
-        with self._lock:
-            current = self._inflight_user.get(uid, 0)
-            if current <= 1:
-                self._inflight_user.pop(uid, None)
-            else:
-                self._inflight_user[uid] = current - 1
-            if self._inflight_global > 0:
-                self._inflight_global -= 1
-
-    def reset(self) -> None:
-        with self._lock:
-            self._timestamps.clear()
-            self._inflight_user.clear()
-            self._inflight_global = 0
-
-
-def _env_pos_int(name: str, default: int) -> int:
-    try:
-        val = int((os.getenv(name) or "").strip() or default)
-        return val if val > 0 else default
-    except ValueError:
-        return default
-
-
-_LEMMATIZE_GUARD = _LemmatizeUsageGuard(
-    max_per_window=_env_pos_int("LEMMATIZE_RATE_LIMIT_PER_MIN", 30),
-    window_seconds=60.0,
-    max_concurrent_per_user=_env_pos_int("LEMMATIZE_MAX_CONCURRENT_PER_USER", 2),
-    max_concurrent_global=_env_pos_int("LEMMATIZE_MAX_CONCURRENT_GLOBAL", 8),
-)
-
-
-def _reset_lemmatize_guard() -> None:
-    """Test helper to clear in-process /api/lemmatize rate/concurrency state."""
-    _LEMMATIZE_GUARD.reset()
+def _reset_lemmatize_guard(*, clear_db: bool = True) -> None:
+    """Test helper to clear /api/lemmatize rate/quota/concurrency state."""
+    _LEMMATIZE_GUARD.reset(clear_db=clear_db)
 
 
 def _bearer(header: str) -> str:
@@ -138,12 +63,28 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
             self._send(status, body)
             return
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0 or length > _MAX_BODY:
+        max_body = _LEMMATIZE_MAX_BODY if self.path == "/api/lemmatize" else _MAX_BODY
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self._send(400, {"error": "Yêu cầu không hợp lệ."})
+            return
+        if length <= 0 or length > max_body:
             self._send(400, {"error": "Yêu cầu không hợp lệ."})
             return
         try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if self.path == "/api/lemmatize":
+                raw_bytes = sync_http._read_bounded(self.rfile, length)
+                if len(raw_bytes) != length:
+                    self._send(400, {"error": "Yêu cầu không hợp lệ."})
+                    return
+                payload = json.loads(raw_bytes.decode("utf-8"))
+            else:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+        except sync_http._BodyTimeout:
+            self.close_connection = True
+            self._send(408, {"error": "Hết thời gian đọc yêu cầu."})
+            return
         except (json.JSONDecodeError, UnicodeError):
             self._send(400, {"error": "Yêu cầu không hợp lệ."})
             return
@@ -213,9 +154,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/lemmatize":
                 uid = int(user["id"])
-                allowed, reason = _LEMMATIZE_GUARD.try_acquire(uid)
+                allowed, deny_status, reason = _LEMMATIZE_GUARD.try_acquire(uid)
                 if not allowed:
-                    self._send(429, {"error": reason})
+                    self._send(deny_status, {"error": reason})
                     return
                 try:
                     self._send(200, _lemmatize(payload))
