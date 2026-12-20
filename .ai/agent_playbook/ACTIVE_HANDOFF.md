@@ -7,29 +7,30 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 - **Canonical main (verified):** `e6419d0a95875df3bf119a6076e954555cb4d8ee`
 - **PR #46 branch (untouched, unmerged):** `phase20.3b/production-connected-validation` at `e64e711b52103547979e5e88710416f4e6cbdfcb` (R4 impl `cd490bce…`, reviewed tip `557a1925…`, accepted docs `59d93a34…`)
 - **Active review branch:** `feat/ui-unification` (PR [#47](https://github.com/nguyenthaibinh19/EnglishApp/pull/47) targeting `phase20.3b/production-connected-validation`, unmerged)
-- **Prior reviewed PR #47 commits:** `8d2f15b1b035` / `a0dad1d1cc45`; F1–F4 `96ef8bfcc985` / `98eba109577d`; F3 rotation `4d2aab8c5ba8` / `04828f2d69cd`; locked Adaptive `6c4fb4f84d10` / `afd4899701d9`
-- **Locked Adaptive safety correction commit SHA (F1–F3):** `9e3af9fa529314817b320c0c2c8a7adf23f367f0` (5 files)
+- **Prior reviewed PR #47 commits (historical):** `8d2f15b1b035` / `a0dad1d1cc45`; F1–F4 `96ef8bfcc985` / `98eba109577d`; F3 rotation `4d2aab8c5ba8` / `04828f2d69cd`; locked Adaptive `6c4fb4f84d10` / `afd4899701d9`; locked safety F1–F3 `9e3af9fa5293` / `d53915bd0a2d`
+- **Current implementation SHA (terminal finalization fix):** `c7eb6a7e2baf6a2df84c2555b2de2e80cc837fb1` (3 files)
 - **Canonical ≠ Memory tip:** Personal AI Brain read-only MCP at canonical main `e6419d0a9587`; Layer 4 `chk_6b15668ee6194965` `superseded` (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`).
 
 ## 2. Active task and scope
 
-- **Task:** PR #47 locked ScreenGuard Adaptive Vocabulary safety corrections F1–F3 (`9e3af9fa5293` + docs checkpoint).
+- **Task:** PR #47 exception-safe terminal finalization fix + real scheduled parent guard recovery test (`c7eb6a7e2baf` + docs checkpoint).
 - **Status:** `DEVELOPER-TESTED` / `PENDING TECH LEAD REVIEW`.
-- **Local EXE (untouched):** `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe` remains prior `6c4fb4f84d10` Owner trial build (`8432D68B…`, predates `9e3af9fa5293`); v1.5.0 backup `langstudyguard.v1.5.0.exe.bak` (`6954DBDA…`) untouched. Public GitHub Release remains **v1.5.0**.
+- **Current local installed EXE (untouched):** `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe` is the prior `6c4fb4f84d10` Owner trial build (`37,065,075` B, SHA-256 `8432D68B31E49E2D9BE3370D6B0D93D207F3117C6F10C52F72818CC4B0B51C42`; predates `9e3af9fa5293` and `c7eb6a7e2baf`). Original v1.5.0 backup `langstudyguard.v1.5.0.exe.bak` (`36,250,260` B, SHA-256 `6954DBDADEC226140AC35E55395FFDA0C20A31B1EBAFFDE643C7EDCD6D6EE1E9`) is untouched. *(Historical: an earlier `8d2f15b1b035` local build `7875692B…` was replaced during Owner trials on 2026-12-19.)* Public GitHub Release remains **v1.5.0**.
 
 ## 3. Latest Leader / Owner decisions
 
-- Tech Lead (2026-12-19, after `98eba109577d`): F1 & F2 accepted at source level; F4 accepted at source review pending Windows QA; additive `exercise_history` accepted in principle; required F3 purpose-aware rotation fix to resolve cross-purpose `planned` `independent_recall` starvation.
+- Tech Lead (2026-12-20, after `d53915bd0a2d`): F1–F3 locked safety corrections substantially satisfactory; required bounded exception-safe terminal finalization fix (prevent zombie locked window if `bridge.note_finished()` or `on_completed()` raises), real scheduled parent recovery test, and docs reconciliation.
+- Owner (2026-12-19): Unify both unlocked and locked ScreenGuard Vocabulary onto Adaptive Vocabulary; promote after Tech Lead approval.
 - Architect (2026-12-17): `APP_20D3B_ACTIVATION_PREFLIGHT_R4_ACCEPTED` (55 pass / 7 UNVERIFIED skips / 0 fail). Deferred: `APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED` (Gate 3).
 
 ## 4. Pending corrections / review
 
-- **Pending ChatGPT Tech Lead review** on PR #47 locked Adaptive safety corrections F1–F3 (`9e3af9fa5293` + docs checkpoint) and proposed ADR-026 amendment (`DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`). Do not merge, rebuild EXE, or initiate Codex QA until approved.
+- **Pending ChatGPT Tech Lead review** on PR #47 exception-safe terminal finalization (`c7eb6a7e2baf` + docs checkpoint) and proposed ADR-026 amendment (`DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`). Do not merge, rebuild EXE, or initiate Codex QA until approved.
 
 ## 5. Blockers / unresolved risks
 
-- Public **v1.5.0**; PR #46 and PR #47 unmerged. Installed local EXE (`8d2f15b1b035`) predates `96ef8bfcc985` / `4d2aab8c5ba8`.
-- Combined full suite (`1,248` collected: `1,211 passed / 26 skipped / 11 failed / 0 errors` across `test_health_monitor.py` standalone + remaining suite): all 11 failures are established baseline/environment issues (`native=vi` x3, `sentence_window` x4, Gate 3 reader closure x1, unfocused headless focus x2, Tcl `sizegrip.tcl` teardown flake x1 — passed standalone). Earlier single-process full run hit a cross-thread `tkinter.font.Font.__del__` GC deadlock inside `test_health_monitor.py` (diagnosed via `faulthandler`).
+- Public **v1.5.0**; PR #46 and PR #47 unmerged. Current installed local EXE (`8432D68B…`, built from `6c4fb4f84d10`) predates `9e3af9fa5293` and `c7eb6a7e2baf` and was intentionally left untouched.
+- Current combined full suite (`c7eb6a7e2baf`, `1,264` collected): `1,226 passed / 26 skipped / 12 failed / 0 errors` (`test_health_monitor.py` standalone `58 pass / 5 skip / 0 fail` + remaining suite `1,168 pass / 21 skip / 12 fail / 0 err`). All 12 failures are established baseline/Windows environment issues (`native=vi` x4, `sentence_window` x4, Gate 3 reader closure x1, unfocused headless focus x1, transient Tcl `panedwindow.tcl` x1, transient Windows loopback `WinError 10053` on HTTP 413 x1). Single-process full pytest still hits unrelated cross-thread `tkinter.font.Font.__del__` GC deadlock inside `test_health_monitor.py`. *(Historical: prior `4d2aab8c5ba8` run was `1,211 passed / 26 skipped / 11 failed / 0 errors` on `1,248` tests; `9e3af9fa5293` was `1,222 passed / 26 skipped / 10 failed / 1 error` on `1,259` tests.)*
 - Six real Windows symlink cases + one exclusive-handle denial remain **UNVERIFIED**; Gate 3 rollback reader closure **UNVERIFIED**; `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` unresolved; frozen R4 RC / connected execution **NOT STARTED**.
 
 ## 6. Local / uncommitted work
@@ -40,18 +41,20 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 7. Evidence
 
-- Before/after F2 proof: `afd4899701d9` `_close_complete()` with `_authoritative_write_failed=True` → `RecursionError: maximum recursion depth exceeded`; `9e3af9fa5293` → clean idempotent termination (`terminated=True, phase=closed, completed=[], exists=0`).
-- Focused 12-suite run (`9e3af9fa5293`): `188 passed / 3 skipped / 1 baseline native=vi failure` (`tests/test_locked_adaptive_safety.py` 9/9 PASS; `tests/test_ui_lifecycle.py` PASS; enriched CTK `VocabQuizApp` mocked AI grading + vocab CRUD PASS).
-- Combined full suite (`1,259` total): `test_health_monitor.py` standalone `58 pass / 5 skip / 0 fail`; remaining suite `1,164 pass / 21 skip / 10 baseline/env fail / 1 transient Tcl setup error` = `1,222 passed / 26 skipped / 10 failed / 1 error` (zero introduced regressions).
-- Docs updated: [ADR-026](../decisions/ADR-026-practice-records.md), [architecture.md](../architecture.md), [invariants.md](../invariants.md), [current_state.md](../current_state.md).
+- Before/after terminal finalization proof (`bridge.note_finished()` / `on_completed()` raising):
+  - BEFORE (`d53915bd0a2d`): both cases left `window_alive=True, store_closed=0, terminated=True, emergency_ran=False`.
+  - AFTER (`c7eb6a7e2baf`): both cases clean up (`window_alive=False, store_closed=1, terminated=True`), distinguish `bridge_completed=False` vs `True`, and if `window.destroy()` fails (`alive_after_fail=True`), `_emergency_exit()` stays usable (`emergency_ran=True`).
+- Focused 13-suite run (`c7eb6a7e2baf`): `197 passed / 3 skipped / 1 baseline native=vi failure` (`tests/test_locked_adaptive_safety.py` 14/14 PASS including tests A–E and real scheduled parent guard recovery without manual `_show_menu()`).
+- Current combined full suite (`c7eb6a7e2baf`, `1,264` total): `1,226 passed / 26 skipped / 12 failed / 0 errors` (zero introduced regressions).
+- Docs reconciled: [ADR-026](../decisions/ADR-026-practice-records.md), [architecture.md](../architecture.md), [invariants.md](../invariants.md), [current_state.md](../current_state.md).
 
 ## 8. Authorized / unauthorized
 
-**Authorized:** F1–F3 locked Adaptive safety corrections, regression tests, `.ai/` docs, commit & push PR #47 (`feat/ui-unification`).
+**Authorized:** Exception-safe terminal finalization fix, regression tests, `.ai/` docs reconciliation, commit & push PR #47 (`feat/ui-unification`).
 **Unauthorized:** Merge PR #46/#47; canonical `main` changes; rebuild/replace installed EXE or backup; public GitHub Release; Startup/AppData edits; VPS/auth/Sync/AI/Brain changes; `brain sync`; self-approval or initiating Codex QA.
 
 ## 9. Next permitted action / STOP
 
-Return corrected PR #47 (`9e3af9fa5293` + docs commit) to Owner and ChatGPT Tech Lead for review (`APP_UI_UNIFICATION_LOCKED_ADAPTIVE_SAFETY_CORRECTION_READY_FOR_TECH_LEAD_REVIEW`).
+Return corrected PR #47 (`c7eb6a7e2baf` + docs commit) to Owner and ChatGPT Tech Lead for review (`APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TERMINAL_FINALIZATION_READY_FOR_REVIEW`).
 
 **STOP:** Do not merge, rebuild, release, or run `brain sync` / `sync-brain.cmd`.
