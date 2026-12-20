@@ -103,6 +103,9 @@ def lemmatize_word(
     sentence: str = "",
     profile: dict = None,
     native_label: str = None,
+    *,
+    language_code: str = None,
+    native_code: str = None,
 ) -> dict:
     """Đề xuất dạng chuẩn (lemma/citation form) theo ngữ cảnh câu. Không ghi vocab.json."""
     result = get_service().lemmatize_word(
@@ -110,5 +113,7 @@ def lemmatize_word(
         sentence=sentence,
         profile=profile,
         native_label=native_label,
+        language_code=language_code,
+        native_code=native_code,
     )
     return result.as_dict()

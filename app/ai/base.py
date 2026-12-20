@@ -222,42 +222,52 @@ class LemmatizeWordResult:
 def sanitize_lemmatize_ai_payload(
     data: object, *, fallback_word: str = ""
 ) -> LemmatizeWordResult:
-    """Normalize untrusted AI/HTTP lemmatization payload into a safe result."""
+    """Strictly validate untrusted AI/HTTP lemmatization payload.
+
+    Rejects non-object payloads, missing or non-string lemmas, malformed
+    multiline/punct-only lemmas, and non-string metadata fields by raising
+    ``AIError``. Never substitutes ``fallback_word`` for an invalid AI lemma
+    (preventing corrupted metadata from being combined with another word).
+    """
     import re
 
+    _ = fallback_word
     if not isinstance(data, dict):
         raise AIError("Kết quả chuẩn hóa từ của AI không hợp lệ.")
 
-    raw_lemma = data.get("lemma")
-    if raw_lemma is None:
+    if "lemma" in data:
+        raw_lemma = data.get("lemma")
+    else:
         raw_lemma = data.get("citation_form")
-    lemma = ""
-    if isinstance(raw_lemma, str):
-        stripped = raw_lemma.strip()
-        if stripped and "\n" not in stripped and "\r" not in stripped:
-            collapsed = " ".join(stripped.split())
-            if (
-                len(collapsed) <= _MAX_LEMMA_LEN
-                and len(collapsed.split()) <= 4
-                and re.search(r"[^\W\d_]", collapsed, re.UNICODE)
-            ):
-                lemma = collapsed
-    if not lemma:
-        fallback = " ".join(str(fallback_word or "").strip().split())[:_MAX_LEMMA_LEN]
-        if not fallback:
-            raise AIError("AI không trả về dạng chuẩn hợp lệ.")
-        lemma = fallback
+    if not isinstance(raw_lemma, str):
+        raise AIError("AI không trả về dạng chuẩn hợp lệ.")
+    stripped = raw_lemma.strip()
+    if not stripped or "\n" in stripped or "\r" in stripped:
+        raise AIError("AI không trả về dạng chuẩn hợp lệ.")
+    lemma = " ".join(stripped.split())
+    if (
+        len(lemma) > _MAX_LEMMA_LEN
+        or len(lemma.split()) > 4
+        or not re.search(r"[^\W\d_]", lemma, re.UNICODE)
+    ):
+        raise AIError("AI không trả về dạng chuẩn hợp lệ.")
 
-    raw_meaning = data.get("meaning")
-    if raw_meaning is None:
+    if "meaning" in data:
+        raw_meaning = data.get("meaning")
+    else:
         raw_meaning = data.get("meaning_hint")
+    if raw_meaning is not None and not isinstance(raw_meaning, str):
+        raise AIError("AI trả về nghĩa không hợp lệ.")
     meaning = ""
     if isinstance(raw_meaning, str):
         meaning = " ".join(raw_meaning.strip().split())[:_MAX_LEMMA_MEANING_LEN]
 
-    raw_pos = data.get("part_of_speech")
-    if raw_pos is None:
+    if "part_of_speech" in data:
+        raw_pos = data.get("part_of_speech")
+    else:
         raw_pos = data.get("pos")
+    if raw_pos is not None and not isinstance(raw_pos, str):
+        raise AIError("AI trả về loại từ không hợp lệ.")
     pos = ""
     if isinstance(raw_pos, str):
         cand_pos = raw_pos.strip().lower()
@@ -265,6 +275,8 @@ def sanitize_lemmatize_ai_payload(
             pos = cand_pos
 
     raw_note = data.get("note")
+    if raw_note is not None and not isinstance(raw_note, str):
+        raise AIError("AI trả về ghi chú không hợp lệ.")
     note = ""
     if isinstance(raw_note, str):
         note = " ".join(raw_note.strip().split())[:_MAX_LEMMA_NOTE_LEN]

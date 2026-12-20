@@ -104,21 +104,26 @@ def has_headword(word: str, source: str) -> bool:
 
     Never makes network requests. Checks the downloaded WikDict SQLite
     (``{source}-en.sqlite3``) and cached ``{source}-vi.sqlite`` when present.
+    Checks exact stripped casing first (preserving German noun headwords like
+    ``Gebiet``) and falls back to normalized lowercase using indexed ``=`` lookups.
     """
-    key = normalize(word)
+    raw = str(word or "").strip()
+    key = normalize(raw)
     if len(key) < 2 or not source:
         return False
+    probe_keys = [raw, key] if raw and raw != key else [key]
     en_path = pack_path(source, "en")
     if os.path.isfile(en_path):
         connection = None
         try:
             connection = sqlite3.connect(en_path)
-            row = connection.execute(
-                "SELECT 1 FROM simple_translation WHERE written_rep = ? LIMIT 1",
-                (key,),
-            ).fetchone()
-            if row is not None:
-                return True
+            for probe in probe_keys:
+                row = connection.execute(
+                    "SELECT 1 FROM simple_translation WHERE written_rep = ? LIMIT 1",
+                    (probe,),
+                ).fetchone()
+                if row is not None:
+                    return True
         except sqlite3.Error:
             pass
         finally:
@@ -129,12 +134,13 @@ def has_headword(word: str, source: str) -> bool:
         connection = None
         try:
             connection = sqlite3.connect(vi_path)
-            row = connection.execute(
-                "SELECT 1 FROM gloss WHERE word = ? LIMIT 1",
-                (key,),
-            ).fetchone()
-            if row is not None:
-                return True
+            for probe in probe_keys:
+                row = connection.execute(
+                    "SELECT 1 FROM gloss WHERE word = ? LIMIT 1",
+                    (probe,),
+                ).fetchone()
+                if row is not None:
+                    return True
         except sqlite3.Error:
             pass
         finally:
@@ -150,6 +156,9 @@ def lookup_wikdict_with_headword(
     if not path or not os.path.isfile(path):
         return "", []
     keys = []
+    raw_word = str(word or "").strip()
+    if raw_word and raw_word != normalize(raw_word):
+        keys.append(raw_word)
     for k in (extra_keys or []) + lookup_keys(word, source):
         nk = normalize(k)
         if nk and nk not in keys:

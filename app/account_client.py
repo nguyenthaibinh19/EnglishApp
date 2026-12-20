@@ -236,16 +236,18 @@ def lemmatize_word(
     *,
     language_code: str = None,
     native_language: str = None,
+    token: str = None,
 ) -> dict:
     """Request contextual lemma / citation form via account server. Never receives an API key."""
     profile = config.current_language()
+    auth_token = config.account_token() if token is None else token
     return _post(
         "/api/lemmatize",
         {
             "word": str(word or "").strip(),
             "sentence": str(sentence or "").strip()[:600],
-            "language": language_code or profile["code"],
-            "native": native_language or config.native_code(),
+            "language": language_code if language_code is not None else profile["code"],
+            "native": native_language if native_language is not None else config.native_code(),
         },
-        config.account_token(),
+        auth_token,
     )

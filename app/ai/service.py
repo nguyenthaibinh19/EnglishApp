@@ -207,23 +207,64 @@ class AIService:
         profile: dict = None,
         native_label: str = None,
         *,
+        language_code: str = None,
+        native_code: str = None,
         use_account_proxy: bool = True,
     ) -> LemmatizeWordResult:
-        """Propose contextual citation form / meaning only. Never mutates vocab."""
+        """Propose contextual citation form / meaning only. Never mutates vocab.
+
+        Accepts explicit ``language_code`` and ``native_code`` so desktop UI
+        callers can pass a captured popup snapshot without passing ``profile``
+        (preserving account-server proxy routing).
+        """
+        explicit_lang = (
+            str(language_code).strip().lower() if language_code is not None else ""
+        )
+        if language_code is not None and not languages.is_supported_language(explicit_lang):
+            raise AIError("Ngôn ngữ không được hỗ trợ.")
+        explicit_native = (
+            str(native_code).strip().lower() if native_code is not None else ""
+        )
+        if native_code is not None and explicit_native not in ("vi", "en"):
+            raise AIError("Ngôn ngữ gốc không hợp lệ.")
+
+        code = explicit_lang or str((profile or {}).get("code") or "").strip().lower()
+        native = explicit_native or config.native_code()
+        label = native_label or (
+            "English" if native == "en" else "Tiếng Việt"
+        )
+
         if use_account_proxy and config.uses_account_server() and profile is None:
             import account_client
 
             try:
-                data = account_client.lemmatize_word(word, sentence)
+                data = account_client.lemmatize_word(
+                    word,
+                    sentence,
+                    language_code=code or None,
+                    native_language=native,
+                )
             except account_client.AccountError as error:
                 raise AIError(str(error)) from error
-            return sanitize_lemmatize_ai_payload(data, fallback_word=word)
+            return sanitize_lemmatize_ai_payload(data)
+
+        if profile is not None:
+            pcode = str(profile.get("code") or "").strip().lower()
+            if not languages.is_supported_language(pcode):
+                raise AIError("Ngôn ngữ không được hỗ trợ.")
+            study = languages.get_language(pcode)
+        elif code:
+            study = languages.get_language(code)
+        else:
+            study = languages.resolve_language(config.active_code())
+        if study is None:
+            raise AIError("Ngôn ngữ không được hỗ trợ.")
 
         request = LemmatizeWordRequest(
             word=word,
             sentence=sentence or "",
-            study_language=_study_language_from_profile(profile),
-            native_label=native_label or config.native_label(),
+            study_language=study,
+            native_label=label,
         )
         return self.provider.lemmatize_word(request)
 

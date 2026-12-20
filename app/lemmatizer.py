@@ -1,17 +1,22 @@
 """Hybrid offline + optional context-AI lemmatization for Reading word saving.
 
-Replaces naive surface-form saving (e.g. saving ``fietsten`` or ``went``) with
-linguistically grounded base/citation form suggestions (``fietsen``, ``go``):
+Replaces naive surface-form saving (e.g. saving ``went`` or ``kinderen``) with
+conservative, evidence-backed base/citation form suggestions:
 
-1. Curated high-frequency irregular tables (verbs, plurals, comparatives) per
-   supported study language (``nl``, ``en``, ``de``, ``fr``, ``es``, ``it``, ``pt``).
-2. Language-specific morphological candidate generation paired with offline
-   dictionary/vocabulary headword verification (``high`` confidence rules work
-   offline even without a dictionary pack; ``dict_only`` candidates require
-   headword confirmation so valid base words like ``huis`` or ``morning`` are
-   never corrupted).
-3. Optional contextual AI resolver hook (``ai_resolver``) for ambiguous/context-
-   dependent forms when available; fails safely back to the offline suggestion.
+1. Curated unambiguous high-frequency irregular tables (verbs, plurals,
+   comparatives) per supported study language (``nl``, ``en``, ``de``, ``fr``,
+   ``es``, ``it``, ``pt``).
+2. Language-specific morphological candidate generation strictly verified
+   against an offline dictionary headword oracle (``headword_exists``):
+   - A verified dictionary headword surface is never overridden by suffix rules.
+   - Unverified suffix heuristics never fire when no dictionary pack is present.
+   - Existing learner vocabulary is never used as proof of semantic equivalence.
+   - Ambiguous multi-candidate dictionary hits retain the cleaned surface form
+     conservatively rather than picking an arbitrary candidate.
+   - Meaningful capitalization (e.g. German nouns) and accents are preserved.
+3. Optional contextual AI resolver hook (``ai_resolver``) validated through the
+   strict ``sanitize_lemmatize_ai_payload`` contract; invalid or failing AI
+   output never overwrites a valid offline suggestion.
 
 Never mutates ``VocabStore``, ``Progress``, ``AttemptHistory``, or sync state.
 """
@@ -23,7 +28,7 @@ from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
 
 import languages
-from text_utils import entry_word, fold_accents, normalize, strip_tags, without_article, without_elision
+from text_utils import entry_word, normalize, strip_tags, without_elision
 
 _PUNCT_EDGE = ".,;:!?\"'“”‘’«»()[]{}…—–-"
 _MAX_LEMMA_LEN = 80
@@ -37,14 +42,37 @@ class LemmaSuggestion:
     surface: str
     lemma: str
     language_code: str
-    source: str  # irregular | dictionary | morphology | ai_context | surface
+    source: str  # irregular | dictionary | ai_context | surface
     changed: bool
     meaning_hint: str = ""
     part_of_speech: str = ""
     note: str = ""
 
 
-# High-frequency irregular forms (past, participle, irregular present/plural/comparative).
+@dataclass(frozen=True)
+class DuplicateCheckResult:
+    """Article-aware duplicate inspection outcome against a VocabStore.
+
+    ``status`` values:
+    - ``"none"``: no duplicate (including when existing entries only have
+      conflicting explicit articles, e.g. ``de pad`` vs ``het pad``).
+    - ``"exact"``: exact normalized citation-form match.
+    - ``"equivalent"``: unique bare/articled match (e.g. ``fiets`` vs ``de fiets``).
+    - ``"ambiguous"``: bare target matches multiple existing entries with
+      different articles (e.g. both ``de pad`` and ``het pad`` exist); callers
+      must not silently pick one existing entry.
+    """
+
+    status: str  # none | exact | equivalent | ambiguous
+    entry: Optional[dict] = None
+    candidates: tuple[dict, ...] = ()
+
+
+# Curated high-frequency UNAMBIGUOUS irregular forms (past, participle,
+# irregular present/plural/comparative). Homographs that collide with common
+# distinct base words (e.g. en "saw"/"rose"/"lives"/"leaves", nl "reizen"/
+# "wegen"/"prijzen"/"golven"/"baden"/"meer") are intentionally omitted so
+# offline mode stays conservative and leaves disambiguation to context/editing.
 _IRREGULARS: dict[str, dict[str, str]] = {
     "nl": {
         # zijn / hebben / gaan / doen / staan / zien / komen / modals
@@ -86,7 +114,7 @@ _IRREGULARS: dict[str, dict[str, str]] = {
         "koos": "kiezen", "kozen": "kiezen", "gekozen": "kiezen",
         "vroeg": "vragen", "vroegen": "vragen", "gevraagd": "vragen",
         "droeg": "dragen", "droegen": "dragen", "gedragen": "dragen",
-        "reed": "rijden", "reden": "rijden", "gereden": "rijden",
+        "reed": "rijden", "gereden": "rijden",
         "vloog": "vliegen", "vlogen": "vliegen", "gevlogen": "vliegen",
         "zwom": "zwemmen", "zwommen": "zwemmen", "gezwommen": "zwemmen",
         "zong": "zingen", "zongen": "zingen", "gezongen": "zingen",
@@ -110,18 +138,18 @@ _IRREGULARS: dict[str, dict[str, str]] = {
         "sloeg": "slaan", "sloegen": "slaan", "geslagen": "slaan",
         "vergat": "vergeten", "vergaten": "vergeten",
         "begreep": "begrijpen", "begrepen": "begrijpen",
-        # irregular / voicing-shift plurals
+        # unambiguous irregular / voicing-shift plurals
         "kinderen": "kind", "steden": "stad", "leden": "lid", "schepen": "schip",
-        "wegen": "weg", "dagen": "dag", "glazen": "glas", "daken": "dak",
-        "baden": "bad", "gaten": "gat", "paden": "pad", "eieren": "ei",
+        "dagen": "dag", "glazen": "glas", "daken": "dak",
+        "gaten": "gat", "paden": "pad", "eieren": "ei",
         "bladeren": "blad", "huizen": "huis", "brieven": "brief", "duiven": "duif",
-        "wolven": "wolf", "dieven": "dief", "golven": "golf", "laarzen": "laars",
-        "prijzen": "prijs", "reizen": "reis", "muizen": "muis", "bomen": "boom",
+        "wolven": "wolf", "dieven": "dief", "laarzen": "laars",
+        "muizen": "muis", "bomen": "boom",
         "mannen": "man", "vrouwen": "vrouw", "mensen": "mens", "jongens": "jongen",
         "meisjes": "meisje",
         # irregular comparatives / superlatives
         "beter": "goed", "betere": "goed", "beste": "goed",
-        "meer": "veel", "meest": "veel", "meeste": "veel",
+        "meest": "veel", "meeste": "veel",
         "minder": "weinig", "minst": "weinig", "minste": "weinig",
         "liever": "graag", "liefst": "graag", "liefste": "graag",
     },
@@ -133,26 +161,26 @@ _IRREGULARS: dict[str, dict[str, str]] = {
         "said": "say", "made": "make", "knew": "know", "known": "know",
         "thought": "think", "took": "take", "taken": "take",
         "seen": "see", "came": "come", "gave": "give", "given": "give",
-        "found": "find", "told": "tell", "became": "become",
-        "felt": "feel", "brought": "bring", "began": "begin", "begun": "begin",
+        "told": "tell", "became": "become",
+        "brought": "bring", "began": "begin", "begun": "begin",
         "kept": "keep", "held": "hold", "wrote": "write", "written": "write",
         "stood": "stand", "heard": "hear", "meant": "mean", "met": "meet",
         "ran": "run", "paid": "pay", "sat": "sit", "spoke": "speak", "spoken": "speak",
-        "led": "lead", "grew": "grow", "grown": "grow", "lost": "lose",
+        "grew": "grow", "grown": "grow", "lost": "lose",
         "fell": "fall", "fallen": "fall", "sent": "send", "built": "build",
         "understood": "understand", "drew": "draw", "drawn": "draw",
         "broke": "break", "broken": "break", "spent": "spend",
-        "rose": "rise", "risen": "rise", "drove": "drive", "driven": "drive",
+        "risen": "rise", "drove": "drive", "driven": "drive",
         "bought": "buy", "wore": "wear", "worn": "wear", "chose": "choose", "chosen": "choose",
         "ate": "eat", "eaten": "eat", "drank": "drink", "drunk": "drink",
         "slept": "sleep", "taught": "teach", "caught": "catch",
         "flew": "fly", "flown": "fly", "forgot": "forget", "forgotten": "forget",
         "sang": "sing", "sung": "sing", "swam": "swim", "swum": "swim",
         "won": "win", "sold": "sell", "got": "get", "gotten": "get",
-        # irregular plurals
+        # unambiguous irregular plurals
         "children": "child", "men": "man", "women": "woman", "people": "person",
         "mice": "mouse", "feet": "foot", "teeth": "tooth", "geese": "goose",
-        "lives": "life", "knives": "knife", "wives": "wife", "leaves": "leaf",
+        "knives": "knife", "wives": "wife",
         "wolves": "wolf", "shelves": "shelf", "halves": "half", "thieves": "thief",
         "loaves": "loaf",
         # irregular comparatives
@@ -169,11 +197,17 @@ _IRREGULARS: dict[str, dict[str, str]] = {
         "sah": "sehen", "sahen": "sehen", "gesehen": "sehen",
         "gab": "geben", "gaben": "geben", "gegeben": "geben",
         "nahm": "nehmen", "nahmen": "nehmen", "genommen": "nehmen",
-        "sprach": "spreken", "gesprochen": "sprechen",
-        "schrieb": "schreiben", "geschrieben": "schreiben",
-        "las": "lesen", "gelesen": "lesen",
-        "aß": "essen", "gegessen": "essen", "trank": "trinken", "getrunken": "trinken",
-        "kinder": "kind", "häuser": "haus", "bücher": "buch", "männer": "mann",
+        "sprach": "sprechen", "sprachen": "sprechen", "gesprochen": "sprechen",
+        "schrieb": "schreiben", "schrieben": "schreiben", "geschrieben": "schreiben",
+        "las": "lesen", "lasen": "lesen", "gelesen": "lesen",
+        "aß": "essen", "aßen": "essen", "gegessen": "essen",
+        "trank": "trinken", "tranken": "trinken", "getrunken": "trinken",
+        "fand": "finden", "fanden": "finden", "gefunden": "finden",
+        "blieb": "bleiben", "blieben": "bleiben", "geblieben": "bleiben",
+        "brachte": "bringen", "brachten": "bringen", "gebracht": "bringen",
+        "dachte": "denken", "dachten": "denken", "gedacht": "denken",
+        # German noun citation forms preserve noun capitalization
+        "kinder": "Kind", "häuser": "Haus", "bücher": "Buch", "männer": "Mann",
         "besser": "gut", "beste": "gut", "mehr": "viel",
     },
     "fr": {
@@ -182,7 +216,7 @@ _IRREGULARS: dict[str, dict[str, str]] = {
         "ai": "avoir", "as": "avoir", "avons": "avoir", "avez": "avoir", "ont": "avoir",
         "avais": "avoir", "avait": "avoir", "avaient": "avoir", "eu": "avoir",
         "vais": "aller", "vas": "aller", "va": "aller", "allons": "aller", "allez": "aller",
-        "vont": "aller", "allé": "aller", "allée": "aller", "allés": "aller",
+        "vont": "aller", "allé": "aller", "allée": "aller", "allés": "aller", "allées": "aller",
         "fais": "faire", "fait": "faire", "faisons": "faire", "faites": "faire", "font": "faire",
         "dis": "dire", "dit": "dire", "disons": "dire", "dites": "dire", "disent": "dire",
         "peux": "pouvoir", "peut": "pouvoir", "pouvons": "pouvoir", "peuvent": "pouvoir", "pu": "pouvoir",
@@ -223,10 +257,9 @@ _IRREGULARS: dict[str, dict[str, str]] = {
         "melhor": "bom", "pior": "mau",
     },
 }
-# Fix German typo in table above ("sprach": "sprechen").
-_IRREGULARS["de"]["sprach"] = "sprechen"
 
-# Words that look like inflections (e.g. end in -ing/-ed/-s) but are base words.
+# Base words that should never produce stripped candidates even if a minimal
+# dictionary omits the surface headword itself.
 _BASE_STOPWORDS: dict[str, frozenset[str]] = {
     "en": frozenset({
         "bring", "king", "ring", "sing", "spring", "string", "swing", "thing",
@@ -245,14 +278,17 @@ _BASE_STOPWORDS: dict[str, frozenset[str]] = {
         "kus", "zus", "ons", "eens", "soms", "vaak", "alles", "iets", "niets",
         "beide", "buiten", "binnen", "boven", "beneden", "tussen", "tegen",
         "zonder", "onder", "achter", "over", "samen", "alleen", "morgen",
-        "gisteren", "vandaag", "eten", "drinken", "slapen", "lopen", "fietsen",
-        "werken", "leren", "lezen", "schrijven", "spreken", "praten", "wonen",
-        "spelen", "maken", "kopen", "geven", "nemen", "zien", "komen", "gaan",
-        "zijn", "hebben", "doen", "staan", "zitten", "liggen", "blijven",
-        "gebeuren", "gebruiken", "geloven", "genieten", "gewoon", "gezellig",
-        "gelukkig", "gezond", "geduld", "gezin", "gevoel", "geluid", "gevaar",
-        "gesprek", "gebouw", "gebied", "geheim", "geheugen",
+        "gisteren", "vandaag", "groente", "kosten", "eten", "drinken", "slapen",
+        "lopen", "fietsen", "werken", "leren", "lezen", "schrijven", "spreken",
+        "praten", "wonen", "spelen", "maken", "kopen", "geven", "nemen", "zien",
+        "komen", "gaan", "zijn", "hebben", "doen", "staan", "zitten", "liggen",
+        "blijven", "gebeuren", "gebruiken", "geloven", "genieten", "gewoon",
+        "gezellig", "gelukkig", "gezond", "geduld", "gezin", "gevoel", "geluid",
+        "gevaar", "gesprek", "gebouw", "gebied", "geheim", "geheugen",
     }),
+    "es": frozenset({"cuando"}),
+    "pt": frozenset({"quando"}),
+    "it": frozenset({"quando"}),
 }
 
 
@@ -264,6 +300,32 @@ def clean_surface(word: str, language_code: str) -> str:
     lang = languages.resolve_language(language_code)
     cleaned = without_elision(raw, lang.elisions).strip(_PUNCT_EDGE)
     return cleaned or raw
+
+
+def split_leading_article(word: str, language_code: str) -> tuple[str, str]:
+    """Split a normalized word into ``(explicit_article_or_elision, bare_form)``.
+
+    Preserves explicit article distinctions so ``de pad`` -> ``("de", "pad")``
+    and ``het pad`` -> ``("het", "pad")`` are never conflated as duplicates,
+    while bare ``pad`` -> ``("", "pad")``.
+    """
+    norm = normalize(word)
+    if not norm:
+        return "", ""
+    lang = languages.resolve_language(language_code)
+    articles = tuple(lang.articles or ())
+    elisions = tuple(lang.elisions or ())
+
+    parts = norm.split(" ", 1)
+    if len(parts) == 2 and parts[0] in articles and parts[1].strip():
+        return parts[0], parts[1].strip()
+
+    for prefix in elisions:
+        if norm.startswith(prefix) and len(norm) > len(prefix):
+            bare = norm[len(prefix) :].strip()
+            if bare:
+                return prefix, bare
+    return "", norm
 
 
 def _is_vowel(ch: str) -> bool:
@@ -321,16 +383,16 @@ def _nl_stem_to_infinitives(stem: str, *, voiced_suffix: bool = False) -> list[s
 
 
 def _nl_candidates(word: str) -> list[tuple[str, str]]:
-    """Return [(candidate_lemma, confidence)] for Dutch."""
+    """Return ``[(candidate_lemma, "dict_only")]`` for Dutch."""
     out: list[tuple[str, str]] = []
     seen: set[str] = set()
 
-    def add(cand: str, conf: str):
+    def add(cand: str):
         c = normalize(cand)
         if len(c) < 2 or c == word or c in seen:
             return
         seen.add(c)
-        out.append((c, conf))
+        out.append((c, "dict_only"))
 
     if word in _BASE_STOPWORDS["nl"]:
         return out
@@ -339,168 +401,182 @@ def _nl_candidates(word: str) -> list[tuple[str, str]]:
     if word.startswith("ge") and len(word) >= 6 and word[-1] in ("t", "d"):
         inner = word[2:-1]
         voiced = word[-1] == "d"
-        for idx, inf in enumerate(_nl_stem_to_infinitives(inner, voiced_suffix=voiced)):
-            add(inf, "high" if idx == 0 else "dict_only")
+        for inf in _nl_stem_to_infinitives(inner, voiced_suffix=voiced):
+            add(inf)
         # Stem already ends in t/d (gepraat -> praten, geantwoord -> antwoorden)
         for inf in _nl_stem_to_infinitives(word[2:], voiced_suffix=voiced):
-            add(inf, "dict_only")
+            add(inf)
 
     # 2. Weak past tense: -ten / -den / -te / -de (fietsten -> fietsen, maakte -> maken, leefde -> leven)
     for suffix in ("ten", "den", "te", "de"):
         if word.endswith(suffix) and len(word) - len(suffix) >= 3:
             stem = word[: -len(suffix)]
             voiced = suffix in ("den", "de")
-            is_plural_past = suffix in ("ten", "den")
-            infs = _nl_stem_to_infinitives(stem, voiced_suffix=voiced)
-            for idx, inf in enumerate(infs):
-                conf = "high" if (idx == 0 and (is_plural_past or not stem.endswith(("g", "m", "k", "r", "l")))) else "dict_only"
-                # Common verb stems ending in k/l/r/m/n with -te/-de (maakte, werkte, speelde, woonde, leerde, hoorde)
-                if idx == 0 and suffix in ("te", "de") and (
-                    (len(stem) >= 4 and _is_vowel(stem[-2]) and stem[-2] == stem[-3])
-                    or stem.endswith(("rk", "ts", "ch", "sp", "nt", "nd", "rd"))
-                ):
-                    conf = "high"
-                add(inf, conf)
+            for inf in _nl_stem_to_infinitives(stem, voiced_suffix=voiced):
+                add(inf)
 
     # 3. Diminutives: -etje / -tje / -pje / -je (huisje -> huis, boompje -> boom, tafeltje -> tafel)
     for dim in ("etjes", "etje", "tjes", "tje", "pjes", "pje", "jes", "je"):
         if word.endswith(dim) and len(word) - len(dim) >= 3:
             base = word[: -len(dim)]
-            add(base, "dict_only")
+            add(base)
             if len(base) >= 3 and base[-1] == base[-2]:
-                add(base[:-1], "dict_only")
+                add(base[:-1])
 
     # 4. Present tense 2nd/3rd person -t (werkt -> werken, maakt -> maken, fietst -> fietsen)
-    if word.endswith("t") and len(word) >= 4 and not word.endswith(("cht", "st", "kt", "pt", "ft")):
+    if word.endswith("t") and len(word) >= 4:
         for inf in _nl_stem_to_infinitives(word[:-1]):
-            add(inf, "dict_only")
-    elif word.endswith("t") and len(word) >= 5:
-        for inf in _nl_stem_to_infinitives(word[:-1]):
-            add(inf, "dict_only")
+            add(inf)
 
     # 5. Plurals & inflected adjectives: -en / -s / -e
     if word.endswith("en") and len(word) >= 5:
         stem = word[:-2]
-        add(stem, "dict_only")
+        add(stem)
         # Doubled consonant: katten -> kat, koppen -> kop
         if len(stem) >= 3 and stem[-1] == stem[-2]:
-            add(stem[:-1], "dict_only")
-        # Open-syllable vowel doubling: bomen -> boom, dagen -> dag, ramen -> raam
+            add(stem[:-1])
+        # Open-syllable vowel doubling: bomen -> boom, dagen -> dag, ramen -> raam, straten -> straat
         if len(stem) >= 3 and not _is_vowel(stem[-1]) and _is_vowel(stem[-2]) and not _is_vowel(stem[-3]):
-            add(stem[:-1] + stem[-2] + stem[-1], "dict_only")
+            add(stem[:-1] + stem[-2] + stem[-1])
         if stem.endswith("v"):
-            add(stem[:-1] + "f", "dict_only")
+            add(stem[:-1] + "f")
             if len(stem) >= 3 and _is_vowel(stem[-2]):
-                add(stem[:-2] + stem[-2] + stem[-2] + "f", "dict_only")
+                add(stem[:-2] + stem[-2] + stem[-2] + "f")
         if stem.endswith("z"):
-            add(stem[:-1] + "s", "dict_only")
+            add(stem[:-1] + "s")
             if len(stem) >= 3 and _is_vowel(stem[-2]):
-                add(stem[:-2] + stem[-2] + stem[-2] + "s", "dict_only")
+                add(stem[:-2] + stem[-2] + stem[-2] + "s")
 
     if word.endswith("s") and len(word) >= 4 and not word.endswith(("is", "us", "ss")):
-        add(word[:-1], "dict_only")
+        add(word[:-1])
 
     if word.endswith("e") and len(word) >= 4:
         stem = word[:-1]
-        add(stem, "dict_only")
+        add(stem)
         if len(stem) >= 3 and not _is_vowel(stem[-1]) and _is_vowel(stem[-2]) and not _is_vowel(stem[-3]):
-            add(stem[:-1] + stem[-2] + stem[-1], "dict_only")
+            add(stem[:-1] + stem[-2] + stem[-1])
         if len(stem) >= 3 and stem[-1] == stem[-2]:
-            add(stem[:-1], "dict_only")
+            add(stem[:-1])
 
     return out
 
 
 def _en_candidates(word: str) -> list[tuple[str, str]]:
-    """Return [(candidate_lemma, confidence)] for English."""
+    """Return ``[(candidate_lemma, "dict_only")]`` for English."""
     out: list[tuple[str, str]] = []
     seen: set[str] = set()
 
-    def add(cand: str, conf: str):
+    def add(cand: str):
         c = normalize(cand)
         if len(c) < 2 or c == word or c in seen:
             return
         seen.add(c)
-        out.append((c, conf))
+        out.append((c, "dict_only"))
 
     if word in _BASE_STOPWORDS["en"]:
         return out
 
-    # -ies -> -y (studies -> study, cities -> city)
+    # -ies -> -y (studies -> study, cities -> city) OR -ie (movies -> movie)
     if word.endswith("ies") and len(word) >= 5:
-        add(word[:-3] + "y", "high")
+        add(word[:-3] + "y")
+        add(word[:-1])
 
-    # -ied -> -y (studied -> study, carried -> carry)
+    # -ied -> -y (studied -> study) OR -ie (untied -> untie)
     if word.endswith("ied") and len(word) >= 5:
-        add(word[:-3] + "y", "high")
+        add(word[:-3] + "y")
+        add(word[:-1])
 
     # -ier / -iest -> -y (happier/happiest -> happy)
     if word.endswith("iest") and len(word) >= 6:
-        add(word[:-4] + "y", "high")
+        add(word[:-4] + "y")
     if word.endswith("ier") and len(word) >= 5:
-        add(word[:-3] + "y", "dict_only")
+        add(word[:-3] + "y")
 
-    # -ing (running -> run, making -> make, studying -> study, working -> work)
+    # -ing (running -> run, making -> make, studying -> study, calling -> call)
     if word.endswith("ing") and len(word) >= 5:
         stem = word[:-3]
         if len(stem) >= 3 and stem[-1] == stem[-2] and not _is_vowel(stem[-1]):
-            add(stem[:-1], "high")
-        add(stem, "dict_only")
-        add(stem + "e", "dict_only")
-        if stem.endswith("y") and len(stem) >= 3:
-            add(stem, "high")
+            add(stem[:-1])
+        add(stem)
+        add(stem + "e")
 
-    # -ed (stopped -> stop, liked -> like, worked -> work)
+    # -ed (stopped -> stop, liked -> like, worked -> work, called -> call)
     if word.endswith("ed") and len(word) >= 4:
         stem = word[:-2]
         if len(stem) >= 3 and stem[-1] == stem[-2] and not _is_vowel(stem[-1]):
-            add(stem[:-1], "high")
-        add(stem, "dict_only")
-        add(stem + "e", "dict_only")
+            add(stem[:-1])
+        add(stem)
+        add(stem + "e")
 
-    # -es / -s (watches -> watch, boxes -> box, books -> book)
-    if word.endswith(("ches", "shes", "xes", "zes", "sses")) and len(word) >= 5:
-        add(word[:-2], "high")
+    # -es / -s (watches -> watch, boxes -> box, aches -> ache, axes -> axe/axis, books -> book)
+    if word.endswith(("ches", "shes", "xes", "zes", "sses")) and len(word) >= 4:
+        add(word[:-2])
+        add(word[:-1])
+        if word.endswith("xes") and len(word) >= 4:
+            add(word[:-2] + "is")
     elif word.endswith("es") and len(word) >= 4:
-        add(word[:-2], "dict_only")
-        add(word[:-1], "dict_only")
+        add(word[:-2])
+        add(word[:-1])
+        if word.endswith("ses") and len(word) >= 5:
+            add(word[:-2] + "is")
     elif word.endswith("s") and len(word) >= 4 and not word.endswith(("ss", "us", "is")):
-        add(word[:-1], "dict_only")
+        add(word[:-1])
 
     # -er / -est
     for suf in ("est", "er"):
         if word.endswith(suf) and len(word) - len(suf) >= 3:
             stem = word[: -len(suf)]
             if len(stem) >= 3 and stem[-1] == stem[-2] and not _is_vowel(stem[-1]):
-                add(stem[:-1], "dict_only")
-            add(stem, "dict_only")
-            add(stem + "e", "dict_only")
+                add(stem[:-1])
+            add(stem)
+            add(stem + "e")
 
     return out
 
 
-def _de_candidates(word: str) -> list[tuple[str, str]]:
+def _de_candidates(word: str, *, capitalized: bool = False) -> list[tuple[str, str]]:
+    """Return ``[(candidate_lemma, "dict_only")]`` for German.
+
+    Preserves German noun capitalization when ``capitalized=True`` and never
+    treats capitalized German nouns (e.g. ``Gebiet``) as ``ge-...-t`` verbs.
+    """
     out: list[tuple[str, str]] = []
     seen: set[str] = set()
 
-    def add(cand: str, conf: str):
+    def add(cand: str, *, cap: bool = False):
         c = normalize(cand)
-        if len(c) < 2 or c == word or c in seen:
+        if len(c) < 2 or c == word:
             return
-        seen.add(c)
-        out.append((c, conf))
+        display = (c[0].upper() + c[1:]) if cap else c
+        key = display.lower()
+        if key in seen:
+            return
+        seen.add(key)
+        out.append((display, "dict_only"))
 
+    if capitalized:
+        # Noun plural / case endings only; keep German noun capitalization.
+        for suf in ("ern", "en", "er", "es", "e", "n", "s"):
+            if word.endswith(suf) and len(word) - len(suf) >= 3:
+                add(word[: -len(suf)], cap=True)
+        return out
+
+    # Lowercase German verbs / participles / adjectives
     if word.startswith("ge") and word.endswith("t") and len(word) >= 6:
-        add(word[2:-1] + "en", "high")
+        inner = word[2:-1]
+        if len(inner) >= 3:
+            add(inner + "en")
+            if inner.endswith("e") and len(inner) >= 4:
+                add(inner[:-1] + "en")
     for suf in ("test", "ten", "tet", "te"):
         if word.endswith(suf) and len(word) - len(suf) >= 3:
-            add(word[: -len(suf)] + "en", "dict_only")
+            add(word[: -len(suf)] + "en")
     for suf in ("st", "t"):
         if word.endswith(suf) and len(word) - len(suf) >= 3:
-            add(word[: -len(suf)] + "en", "dict_only")
+            add(word[: -len(suf)] + "en")
     for suf in ("ern", "en", "er", "es", "e", "n", "s"):
         if word.endswith(suf) and len(word) - len(suf) >= 3:
-            add(word[: -len(suf)], "dict_only")
+            add(word[: -len(suf)])
     return out
 
 
@@ -508,21 +584,21 @@ def _fr_candidates(word: str) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     seen: set[str] = set()
 
-    def add(cand: str, conf: str):
+    def add(cand: str):
         c = normalize(cand)
         if len(c) < 2 or c == word or c in seen:
             return
         seen.add(c)
-        out.append((c, conf))
+        out.append((c, "dict_only"))
 
     if word.endswith("aux") and len(word) >= 5:
-        add(word[:-3] + "al", "dict_only")
+        add(word[:-3] + "al")
     for suf in ("aient", "ions", "iez", "ais", "ait", "ons", "ez", "ent", "ées", "ée", "és", "é"):
         if word.endswith(suf) and len(word) - len(suf) >= 3:
-            add(word[: -len(suf)] + "er", "dict_only")
+            add(word[: -len(suf)] + "er")
     for suf in ("es", "s", "x", "e"):
         if word.endswith(suf) and len(word) - len(suf) >= 3:
-            add(word[: -len(suf)], "dict_only")
+            add(word[: -len(suf)])
     return out
 
 
@@ -530,44 +606,56 @@ def _es_it_pt_candidates(word: str, code: str) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     seen: set[str] = set()
 
-    def add(cand: str, conf: str):
+    def add(cand: str):
         c = normalize(cand)
         if len(c) < 2 or c == word or c in seen:
             return
         seen.add(c)
-        out.append((c, conf))
+        out.append((c, "dict_only"))
+
+    if word in _BASE_STOPWORDS.get(code, ()):
+        return out
 
     if code in ("es", "pt"):
-        if word.endswith("ando") and len(word) >= 6:
-            add(word[:-4] + "ar", "high")
-        if word.endswith("iendo") and len(word) >= 7:
-            add(word[:-5] + "er", "dict_only")
-            add(word[:-5] + "ir", "dict_only")
+        # Require stem >= 3 so function words like "cuando"/"quando" never generate "cuar"/"quar".
+        if word.endswith("ando") and len(word) - 4 >= 3:
+            add(word[:-4] + "ar")
+        if word.endswith("iendo") and len(word) - 5 >= 3:
+            add(word[:-5] + "er")
+            add(word[:-5] + "ir")
+        if word.endswith("endo") and code == "pt" and len(word) - 4 >= 3:
+            add(word[:-4] + "er")
+        if word.endswith("indo") and code == "pt" and len(word) - 4 >= 3:
+            add(word[:-4] + "ir")
         if word.endswith(("ados", "adas", "ado", "ada")) and len(word) >= 6:
             stem = re.sub(r"ad[oa]s?$", "", word)
             if len(stem) >= 3:
-                add(stem + "ar", "dict_only")
+                add(stem + "ar")
         if word.endswith("ces") and len(word) >= 5:
-            add(word[:-3] + "z", "dict_only")
+            add(word[:-3] + "z")
         for suf in ("es", "s"):
             if word.endswith(suf) and len(word) - len(suf) >= 3:
-                add(word[: -len(suf)], "dict_only")
+                add(word[: -len(suf)])
     elif code == "it":
-        if word.endswith("ando") and len(word) >= 6:
-            add(word[:-4] + "are", "high")
+        if word.endswith("ando") and len(word) - 4 >= 3:
+            add(word[:-4] + "are")
+        if word.endswith("endo") and len(word) - 4 >= 3:
+            add(word[:-4] + "ere")
+            add(word[:-4] + "ire")
         for suf in ("ato", "ata", "ati", "ate"):
             if word.endswith(suf) and len(word) - len(suf) >= 3:
-                add(word[: -len(suf)] + "are", "dict_only")
+                add(word[: -len(suf)] + "are")
         if word.endswith(("i", "e")) and len(word) >= 4:
-            add(word[:-1] + "o", "dict_only")
-            add(word[:-1] + "a", "dict_only")
+            add(word[:-1] + "o")
+            add(word[:-1] + "a")
     return out
 
 
 def generate_lemma_candidates(word: str, language_code: str) -> list[tuple[str, str]]:
-    """Generate ordered ``(candidate_lemma, confidence)`` pairs for ``word``."""
+    """Generate ordered ``(candidate_lemma, "dict_only")`` pairs for ``word``."""
     code = str(language_code or "").strip().lower()
-    norm = normalize(clean_surface(word, code))
+    cleaned = clean_surface(word, code)
+    norm = normalize(cleaned)
     if len(norm) < 2:
         return []
     if code == "nl":
@@ -575,7 +663,8 @@ def generate_lemma_candidates(word: str, language_code: str) -> list[tuple[str, 
     if code == "en":
         return _en_candidates(norm)
     if code == "de":
-        return _de_candidates(norm)
+        capitalized = bool(cleaned and cleaned[0].isupper())
+        return _de_candidates(norm, capitalized=capitalized)
     if code == "fr":
         return _fr_candidates(norm)
     if code in ("es", "it", "pt"):
@@ -584,7 +673,7 @@ def generate_lemma_candidates(word: str, language_code: str) -> list[tuple[str, 
 
 
 def lemma_lookup_keys(word: str, language_code: str) -> list[str]:
-    """Ordered candidate headwords to assist dictionary lookup (lemma-first when irregular)."""
+    """Ordered candidate headwords to assist dictionary lookup (irregular-first)."""
     code = str(language_code or "").strip().lower()
     cleaned = clean_surface(word, code)
     norm = normalize(cleaned)
@@ -600,33 +689,76 @@ def lemma_lookup_keys(word: str, language_code: str) -> list[str]:
     irreg = _IRREGULARS.get(code, {}).get(norm)
     if irreg:
         add(irreg)
-    for cand, _conf in generate_lemma_candidates(norm, code):
+    for cand, _conf in generate_lemma_candidates(cleaned, code):
         add(cand)
     add(norm)
     return keys
 
 
-def find_existing_vocab_entry(store, word: str, language_code: str) -> Optional[dict]:
-    """Find an existing VocabStore entry matching ``word`` directly or without article."""
+def inspect_existing_vocab_entry(
+    store, word: str, language_code: str
+) -> DuplicateCheckResult:
+    """Article-aware duplicate check against ``store``.
+
+    Rules:
+    - Exact normalized citation-form match -> ``"exact"``.
+    - Explicit conflicting articles (e.g. ``de pad`` vs ``het pad``,
+      ``der Band`` vs ``die Band`` vs ``das Band``, ``le tour`` vs ``la tour``)
+      are distinct lexical senses -> NOT treated as duplicates.
+    - One bare form + one articled form with the same bare word (e.g.
+      ``fiets`` vs ``de fiets``) -> ``"equivalent"`` when unique.
+    - A bare target matching multiple existing entries with different articles
+      (e.g. both ``de pad`` and ``het pad`` exist and target is bare ``pad``) ->
+      ``"ambiguous"`` with ``entry=None`` so callers never pick the wrong sense.
+    """
     if store is None or not word:
-        return None
-    idx = store.index_of(word)
-    if idx is not None:
-        return store.get(idx)
-    lang = languages.resolve_language(language_code)
-    target_bare = without_elision(
-        without_article(normalize(word), lang.articles), lang.elisions
-    )
+        return DuplicateCheckResult("none")
+    target_norm = normalize(word)
+    target_art, target_bare = split_leading_article(word, language_code)
     if not target_bare:
-        return None
+        return DuplicateCheckResult("none")
+
+    exact_match: Optional[dict] = None
+    compatible: list[dict] = []
+
     for entry in store.all():
-        existing_bare = without_elision(
-            without_article(normalize(strip_tags(entry_word(entry))), lang.articles),
-            lang.elisions,
-        )
-        if existing_bare == target_bare:
-            return entry
-    return None
+        existing_text = strip_tags(entry_word(entry))
+        existing_norm = normalize(existing_text)
+        if not existing_norm:
+            continue
+        if existing_norm == target_norm:
+            exact_match = entry
+            break
+        existing_art, existing_bare = split_leading_article(existing_text, language_code)
+        if existing_bare != target_bare:
+            continue
+        if target_art:
+            # Target carries an explicit article: reject only when an existing
+            # entry is bare or has the same explicit article; conflicting
+            # explicit articles (de pad vs het pad) are distinct senses.
+            if not existing_art or existing_art == target_art:
+                compatible.append(entry)
+        else:
+            # Bare target: collect all same-bare entries so ambiguity is visible.
+            compatible.append(entry)
+
+    if exact_match is not None:
+        return DuplicateCheckResult("exact", entry=exact_match, candidates=(exact_match,))
+    if not compatible:
+        return DuplicateCheckResult("none")
+    if len(compatible) == 1:
+        return DuplicateCheckResult("equivalent", entry=compatible[0], candidates=(compatible[0],))
+    return DuplicateCheckResult("ambiguous", entry=None, candidates=tuple(compatible))
+
+
+def find_existing_vocab_entry(store, word: str, language_code: str) -> Optional[dict]:
+    """Find a unique existing VocabStore entry matching ``word`` with article safety.
+
+    Returns ``None`` when no match exists, when existing entries have
+    conflicting explicit articles (e.g. ``de pad`` vs ``het pad``), or when a
+    bare lookup is ambiguous across multiple existing articled senses.
+    """
+    return inspect_existing_vocab_entry(store, word, language_code).entry
 
 
 def _sanitize_ai_suggestion(
@@ -635,33 +767,28 @@ def _sanitize_ai_suggestion(
     surface: str,
     language_code: str,
 ) -> Optional[LemmaSuggestion]:
-    """Validate optional contextual AI lemma output before trusting it."""
-    if not isinstance(payload, dict):
+    """Validate optional contextual AI lemma output before trusting it.
+
+    Delegates to ``ai.base.sanitize_lemmatize_ai_payload`` so malformed
+    non-string lemmas or corrupted metadata are strictly rejected instead of
+    silently mixing a fallback word with invalid AI meaning/notes.
+    """
+    from ai.base import AIError, sanitize_lemmatize_ai_payload
+
+    try:
+        validated = sanitize_lemmatize_ai_payload(payload)
+    except AIError:
         return None
-    raw_value = str(payload.get("lemma") or payload.get("citation_form") or "").strip()
-    if not raw_value or "\n" in raw_value or "\r" in raw_value:
-        return None
-    raw_lemma = " ".join(raw_value.split())
-    if not raw_lemma or len(raw_lemma) > _MAX_LEMMA_LEN:
-        return None
-    # Reject malformed multi-sentence or punctuation-only AI responses.
-    if len(raw_lemma.split()) > 4:
-        return None
-    if not re.search(r"[^\W\d_]", raw_lemma, re.UNICODE):
-        return None
-    meaning = " ".join(str(payload.get("meaning") or payload.get("meaning_hint") or "").split())[:160]
-    pos = " ".join(str(payload.get("part_of_speech") or payload.get("pos") or "").split())[:32]
-    note = " ".join(str(payload.get("note") or "").split())[:120]
-    changed = normalize(raw_lemma) != normalize(surface)
+    changed = normalize(validated.lemma) != normalize(surface)
     return LemmaSuggestion(
         surface=surface,
-        lemma=raw_lemma,
+        lemma=validated.lemma,
         language_code=language_code,
         source="ai_context",
         changed=changed,
-        meaning_hint=meaning,
-        part_of_speech=pos,
-        note=note,
+        meaning_hint=validated.meaning,
+        part_of_speech=validated.part_of_speech,
+        note=validated.note,
     )
 
 
@@ -672,20 +799,28 @@ def resolve_lemma(
     sentence: str = "",
     native_code: str = "vi",
     headword_exists: Optional[Callable[[str, str], bool]] = None,
-    existing_words: Optional[Iterable[str]] = None,
+    existing_words: Optional[Iterable[str]] = None,  # Deprecated/ignored for semantic safety
     ai_resolver: Optional[Callable[[str, str, str, str], Optional[dict]]] = None,
 ) -> LemmaSuggestion:
-    """Resolve a clicked surface word to its suggested canonical base/citation form.
+    """Resolve a clicked surface word to its conservative base/citation form.
 
     Resolution order:
     1. Optional contextual ``ai_resolver(surface, sentence, language_code, native_code)``
-       (only when caller explicitly passes one; errors fall back safely offline).
-    2. Curated irregular table for ``language_code``.
-    3. Morphological candidates verified against ``existing_words`` or offline
-       ``headword_exists(candidate, language_code)`` (dictionary oracle).
-    4. High-confidence morphological candidate when no dictionary pack is installed.
-    5. Cleaned surface form (unchanged).
+       (validated strictly; malformed output or errors fall back safely offline).
+    2. Curated unambiguous irregular table for ``language_code``.
+    3. Offline dictionary headword check: if the surface itself is a valid
+       dictionary headword, retain it unchanged (never overridden by suffix rules).
+    4. Dictionary-verified morphological candidates: only adopt a candidate when
+       the dictionary oracle confirms a **unique** candidate headword. Multiple
+       plausible dictionary hits are ambiguous and retain the surface form.
+    5. Cleaned surface form (unchanged, preserving meaningful capitalization
+       and accents).
+
+    ``existing_words`` is accepted only for backward call-signature
+    compatibility; existing learner vocabulary is never treated as proof of
+    semantic equivalence.
     """
+    _ = existing_words
     code = str(language_code or "").strip().lower()
     cleaned = clean_surface(surface, code)
     norm = normalize(cleaned)
@@ -698,7 +833,7 @@ def resolve_lemma(
             changed=False,
         )
 
-    # 1. Optional contextual AI resolver (safe fallback on any failure).
+    # 1. Optional contextual AI resolver (strict validation; safe offline fallback).
     if callable(ai_resolver):
         try:
             ai_payload = ai_resolver(cleaned, sentence or "", code, native_code or "vi")
@@ -710,49 +845,18 @@ def resolve_lemma(
         if validated is not None:
             return validated
 
-    # Prepare normalized set of learner's existing words (bare + full) as an instant local oracle.
-    lang = languages.resolve_language(code)
-    vocab_bare: dict[str, str] = {}
-    if existing_words is not None:
-        for item in existing_words:
-            text = strip_tags(str(item or "")).strip()
-            if not text:
-                continue
-            bare = without_elision(
-                without_article(normalize(text), lang.articles), lang.elisions
-            )
-            if bare and bare not in vocab_bare:
-                vocab_bare[bare] = text
-
-    # 2. Curated irregular table.
+    # 2. Curated unambiguous irregular table.
     irreg = _IRREGULARS.get(code, {}).get(norm)
     if irreg:
-        # Preserve learner's existing citation form (e.g. "het kind") if already in list.
-        chosen = vocab_bare.get(normalize(irreg), irreg)
         return LemmaSuggestion(
             surface=cleaned,
-            lemma=chosen,
+            lemma=irreg,
             language_code=code,
             source="irregular",
-            changed=normalize(chosen) != norm,
+            changed=normalize(irreg) != norm,
         )
 
-    # 3. Morphological candidates verified against existing vocab or offline dictionary oracle.
-    candidates = generate_lemma_candidates(norm, code)
-    # First: if learner already has an exact bare match for a candidate, surface that citation form.
-    for cand, _conf in candidates:
-        if cand in vocab_bare:
-            chosen = vocab_bare[cand]
-            return LemmaSuggestion(
-                surface=cleaned,
-                lemma=chosen,
-                language_code=code,
-                source="dictionary",
-                changed=normalize(chosen) != norm,
-            )
-
-    # Next: if surface itself is already a dictionary headword AND has no high-confidence inflection,
-    # keep surface (prevents over-stemming valid words like "tafel" or "werk").
+    # 3. Offline dictionary oracle setup.
     oracle = headword_exists
     if oracle is None:
         try:
@@ -763,44 +867,59 @@ def resolve_lemma(
             oracle = None
 
     def _in_dict(word_cand: str) -> bool:
-        if not callable(oracle):
+        if not callable(oracle) or not word_cand:
             return False
         try:
-            return bool(oracle(word_cand, code))
+            if oracle(word_cand, code):
+                return True
+            lowered = normalize(word_cand)
+            if lowered and lowered != word_cand:
+                return bool(oracle(lowered, code))
+            return False
         except Exception:
             return False
 
-    surface_is_headword = _in_dict(norm)
+    # Never let morphological suffix heuristics override a valid dictionary headword.
+    if _in_dict(cleaned):
+        return LemmaSuggestion(
+            surface=cleaned,
+            lemma=cleaned,
+            language_code=code,
+            source="surface",
+            changed=False,
+        )
+
+    # 4. Morphological candidates strictly verified against the dictionary oracle.
+    # Only accept when the dictionary confirms a SINGLE unique candidate;
+    # multiple plausible hits are ambiguous and retain the surface form.
+    candidates = generate_lemma_candidates(cleaned, code)
     if candidates and callable(oracle):
-        for cand, conf in candidates:
-            if surface_is_headword and conf != "high":
+        verified: list[str] = []
+        verified_norms: set[str] = set()
+        for cand, _conf in candidates:
+            cn = normalize(cand)
+            if not cn or cn == norm or cn in verified_norms:
                 continue
             if _in_dict(cand):
-                return LemmaSuggestion(
-                    surface=cleaned,
-                    lemma=cand,
-                    language_code=code,
-                    source="dictionary",
-                    changed=normalize(cand) != norm,
-                )
-
-    # 4. High-confidence morphological fallback when no offline dictionary pack verified a hit.
-    for cand, conf in candidates:
-        if conf == "high":
+                verified.append(cand)
+                verified_norms.add(cn)
+                if len(verified) > 1:
+                    break
+        if len(verified) == 1:
+            chosen = verified[0]
             return LemmaSuggestion(
                 surface=cleaned,
-                lemma=cand,
+                lemma=chosen,
                 language_code=code,
-                source="morphology",
-                changed=normalize(cand) != norm,
+                source="dictionary",
+                changed=normalize(chosen) != norm,
             )
 
-    # 5. Keep cleaned surface form (normalized lowercase except preserving existing vocab match).
-    chosen_surface = vocab_bare.get(norm, cleaned)
+    # 5. Conservative default: retain cleaned surface form (preserving capitalization & accents).
     return LemmaSuggestion(
         surface=cleaned,
-        lemma=chosen_surface,
+        lemma=cleaned,
         language_code=code,
         source="surface",
-        changed=normalize(chosen_surface) != normalize(surface),
+        changed=False,
     )

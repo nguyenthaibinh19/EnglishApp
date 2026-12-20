@@ -240,18 +240,27 @@ class OpenAIProvider(AIProvider):
     def _model_name(self) -> str:
         return self._model or config.OPENAI_MODEL or "gpt-4o-mini"
 
-    def _chat_json(self, system_prompt: str, user_prompt: str, temperature: float = 0.4) -> dict:
+    def _chat_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.4,
+        max_tokens: Optional[int] = None,
+    ) -> dict:
         client = self._get_client()
+        create_kwargs: dict[str, Any] = {
+            "model": self._model_name(),
+            "temperature": temperature,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        if max_tokens is not None:
+            create_kwargs["max_tokens"] = int(max_tokens)
         try:
-            response = client.chat.completions.create(
-                model=self._model_name(),
-                temperature=temperature,
-                response_format={"type": "json_object"},
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-            )
+            response = client.chat.completions.create(**create_kwargs)
         except AIError:
             raise
         except Exception as error:
@@ -418,10 +427,12 @@ class OpenAIProvider(AIProvider):
         return sanitize_enrichment_ai_payload(data)
 
     def lemmatize_word(self, request: LemmatizeWordRequest) -> LemmatizeWordResult:
+        import languages
+
         lang = request.study_language
-        if lang is None:
-            raise AIError("Thiếu StudyLanguage cho chuẩn hóa từ vựng.")
-        word = strip_tags(request.word).strip()
+        if lang is None or not languages.is_supported_language(getattr(lang, "code", "")):
+            raise AIError("Ngôn ngữ không được hỗ trợ cho chuẩn hóa từ vựng.")
+        word = strip_tags(request.word).strip()[:120]
         if not word:
             raise AIError("Cần có từ để chuẩn hóa.")
         sentence = " ".join(str(request.sentence or "").strip().split())[:600]
@@ -444,5 +455,6 @@ class OpenAIProvider(AIProvider):
             ),
             user_prompt,
             temperature=0.1,
+            max_tokens=160,
         )
-        return sanitize_lemmatize_ai_payload(data, fallback_word=word)
+        return sanitize_lemmatize_ai_payload(data)
