@@ -8,24 +8,25 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 - **PR #46 branch (untouched, unmerged):** `phase20.3b/production-connected-validation` at `e64e711b52103547979e5e88710416f4e6cbdfcb` (R4 impl `cd490bce…`, reviewed tip `557a1925…`, accepted docs `59d93a34…`)
 - **Active review branch:** `feat/ui-unification` (PR [#47](https://github.com/nguyenthaibinh19/EnglishApp/pull/47) targeting `phase20.3b/production-connected-validation`, unmerged)
 - **Prior reviewed PR #47 commits (historical):** `8d2f15b1b035` / `a0dad1d1cc45`; F1–F4 `96ef8bfcc985` / `98eba109577d`; F3 rotation `4d2aab8c5ba8` / `04828f2d69cd`; locked Adaptive `6c4fb4f84d10` / `afd4899701d9`; locked safety F1–F3 `9e3af9fa5293` / `d53915bd0a2d`
-- **Current implementation SHA (terminal finalization fix):** `c7eb6a7e2baf6a2df84c2555b2de2e80cc837fb1` (3 files)
+- **Accepted PR #47 implementation SHA:** `c7eb6a7e2baf6a2df84c2555b2de2e80cc837fb1` (reviewed HEAD `bf42d4d3717d64b13037994127a72c7a6e668687`, `APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED` at source-review level, 2026-12-20)
 - **Canonical ≠ Memory tip:** Personal AI Brain read-only MCP at canonical main `e6419d0a9587`; Layer 4 `chk_6b15668ee6194965` `superseded` (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`).
 
 ## 2. Active task and scope
 
-- **Task:** PR #47 exception-safe terminal finalization fix + real scheduled parent guard recovery test (`c7eb6a7e2baf` + docs checkpoint).
-- **Status:** `DEVELOPER-TESTED` / `PENDING TECH LEAD REVIEW`.
+- **Task:** PR #47 UI unification + unified single-exercise Adaptive Vocabulary + locked ScreenGuard safety & exception-safe terminal finalization (`c7eb6a7e2baf` / reviewed HEAD `bf42d4d3717d`) — **CLOSED AT SOURCE-REVIEW LEVEL** (`APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED`).
+- **Status:** `TECH LEAD ACCEPTED AT SOURCE-REVIEW LEVEL` (**NOT** independently QA'd, PR #46 & PR #47 **UNMERGED**, **NOT** publicly released). No further product-code changes requested for this phase.
 - **Current local installed EXE (untouched):** `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe` is the prior `6c4fb4f84d10` Owner trial build (`37,065,075` B, SHA-256 `8432D68B31E49E2D9BE3370D6B0D93D207F3117C6F10C52F72818CC4B0B51C42`; predates `9e3af9fa5293` and `c7eb6a7e2baf`). Original v1.5.0 backup `langstudyguard.v1.5.0.exe.bak` (`36,250,260` B, SHA-256 `6954DBDADEC226140AC35E55395FFDA0C20A31B1EBAFFDE643C7EDCD6D6EE1E9`) is untouched. *(Historical: an earlier `8d2f15b1b035` local build `7875692B…` was replaced during Owner trials on 2026-12-19.)* Public GitHub Release remains **v1.5.0**.
 
 ## 3. Latest Leader / Owner decisions
 
-- Tech Lead (2026-12-20, after `d53915bd0a2d`): F1–F3 locked safety corrections substantially satisfactory; required bounded exception-safe terminal finalization fix (prevent zombie locked window if `bridge.note_finished()` or `on_completed()` raises), real scheduled parent recovery test, and docs reconciliation.
+- Tech Lead (2026-12-20, after `bf42d4d3717d`): **`APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED`** — accepted implementation `c7eb6a7e2baf6a2df84c2555b2de2e80cc837fb1` and ADR-026 amendment at source-review level (distinct from independent QA, PR merge, and release approval).
 - Owner (2026-12-19): Unify both unlocked and locked ScreenGuard Vocabulary onto Adaptive Vocabulary; promote after Tech Lead approval.
 - Architect (2026-12-17): `APP_20D3B_ACTIVATION_PREFLIGHT_R4_ACCEPTED` (55 pass / 7 UNVERIFIED skips / 0 fail). Deferred: `APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED` (Gate 3).
 
 ## 4. Pending corrections / review
 
-- **Pending ChatGPT Tech Lead review** on PR #47 exception-safe terminal finalization (`c7eb6a7e2baf` + docs checkpoint) and proposed ADR-026 amendment (`DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`). Do not merge, rebuild EXE, or initiate Codex QA until approved.
+- **Source review CLOSED (`APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED`).** No further product-code changes requested for this phase.
+- **Outstanding release gates (separately Owner-gated):** independent Codex QA (if requested), PR #46 & PR #47 merge to `main`, local EXE rebuild from `c7eb6a7e2baf`, frozen R4 RC / connected validation, Gate 3 rollback reader closure, public v1.6.0 GitHub Release, and `brain sync --project-id english-app` after verified merge to `main`.
 
 ## 5. Blockers / unresolved risks
 
@@ -50,11 +51,9 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 8. Authorized / unauthorized
 
-**Authorized:** Exception-safe terminal finalization fix, regression tests, `.ai/` docs reconciliation, commit & push PR #47 (`feat/ui-unification`).
-**Unauthorized:** Merge PR #46/#47; canonical `main` changes; rebuild/replace installed EXE or backup; public GitHub Release; Startup/AppData edits; VPS/auth/Sync/AI/Brain changes; `brain sync`; self-approval or initiating Codex QA.
+**Authorized:** Documentation-only closeout checkpoint under `.ai/` recording `APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED`.
+**Unauthorized without explicit Owner authorization:** Product-code edits; Codex QA initiation; merge PR #46/#47; canonical `main` changes; rebuild/replace installed EXE or backup; public GitHub Release; Startup/AppData edits; VPS/auth/Sync/AI/Brain changes; `brain sync`.
 
 ## 9. Next permitted action / STOP
 
-Return corrected PR #47 (`c7eb6a7e2baf` + docs commit) to Owner and ChatGPT Tech Lead for review (`APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TERMINAL_FINALIZATION_READY_FOR_REVIEW`).
-
-**STOP:** Do not merge, rebuild, release, or run `brain sync` / `sync-brain.cmd`.
+**STOP and await the Owner's next instruction.** Do not merge, rebuild, release, initiate Codex QA, or run `brain sync` / `sync-brain.cmd` until explicitly directed by the Owner.
