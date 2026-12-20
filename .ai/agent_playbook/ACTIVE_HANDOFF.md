@@ -7,15 +7,15 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 - **Canonical main (verified):** `e6419d0a95875df3bf119a6076e954555cb4d8ee`
 - **PR #46 branch (untouched, unmerged):** `phase20.3b/production-connected-validation` at `e64e711b52103547979e5e88710416f4e6cbdfcb` (R4 impl `cd490bce…`, reviewed tip `557a1925…`, accepted docs `59d93a34…`)
 - **Active review branch:** `feat/ui-unification` (PR [#47](https://github.com/nguyenthaibinh19/EnglishApp/pull/47) targeting `phase20.3b/production-connected-validation`, unmerged)
-- **Prior reviewed PR #47 commits:** `8d2f15b1b035` / `a0dad1d1cc45`; F1–F4 `96ef8bfcc985` / `98eba109577d`
-- **Locked ScreenGuard Adaptive + CTK quiz_app commit SHA:** `6c4fb4f84d10b6e015dd6c9ff966d09857c75d05` (9 files)
+- **Prior reviewed PR #47 commits:** `8d2f15b1b035` / `a0dad1d1cc45`; F1–F4 `96ef8bfcc985` / `98eba109577d`; F3 rotation `4d2aab8c5ba8` / `04828f2d69cd`; locked Adaptive `6c4fb4f84d10` / `afd4899701d9`
+- **Locked Adaptive safety correction commit SHA (F1–F3):** `9e3af9fa529314817b320c0c2c8a7adf23f367f0` (5 files)
 - **Canonical ≠ Memory tip:** Personal AI Brain read-only MCP at canonical main `e6419d0a9587`; Layer 4 `chk_6b15668ee6194965` `superseded` (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`).
 
 ## 2. Active task and scope
 
-- **Task:** Owner post-trial update on `feat/ui-unification` (`6c4fb4f84d10` + docs checkpoint): (1) CustomTkinter migration of `quiz_app.py` sentence-practice and vocab-manager views; (2) Locked `ScreenGuard` Adaptive Vocabulary route (`adaptive_vocab_allowed`, `AdaptiveVocabularyApp(locked=True, required=..., on_emergency=...)`, `AdaptiveSessionBridge(locked=True)`).
-- **Status:** `DEVELOPER-TESTED` / `OWNER TRIAL PASSED` / `PENDING TECH LEAD REVIEW`.
-- **Local EXE:** Rebuilt and Owner-verified at `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe` (`37,065,075` B, SHA-256 `8432D68B…`); v1.5.0 backup `langstudyguard.v1.5.0.exe.bak` (`6954DBDA…`) untouched. Public GitHub Release remains **v1.5.0**.
+- **Task:** PR #47 locked ScreenGuard Adaptive Vocabulary safety corrections F1–F3 (`9e3af9fa5293` + docs checkpoint).
+- **Status:** `DEVELOPER-TESTED` / `PENDING TECH LEAD REVIEW`.
+- **Local EXE (untouched):** `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe` remains prior `6c4fb4f84d10` Owner trial build (`8432D68B…`, predates `9e3af9fa5293`); v1.5.0 backup `langstudyguard.v1.5.0.exe.bak` (`6954DBDA…`) untouched. Public GitHub Release remains **v1.5.0**.
 
 ## 3. Latest Leader / Owner decisions
 
@@ -24,7 +24,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 4. Pending corrections / review
 
-- **Pending ChatGPT Tech Lead review** on PR #47 locked ScreenGuard Adaptive Vocabulary route + `quiz_app.py` CTK views (`6c4fb4f84d10` + docs checkpoint). Owner confirmed live trial passed and wants to promote to main/production once Tech Lead approves. Do not merge or initiate Codex QA until Tech Lead approves.
+- **Pending ChatGPT Tech Lead review** on PR #47 locked Adaptive safety corrections F1–F3 (`9e3af9fa5293` + docs checkpoint) and proposed ADR-026 amendment (`DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`). Do not merge, rebuild EXE, or initiate Codex QA until approved.
 
 ## 5. Blockers / unresolved risks
 
@@ -40,18 +40,18 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 7. Evidence
 
-- Before/after starvation proof (`planned -> free_review -> free_review` × 6 days): `98eba109577d` `ir_count=0` (`['missing_letters']*6`) → `4d2aab8c5ba8` `ir_count=2` (`['missing_letters', 'independent_recall', 'multiple_choice']×2`).
-- Focused 5-suite run (`6c4fb4f84d10`): `97 passed / 0 failed / 0 skipped` (includes `test_locked_adaptive_enforces_screenguard_and_emergency_exit`, `test_quiz_app_practice_and_manager_views_use_ctk`, and all 14 `test_adaptive_vocabulary_ui.py` tests).
-- Combined full suite (`1,250` total): `test_health_monitor.py` standalone `58 pass / 5 skip / 0 fail`; remaining suite `1,141 pass / 21 skip / 11 baseline fail / 14 transient Tcl setup errors in test_adaptive_vocabulary_ui.py` (`1,199 passed / 26 skipped / 11 failed / 14 errors`; zero introduced failures).
+- Before/after F2 proof: `afd4899701d9` `_close_complete()` with `_authoritative_write_failed=True` → `RecursionError: maximum recursion depth exceeded`; `9e3af9fa5293` → clean idempotent termination (`terminated=True, phase=closed, completed=[], exists=0`).
+- Focused 12-suite run (`9e3af9fa5293`): `188 passed / 3 skipped / 1 baseline native=vi failure` (`tests/test_locked_adaptive_safety.py` 9/9 PASS; `tests/test_ui_lifecycle.py` PASS; enriched CTK `VocabQuizApp` mocked AI grading + vocab CRUD PASS).
+- Combined full suite (`1,259` total): `test_health_monitor.py` standalone `58 pass / 5 skip / 0 fail`; remaining suite `1,164 pass / 21 skip / 10 baseline/env fail / 1 transient Tcl setup error` = `1,222 passed / 26 skipped / 10 failed / 1 error` (zero introduced regressions).
 - Docs updated: [ADR-026](../decisions/ADR-026-practice-records.md), [architecture.md](../architecture.md), [invariants.md](../invariants.md), [current_state.md](../current_state.md).
 
 ## 8. Authorized / unauthorized
 
-**Authorized:** F3 purpose-aware rotation fix, tests, `.ai/` docs, commit & push PR #47 (`feat/ui-unification`).
+**Authorized:** F1–F3 locked Adaptive safety corrections, regression tests, `.ai/` docs, commit & push PR #47 (`feat/ui-unification`).
 **Unauthorized:** Merge PR #46/#47; canonical `main` changes; rebuild/replace installed EXE or backup; public GitHub Release; Startup/AppData edits; VPS/auth/Sync/AI/Brain changes; `brain sync`; self-approval or initiating Codex QA.
 
 ## 9. Next permitted action / STOP
 
-Return corrected PR #47 (`4d2aab8c5ba8` + docs commit) to Owner and ChatGPT Tech Lead for review.
+Return corrected PR #47 (`9e3af9fa5293` + docs commit) to Owner and ChatGPT Tech Lead for review (`APP_UI_UNIFICATION_LOCKED_ADAPTIVE_SAFETY_CORRECTION_READY_FOR_TECH_LEAD_REVIEW`).
 
 **STOP:** Do not merge, rebuild, release, or run `brain sync` / `sync-brain.cmd`.
