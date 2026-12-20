@@ -12,16 +12,19 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 2. Active task and scope
 
-- **Active feature branch / PR:** `feat/reading-lemmatization` (branched from `origin/main` `b5ff10f0f443`, worktree `D:\EnglishApp-worktrees\reading-lemmatization`).
-- **Implementation SHA:** `91f02f956dd862d59255c39c3e0cdabe38b8b4d5` (10 files, +2061/-25).
-- **Status:** `DEVELOPER-TESTED` / `OWNER PREVIEW PASSED` / `PENDING TECH LEAD REVIEW`.
-- **Scope:**
-  - `app/lemmatizer.py`: Tier 1 offline lemmatizer (curated irregulars across 7 languages, `'t kofschip`-aware Dutch + multilingual morphological candidate generation, anti-overstemming stopwords, article-aware `find_existing_vocab_entry`, sanitized optional contextual AI hook).
-  - `app/dictionary.py`: `has_headword` (zero-network local SQLite oracle) and `lookup_with_headword`.
-  - `app/ai/base.py`, `app/ai/openai_provider.py`, `app/ai/service.py`, `app/ai_teacher.py`, `app/account_client.py`, `app/account_server.py`: `AIProvider.lemmatize_word` + authenticated `POST /api/lemmatize` (strictly validated/sanitized, server-side key only, never mutates vocab).
-  - `app/reading_app.py`: In-window editable `Từ cần lưu` lemma UX (`Dạng bài`/`Dạng gốc` toggle), article-aware duplicate guard, automatic Reading sentence `example`, and silent background contextual AI refinement that never overwrites manual user edits and never pauses ScreenGuard.
-  - `tests/test_reading_lemmatization.py`: 68 tests (focused 6-suite run: `109 passed / 0 failed`; combined full regression `1,331` total: `1,295 passed / 26 skipped / 10 baseline failed / 0 errors`).
-- **VPS / Release boundary:** `/api/lemmatize` has NOT been deployed to VPS `langstudyguard.com` (desktop falls back silently to Tier 1 offline); public release remains `v1.6.0` (`fda24795e12c`); installed local EXE (`35EC02A6…`) and v1.5.0 backup (`6954DBDA…`) untouched.
+- **Active feature branch / PR:** `feat/reading-lemmatization` / PR [#48](https://github.com/nguyenthaibinh19/EnglishApp/pull/48) (branched from `origin/main` `b5ff10f0f443`, worktree `D:\EnglishApp-worktrees\reading-lemmatization`).
+- **Prior reviewed baseline:** impl `91f02f956dd8` / reviewed HEAD `fbe8a63e52a5`.
+- **Corrected implementation SHA (F1–F6):** `2a48918b7d8dfd8dc6082613c0861810237c6d3d` (10 files).
+- **Status:** `DEVELOPER-TESTED` / `PENDING TECH LEAD REVIEW` (`APP_READING_LEMMATIZATION_SAFETY_CORRECTION_READY_FOR_TECH_LEAD_REVIEW`).
+- **Scope (F1–F6 corrections):**
+  - F1 (`app/lemmatizer.py`, `app/dictionary.py`): conservative offline lemmatization across all 7 languages; verified dictionary headwords never overridden; no unverified suffix heuristics in no-pack mode; `existing_words` never proves semantic equivalence; multi-candidate dict hits retain surface; preserves German noun capitalization and accents.
+  - F2 (`app/reading_app.py`, `app/ai/service.py`, `app/ai_teacher.py`, `app/account_client.py`): immutable `_PopupRequestSnapshot` + `StringVar.trace_add("write")` revision tracking across Save, Translate, Toggle, AI, account/language change, and close; eliminates all 3 reproduced word/meaning mixups; passes explicit `language_code`/`native_code` without `profile` to preserve account proxy.
+  - F3 (`app/lemmatizer.py`, `app/reading_app.py`): article-aware `inspect_existing_vocab_entry` (`de pad` ≠ `het pad`, `de bal` ≠ `het bal`, `der/die/das Band`, `le/la tour`; preserves `fiets` ↔ `de fiets`; ambiguous bare matches prompt article clarification rather than silently selecting one).
+  - F4 (`app/ai/base.py`, `app/ai/openai_provider.py`, `app/account_server.py`, `app/lemmatizer.py`): strict non-string/malformed lemma & metadata rejection (`AIError`), invalid AI never overwrites offline suggestions, explicit study-language + native-language (`vi`|`en`) validation on `/api/lemmatize` before provider invocation.
+  - F5 (`app/reading_app.py`, `app/ai/openai_provider.py`, `app/account_server.py`): explicit non-blocking `Gợi ý AI` / `AI refine` button (zero auto-calls on click), scoped bounded session cache (`128`), client in-flight dedupe, `max_tokens=160`, server in-process per-account sliding-window rate limit (`30/min`) and concurrency guard (`2/user`, `8/global`, HTTP `429`).
+  - F6 (`app/reading_app.py`): in-window `tk.Frame` overlay never pauses ScreenGuard, clamps above `_emergency_btn`, releases `grab_set` on close/Escape/outside-click/failure, routes outside clicks on `_emergency_btn` to `_emergency_exit`, and ignores post-destroy callbacks.
+- **Test evidence (`2a48918b7d8d`):** `tests/test_reading_lemmatization.py` `165 passed / 0 failed`; focused + 16 adjacent suites `320 passed / 1 skipped / 0 failed`; standalone `test_health_monitor.py` `58 passed / 5 skipped / 0 failed`; full remaining suite `1,320 passed / 21 skipped / 11 failed / 14 errors` (combined `1,429`: `1,378 passed / 26 skipped / 11 failed / 14 errors` — `10` pre-existing host/baseline failures + `1` transient localhost failure in `test_app_environment_isolation.py` + `14` Miniconda dual-Tk setup errors in `test_locked_adaptive_safety.py`, both suites passing `32/32` standalone).
+- **VPS / Release boundary:** `/api/lemmatize` has NOT been deployed to VPS `langstudyguard.com` (before deploy, add persistent/cross-restart quota, Caddy edge rate-limit/body-read timeout, and global OpenAI budget cap); public release remains `v1.6.0` (`fda24795e12c`); installed local EXE (`35EC02A6…`) and v1.5.0 backup (`6954DBDA…`) untouched; Brain sync NOT run.
 - **Completed prior milestone:** PR #46 & PR #47 merged into `main`; `v1.6.0` released (`fda24795e12c`), locally installed, and Personal AI Brain synced (`b5ff10f0f443`).
 
 ## 3. Latest Leader / Owner decisions
@@ -44,4 +47,4 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 6. Next permitted action
 
-Await ChatGPT Tech Lead review of the `feat/reading-lemmatization` PR (`91f02f956dd8` + docs commit). Do not merge, deploy `/api/lemmatize` to VPS, rebuild production EXE, release, or run `brain sync` without explicit Owner authorization.
+Await ChatGPT Tech Lead review of PR [#48](https://github.com/nguyenthaibinh19/EnglishApp/pull/48) (`feat/reading-lemmatization`, F1–F6 safety corrections at `2a48918b7d8d` + docs checkpoint). Do not merge, deploy `/api/lemmatize` to VPS, rebuild production EXE, release, or run `brain sync` without explicit Owner authorization.
