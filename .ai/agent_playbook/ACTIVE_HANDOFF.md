@@ -16,7 +16,8 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 - **Active feature branch / PR:** None open (PR #46, PR #47, and PR #48 are all merged on `main`).
 - **Completed milestone (`v1.6.1`):** Reading Hybrid Contextual Lemmatization & Consistency Closure (`385292eb441f`, merged `d1ab6b026a0b`) built from `main` as production `langstudyguard.exe` (`version=1.6.1`), installed locally (preserving `langstudyguard.v1.5.0.exe.bak`), and published as GitHub Release `v1.6.1`.
 - **Test evidence (`385292eb441f`):** `tests/test_reading_lemmatization.py` **`173 passed / 0 skipped / 0 failed`**; focused + 17 adjacent suites **`347 passed / 0 skipped / 0 failed`**.
-- **VPS / Release boundary:** `/api/lemmatize` has NOT been deployed to VPS `langstudyguard.com` (before deploy: persistent rate limits & quotas, global OpenAI spending safeguards, Caddy edge protection & timeouts); desktop `v1.6.1` runs Tier 1 offline lemmatization cleanly and falls back safely if `Gợi ý AI` is clicked before VPS rollout.
+- **VPS `/api/lemmatize` hardening (`d581b4a1f2c4`, `DEVELOPER-TESTED` on `main`):** Added persistent SQLite quota/rate/daily/global guard (`app/lemmatize_quota.py` → lazy `lemmatize_quota.db`, `30/min`, `300/user/day`, `5000/global/day`, fail-closed `503`), 8 KB + 15s bounded body read on `/api/lemmatize`, hardened `deploy/hetzner/Caddyfile`, and bounded update script `deploy/hetzner/deploy_lemmatize_update.sh`. Test evidence: `202 passed / 0 failed` (`test_hetzner_package.py`, `test_reading_lemmatization.py`, `test_sync_api.py`, `test_login_api_compatibility.py`).
+- **VPS / Release boundary:** Live VPS `langstudyguard.com` (`2.28.42.32`) has **NOT** yet been updated because non-interactive `ssh root@2.28.42.32` returned `Permission denied (publickey,password)`; live execution awaits Owner SSH credentials or Owner running `sudo bash deploy/hetzner/deploy_lemmatize_update.sh langstudyguard.com` on the VPS (plus confirming OpenAI billing cap). Desktop `v1.6.1` runs Tier 1 offline lemmatization cleanly in the meantime.
 
 ## 3. Latest Leader / Owner decisions
 
@@ -38,4 +39,4 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 6. Next permitted action
 
-Await Owner's next feature priority or a separately scoped VPS `/api/lemmatize` deployment brief (persistent rate limits & quotas, global OpenAI spending safeguards, Caddy edge protection & timeouts). Do not deploy to VPS, publish another release, or touch production learner data without explicit Owner authorization.
+Execute `sudo bash deploy/hetzner/deploy_lemmatize_update.sh langstudyguard.com` on VPS `2.28.42.32` once SSH credentials/session are available (then verify live `/api/lemmatize` and record live deploy SHA in `.ai/`), or proceed with Owner's next priority. Do not modify `.env`, `accounts.db`, `study_sync.db`, backup/health timers, or `/opt/language-guard-offbox` during the server update.
