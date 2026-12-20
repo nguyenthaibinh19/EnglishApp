@@ -181,7 +181,7 @@ Capabilities: grade sentence, generate reading, generate listening, enrich vocab
 ## Account / server
 
 - Desktop uses HTTP + account token (`Bearer` + body token).
-- Authenticated AI endpoints: `/api/grade`, `/api/reading`, `/api/enrich`, `/api/listening` (plus `/api/lemmatize` merged on `main` via PR #48 `d1ab6b026a0b` + persistent SQLite quota/Caddy hardening `d581b4a1f2c4`, deploy script `deploy/hetzner/deploy_lemmatize_update.sh` ready for live VPS execution).
+- Authenticated AI endpoints: `/api/grade`, `/api/reading`, `/api/enrich`, `/api/listening` (plus `/api/lemmatize` merged on `main` via PR #48 `d1ab6b026a0b` + persistent SQLite quota/Caddy hardening `d581b4a1f2c4` + preflight-corrected 10-file closure & staged/rollback script `deploy/hetzner/deploy_lemmatize_update.sh` at `e2e97da80c5a`, ready for live VPS execution).
 - Do not expose the account DB directly to the desktop client.
 - Reading generation wire may still use field name `vi` for meaning — local vocab schema remains canonical `meaning`.
 
