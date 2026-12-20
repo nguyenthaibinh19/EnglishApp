@@ -50,47 +50,6 @@ REQUIRED_EXISTING_PEERS=(
   vocabulary_model.py
 )
 
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --rollback)
-      MODE="rollback"
-      ROLLBACK_DIR="${2:-}"
-      shift 2
-      ;;
-    --synthetic-test-root)
-      # Isolated unit-test harness only; refuses production paths.
-      TEST_ROOT="${2:-}"
-      if [[ -z "${TEST_ROOT}" || "${TEST_ROOT}" == /opt* || "${TEST_ROOT}" == /etc* || "${TEST_ROOT}" == /var* ]]; then
-        echo "Refusing unsafe --synthetic-test-root: ${TEST_ROOT}"
-        exit 1
-      fi
-      TEST_MODE=1
-      APP_DIR="${TEST_ROOT}/app_live"
-      BACKUP_ROOT="${TEST_ROOT}/backups"
-      CADDYFILE_PATH="${TEST_ROOT}/Caddyfile"
-      PY_BIN="${TEST_PYTHON:-python3}"
-      shift 2
-      ;;
-    --inject-failure)
-      FAIL_STAGE="${2:-}"
-      shift 2
-      ;;
-    -*)
-      echo "Unknown option: $1"
-      exit 1
-      ;;
-    *)
-      DOMAIN="$1"
-      shift
-      ;;
-  esac
-done
-
-if [[ "${TEST_MODE}" -eq 0 && "${EUID}" -ne 0 ]]; then
-  echo "Run with sudo."
-  exit 1
-fi
-
 run_as_app_user() {
   local workdir="$1"
   local py_code="$2"
@@ -133,8 +92,11 @@ restart_services() {
     fi
     return 0
   fi
-  systemctl restart language-guard.service
-  systemctl reload caddy || systemctl restart caddy
+  systemctl restart language-guard.service || return 1
+  if ! systemctl reload caddy; then
+    systemctl restart caddy || return 1
+  fi
+  return 0
 }
 
 check_live_health() {
@@ -146,10 +108,10 @@ check_live_health() {
     return 0
   fi
   sleep 1
-  systemctl is-active --quiet language-guard.service
-  systemctl is-active --quiet caddy.service
+  systemctl is-active --quiet language-guard.service || return 1
+  systemctl is-active --quiet caddy.service || return 1
 
-  curl --connect-timeout 5 --max-time 10 -fsS http://127.0.0.1:8765/
+  curl --connect-timeout 5 --max-time 10 -fsS http://127.0.0.1:8765/ || return 1
   echo ""
 
   local route code
@@ -157,7 +119,7 @@ check_live_health() {
     code="$(curl --connect-timeout 5 --max-time 10 -s -o /dev/null -w '%{http_code}' \
       -X POST "http://127.0.0.1:8765${route}" \
       -H 'Content-Type: application/json' \
-      -d '{"word":"huis","sentence":"","language":"nl","native":"vi"}')"
+      -d '{"word":"huis","sentence":"","language":"nl","native":"vi"}')" || return 1
     if [[ "${code}" != "401" ]]; then
       echo "Expected 401 for unauthenticated ${route}, got ${code}"
       return 1
@@ -175,9 +137,9 @@ check_rollback_health() {
     return 0
   fi
   sleep 1
-  systemctl is-active --quiet language-guard.service
-  systemctl is-active --quiet caddy.service
-  curl --connect-timeout 5 --max-time 10 -fsS http://127.0.0.1:8765/
+  systemctl is-active --quiet language-guard.service || return 1
+  systemctl is-active --quiet caddy.service || return 1
+  curl --connect-timeout 5 --max-time 10 -fsS http://127.0.0.1:8765/ || return 1
   echo ""
   return 0
 }
@@ -268,23 +230,23 @@ restore_from_backup() {
     [[ -z "${line}" ]] && continue
     read -r action rel <<< "${line}"
     if [[ "${action}" == "REPLACED" ]]; then
-      mkdir -p "${APP_DIR}/$(dirname "${rel}")"
-      cp -p "${bdir}/files/${rel}" "${APP_DIR}/${rel}"
+      mkdir -p "${APP_DIR}/$(dirname "${rel}")" || { echo "ROLLBACK_FAILED: mkdir failed for ${rel}"; return 1; }
+      cp -p "${bdir}/files/${rel}" "${APP_DIR}/${rel}" || { echo "ROLLBACK_FAILED: cp failed for ${rel}"; return 1; }
       if [[ "${TEST_MODE}" -eq 0 ]]; then
-        chown "${APP_USER}:${APP_USER}" "${APP_DIR}/${rel}"
-        chmod 0644 "${APP_DIR}/${rel}"
+        chown "${APP_USER}:${APP_USER}" "${APP_DIR}/${rel}" || { echo "ROLLBACK_FAILED: chown failed for ${rel}"; return 1; }
+        chmod 0644 "${APP_DIR}/${rel}" || { echo "ROLLBACK_FAILED: chmod failed for ${rel}"; return 1; }
       fi
       local bak_sum dst_sum
-      bak_sum="$(sha256sum "${bdir}/files/${rel}" | awk '{print $1}')"
-      dst_sum="$(sha256sum "${APP_DIR}/${rel}" | awk '{print $1}')"
-      if [[ "${bak_sum}" != "${dst_sum}" ]]; then
+      bak_sum="$(sha256sum "${bdir}/files/${rel}" | awk '{print $1}')" || { echo "ROLLBACK_FAILED: sha256sum backup failed for ${rel}"; return 1; }
+      dst_sum="$(sha256sum "${APP_DIR}/${rel}" | awk '{print $1}')" || { echo "ROLLBACK_FAILED: sha256sum target failed for ${rel}"; return 1; }
+      if [[ -z "${bak_sum}" || "${bak_sum}" != "${dst_sum}" ]]; then
         echo "ROLLBACK_FAILED: checksum mismatch restoring ${rel}"
         return 1
       fi
       echo "RESTORED ${rel}"
     elif [[ "${action}" == "ADDED" ]]; then
       if [[ -e "${APP_DIR}/${rel}" || -L "${APP_DIR}/${rel}" ]]; then
-        rm -f "${APP_DIR}/${rel}"
+        rm -f "${APP_DIR}/${rel}" || { echo "ROLLBACK_FAILED: rm failed for ${rel}"; return 1; }
         if [[ -e "${APP_DIR}/${rel}" || -L "${APP_DIR}/${rel}" ]]; then
           echo "ROLLBACK_FAILED: could not remove added file ${rel}"
           return 1
@@ -293,10 +255,10 @@ restore_from_backup() {
       fi
     elif [[ "${action}" == "REPLACED_CADDY" ]]; then
       if [[ "${TEST_MODE}" -eq 1 ]]; then
-        cp -p "${bdir}/Caddyfile" "${CADDYFILE_PATH}"
+        cp -p "${bdir}/Caddyfile" "${CADDYFILE_PATH}" || { echo "ROLLBACK_FAILED: cp Caddyfile failed"; return 1; }
       else
-        caddy validate --config "${bdir}/Caddyfile" --adapter caddyfile
-        install -m 0644 "${bdir}/Caddyfile" "${CADDYFILE_PATH}"
+        caddy validate --config "${bdir}/Caddyfile" --adapter caddyfile || { echo "ROLLBACK_FAILED: backup Caddyfile invalid"; return 1; }
+        install -m 0644 "${bdir}/Caddyfile" "${CADDYFILE_PATH}" || { echo "ROLLBACK_FAILED: install Caddyfile failed"; return 1; }
       fi
       echo "RESTORED Caddyfile"
     fi
@@ -315,6 +277,48 @@ restore_from_backup() {
   echo "ROLLBACK_COMPLETE ${bdir}"
   return 0
 }
+
+main() {
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --rollback)
+      MODE="rollback"
+      ROLLBACK_DIR="${2:-}"
+      shift 2
+      ;;
+    --synthetic-test-root)
+      # Isolated unit-test harness only; refuses production paths.
+      TEST_ROOT="${2:-}"
+      if [[ -z "${TEST_ROOT}" || "${TEST_ROOT}" == /opt* || "${TEST_ROOT}" == /etc* || "${TEST_ROOT}" == /var* ]]; then
+        echo "Refusing unsafe --synthetic-test-root: ${TEST_ROOT}"
+        exit 1
+      fi
+      TEST_MODE=1
+      APP_DIR="${TEST_ROOT}/app_live"
+      BACKUP_ROOT="${TEST_ROOT}/backups"
+      CADDYFILE_PATH="${TEST_ROOT}/Caddyfile"
+      PY_BIN="${TEST_PYTHON:-python3}"
+      shift 2
+      ;;
+    --inject-failure)
+      FAIL_STAGE="${2:-}"
+      shift 2
+      ;;
+    -*)
+      echo "Unknown option: $1"
+      exit 1
+      ;;
+    *)
+      DOMAIN="$1"
+      shift
+      ;;
+  esac
+done
+
+if [[ "${TEST_MODE}" -eq 0 && "${EUID}" -ne 0 ]]; then
+  echo "Run with sudo."
+  exit 1
+fi
 
 if [[ "${MODE}" == "rollback" ]]; then
   if [[ -z "${ROLLBACK_DIR}" || ! -d "${ROLLBACK_DIR}" ]]; then
@@ -457,3 +461,8 @@ check_live_health
 
 LIVE_MODIFIED=0
 echo "POST_DEPLOY_OK: domain=${DOMAIN} backup=${BACKUP_DIR}"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

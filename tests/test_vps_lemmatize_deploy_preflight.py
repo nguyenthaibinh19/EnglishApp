@@ -618,3 +618,166 @@ def test_rollback_rejects_missing_backup_invalid_manifest_and_restart_or_health_
     assert r_good_rb.returncode == 0, r_good_rb.stdout + r_good_rb.stderr
     assert "ROLLBACK_COMPLETE" in r_good_rb.stdout
     _assert_legacy_tree_intact(paths)
+
+
+def test_production_branch_test_mode_0_errexit_suppressed_failures_propagate(tmp_path):
+    """Exercise actual TEST_MODE=0 production branches with mocked systemctl/curl/caddy/chown/install
+    inside conditional (if ! / OR-list) contexts where Bash suppresses errexit."""
+    bash = _find_bash()
+    stub_bin = tmp_path / "stub_bin"
+    stub_bin.mkdir()
+
+    def _write_stub(name: str, body: str) -> None:
+        p = stub_bin / name
+        p.write_text("#!/bin/bash\n" + body + "\n", encoding="utf-8", newline="\n")
+        p.chmod(0o755)
+
+    # Mocked system binaries controlled by env vars (no live system calls!)
+    _write_stub(
+        "systemctl",
+        (
+            'cmd="$1"; svc="${2:-}"; svc3="${3:-}"\n'
+            'if [[ "${cmd}" == "restart" && "${svc}" == "language-guard.service" ]]; then exit "${STUB_LG_RESTART_RC:-0}"; fi\n'
+            'if [[ "${cmd}" == "reload" && "${svc}" == "caddy" ]]; then exit "${STUB_CADDY_RELOAD_RC:-0}"; fi\n'
+            'if [[ "${cmd}" == "restart" && "${svc}" == "caddy" ]]; then exit "${STUB_CADDY_RESTART_RC:-0}"; fi\n'
+            'if [[ "${cmd}" == "is-active" && "${svc3}" == "language-guard.service" ]]; then exit "${STUB_LG_ACTIVE_RC:-0}"; fi\n'
+            'if [[ "${cmd}" == "is-active" && "${svc3}" == "caddy.service" ]]; then exit "${STUB_CADDY_ACTIVE_RC:-0}"; fi\n'
+            'exit 0'
+        ),
+    )
+    _write_stub(
+        "curl",
+        'exit "${STUB_CURL_RC:-0}"',
+    )
+    _write_stub(
+        "caddy",
+        'exit "${STUB_CADDY_VALIDATE_RC:-0}"',
+    )
+    _write_stub("chown", 'exit "${STUB_CHOWN_RC:-0}"')
+    _write_stub("chmod", "exit 0")
+    _write_stub("sleep", "exit 0")
+    _write_stub(
+        "install",
+        'if [[ "${STUB_INSTALL_RC:-0}" -ne 0 ]]; then exit "${STUB_INSTALL_RC}"; fi\n'
+        'cp "${@: -2}"',
+    )
+
+    script_posix = _to_posix(DEPLOY_SCRIPT)
+    stub_posix = _to_posix(stub_bin)
+
+    def _run_prod_snippet(snippet: str, extra_env: dict[str, str]) -> subprocess.CompletedProcess:
+        env = os.environ.copy()
+        env.update(extra_env)
+        cmd = (
+            f'set -euo pipefail\n'
+            f'export PATH="{stub_posix}:$PATH"\n'
+            f'source "{script_posix}"\n'
+            f'TEST_MODE=0\n'
+            f'{snippet}\n'
+        )
+        return subprocess.run(
+            [bash, "-c", cmd],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+    # 1. Reproduced bug #1: language-guard restart fails while caddy reload succeeds
+    #    inside `if ! restart_services` (errexit suppressed) -> MUST return non-zero!
+    r1 = _run_prod_snippet(
+        'if ! restart_services "rollback"; then echo "PROPAGATED_FAIL"; else echo "FALSE_OK"; fi',
+        {"STUB_LG_RESTART_RC": "1", "STUB_CADDY_RELOAD_RC": "0"},
+    )
+    assert r1.returncode == 0
+    assert "PROPAGATED_FAIL" in r1.stdout
+    assert "FALSE_OK" not in r1.stdout
+
+    # 2. Both caddy reload and caddy restart fail -> MUST propagate failure
+    r2 = _run_prod_snippet(
+        'if ! restart_services "rollback"; then echo "PROPAGATED_FAIL"; else echo "FALSE_OK"; fi',
+        {"STUB_LG_RESTART_RC": "0", "STUB_CADDY_RELOAD_RC": "1", "STUB_CADDY_RESTART_RC": "1"},
+    )
+    assert "PROPAGATED_FAIL" in r2.stdout
+    assert "FALSE_OK" not in r2.stdout
+
+    # 3. Reproduced bug #2: check_rollback_health with failing systemctl is-active AND failing curl
+    #    inside `if ! check_rollback_health` -> MUST propagate failure!
+    for fail_env in (
+        {"STUB_LG_ACTIVE_RC": "3", "STUB_CADDY_ACTIVE_RC": "0", "STUB_CURL_RC": "0"},
+        {"STUB_LG_ACTIVE_RC": "0", "STUB_CADDY_ACTIVE_RC": "3", "STUB_CURL_RC": "0"},
+        {"STUB_LG_ACTIVE_RC": "0", "STUB_CADDY_ACTIVE_RC": "0", "STUB_CURL_RC": "7"},
+        {"STUB_LG_ACTIVE_RC": "3", "STUB_CADDY_ACTIVE_RC": "3", "STUB_CURL_RC": "7"},
+    ):
+        r3 = _run_prod_snippet(
+            'if ! check_rollback_health; then echo "HEALTH_FAIL"; else echo "FALSE_HEALTH_OK"; fi',
+            fail_env,
+        )
+        assert "HEALTH_FAIL" in r3.stdout, f"Failed for {fail_env}: {r3.stdout}"
+        assert "FALSE_HEALTH_OK" not in r3.stdout
+
+    # 4. Full restore_from_backup under TEST_MODE=0 in OR-list context (same as EXIT trap):
+    #    prepare a valid backup + upgraded tree in tmp_path
+    paths = _build_synthetic_legacy_vps(tmp_path / "prod_rb")
+    env_prep = os.environ.copy()
+    env_prep["TEST_PYTHON"] = _to_posix(Path(sys.executable))
+    prep = subprocess.run(
+        [
+            bash,
+            script_posix,
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "langstudyguard.com",
+        ],
+        env=env_prep,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert prep.returncode == 0, prep.stdout + prep.stderr
+    bdir = next(paths["backups"].iterdir())
+    app_posix = _to_posix(paths["app_live"])
+    caddy_posix = _to_posix(paths["caddy"])
+    bdir_posix = _to_posix(bdir)
+
+    # 4a. language-guard restart fails (caddy reload ok) inside OR-list -> ROLLBACK_FAILED, never ROLLBACK_COMPLETE
+    r4a = _run_prod_snippet(
+        f'APP_DIR="{app_posix}"; CADDYFILE_PATH="{caddy_posix}"; '
+        f'restore_from_backup "{bdir_posix}" || echo "OR_LIST_CAUGHT"',
+        {"STUB_LG_RESTART_RC": "1", "STUB_CADDY_RELOAD_RC": "0"},
+    )
+    assert "OR_LIST_CAUGHT" in r4a.stdout
+    assert "ROLLBACK_FAILED: service restart failed" in r4a.stdout, r4a.stdout + r4a.stderr
+    assert "ROLLBACK_COMPLETE" not in r4a.stdout
+
+    # 4b. curl fails during rollback health inside OR-list -> ROLLBACK_FAILED, never ROLLBACK_COMPLETE
+    r4b = _run_prod_snippet(
+        f'APP_DIR="{app_posix}"; CADDYFILE_PATH="{caddy_posix}"; '
+        f'restore_from_backup "{bdir_posix}" || echo "OR_LIST_CAUGHT"',
+        {"STUB_CURL_RC": "28"},
+    )
+    assert "OR_LIST_CAUGHT" in r4b.stdout
+    assert "ROLLBACK_FAILED: backend health verification failed" in r4b.stdout, r4b.stdout + r4b.stderr
+    assert "ROLLBACK_COMPLETE" not in r4b.stdout
+
+    # 4c. caddy validate fails during Caddyfile restore inside OR-list -> ROLLBACK_FAILED
+    r4c = _run_prod_snippet(
+        f'APP_DIR="{app_posix}"; CADDYFILE_PATH="{caddy_posix}"; '
+        f'restore_from_backup "{bdir_posix}" || echo "OR_LIST_CAUGHT"',
+        {"STUB_CADDY_VALIDATE_RC": "1"},
+    )
+    assert "OR_LIST_CAUGHT" in r4c.stdout
+    assert "ROLLBACK_FAILED: backup Caddyfile invalid" in r4c.stdout, r4c.stdout + r4c.stderr
+    assert "ROLLBACK_COMPLETE" not in r4c.stdout
+
+    # 4d. All mocked commands succeed under TEST_MODE=0 -> ROLLBACK_COMPLETE and legacy tree restored!
+    r4d = _run_prod_snippet(
+        f'APP_DIR="{app_posix}"; CADDYFILE_PATH="{caddy_posix}"; '
+        f'restore_from_backup "{bdir_posix}"',
+        {},
+    )
+    assert r4d.returncode == 0, r4d.stdout + r4d.stderr
+    assert "ROLLBACK_COMPLETE" in r4d.stdout
+    _assert_legacy_tree_intact(paths)
