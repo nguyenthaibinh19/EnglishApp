@@ -7,26 +7,21 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 - **Canonical `main` merges (2026-12-20):**
   - PR [#46](https://github.com/nguyenthaibinh19/EnglishApp/pull/46) (`phase20.3b/production-connected-validation`, `APP_20D3B_ACTIVATION_PREFLIGHT_R4_ACCEPTED`) merged at `7230ab0`.
   - PR [#47](https://github.com/nguyenthaibinh19/EnglishApp/pull/47) (`feat/ui-unification`, accepted impl `c7eb6a7e2baf`, closeout docs `cade1c145440`, `APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED`) merged at `9c5bfed5cdd1a90337fb5901e55573435c07aeec`.
-- **Public release:** **`v1.6.0`** (Owner-authorized release 2026-12-20 from `main`, asset `langstudyguard.zip`; `APP_VERSION = "1.6.0"`).
-- **Personal AI Brain:** Synchronized against `origin/main` after `v1.6.0` push (`sync-brain.cmd`); Layer 4 staleness (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`) tracked separately.
+  - PR [#48](https://github.com/nguyenthaibinh19/EnglishApp/pull/48) (`feat/reading-lemmatization`, Tech Lead accepted impl `385292eb441f`, docs `7c7034738fc3`) merged at `d1ab6b026a0ba5cd5e231eb5b81fe2bf6fc71b21`.
+- **Public release:** **`v1.6.1`** (Owner-authorized release 2026-12-20 from `main`, asset `langstudyguard.zip`; `APP_VERSION = "1.6.1"`).
+- **Personal AI Brain:** Synchronized against `origin/main` after `v1.6.1` push (`sync-brain.ps1`); Layer 4 staleness (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`) tracked separately.
 
 ## 2. Active task and scope
 
-- **Active feature branch / PR:** `feat/reading-lemmatization` / PR [#48](https://github.com/nguyenthaibinh19/EnglishApp/pull/48) (branched from `origin/main` `b5ff10f0f443`, worktree `D:\EnglishApp-worktrees\reading-lemmatization`).
-- **Prior reviewed baselines:** initial `91f02f956dd8`/`fbe8a63e52a5`; F1–F6 `2a48918b7d8d`/`27f6a7146734`; B1–B3 `3873812ebbc5`/`b611f098af7b`.
-- **Final contract-closure implementation SHA (C1–C2):** `385292eb441fff1800bb7d766273e1f440f64a7c` (3 files).
-- **Status:** `DEVELOPER-TESTED` / `PENDING TECH LEAD REVIEW` (`APP_READING_LEMMATIZATION_FINAL_CONTRACT_CLOSURE_READY_FOR_REVIEW`).
-- **Scope (C1–C2 contract closure on top of F1–F6 + B1–B3):**
-  - C1 (`app/reading_app.py`): explicit `AI refine` never silently discards a manually entered meaning; both same-lemma and changed-lemma AI proposals stage behind an explicit `Dùng gợi ý AI` / `Apply AI` action (`accept_pending_ai_suggestion`), invalidated on subsequent edits; seamless AI replacement preserved when no manual meaning exists.
-  - C2 (`app/ai/service.py`): `AIService.lemmatize_word` treats `auth_context.use_account_proxy=True` as authoritative over routing — conflicting `profile` or `use_account_proxy=False` fails closed with `AIError` and never invokes the direct provider; legitimate server-side and explicit non-account provider calls remain preserved.
+- **Active feature branch / PR:** None open (PR #46, PR #47, and PR #48 are all merged on `main`).
+- **Completed milestone (`v1.6.1`):** Reading Hybrid Contextual Lemmatization & Consistency Closure (`385292eb441f`, merged `d1ab6b026a0b`) built from `main` as production `langstudyguard.exe` (`version=1.6.1`), installed locally (preserving `langstudyguard.v1.5.0.exe.bak`), and published as GitHub Release `v1.6.1`.
 - **Test evidence (`385292eb441f`):** `tests/test_reading_lemmatization.py` **`173 passed / 0 skipped / 0 failed`**; focused + 17 adjacent suites **`347 passed / 0 skipped / 0 failed`**.
-- **VPS / Release boundary:** `/api/lemmatize` has NOT been deployed to VPS `langstudyguard.com` (before deploy: persistent rate limits & quotas, global OpenAI spending safeguards, Caddy edge protection & timeouts); public release remains `v1.6.0` (`fda24795e12c`); installed local EXE (`35EC02A6…`) and v1.5.0 backup (`6954DBDA…`) untouched; Brain sync NOT run.
-- **Completed prior milestone:** PR #46 & PR #47 merged into `main`; `v1.6.0` released (`fda24795e12c`), locally installed, and Personal AI Brain synced (`b5ff10f0f443`).
+- **VPS / Release boundary:** `/api/lemmatize` has NOT been deployed to VPS `langstudyguard.com` (before deploy: persistent rate limits & quotas, global OpenAI spending safeguards, Caddy edge protection & timeouts); desktop `v1.6.1` runs Tier 1 offline lemmatization cleanly and falls back safely if `Gợi ý AI` is clicked before VPS rollout.
 
 ## 3. Latest Leader / Owner decisions
 
-- Owner (2026-12-20): Authorized merging PR #46 & PR #47 to `main`, building/installing and publishing GitHub Release `v1.6.0`, syncing AI Memory, and scheduling Reading Hybrid Contextual Lemmatization as the next feature.
-- Tech Lead (2026-12-20): `APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED` at source-review level for `c7eb6a7e2baf` / `bf42d4d3717d` and ADR-026 amendment.
+- Owner (2026-12-20): Authorized merging Tech Lead–accepted PR #48 (`d1ab6b026a0b`) into `main`, releasing/installing **`v1.6.1`** as the official production build, and syncing Personal AI Brain.
+- Tech Lead (2026-12-20): Approved PR #48 (`feat/reading-lemmatization`, `385292eb441f` / `7c7034738fc3`) and earlier `APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED` (`c7eb6a7e2baf` / `bf42d4d3717d`).
 - Architect (2026-12-17): `APP_20D3B_ACTIVATION_PREFLIGHT_R4_ACCEPTED` (55 pass / 7 UNVERIFIED skips / 0 fail). Deferred: `APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED` (Gate 3).
 
 ## 4. Remaining open gates / limitations
@@ -43,4 +38,4 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 6. Next permitted action
 
-Await ChatGPT Tech Lead review of PR [#48](https://github.com/nguyenthaibinh19/EnglishApp/pull/48) (`feat/reading-lemmatization`, C1–C2 final contract closure at `385292eb441f` + docs checkpoint). Do not merge, deploy `/api/lemmatize` to VPS, rebuild production EXE, release, or run `brain sync` without explicit Owner authorization.
+Await Owner's next feature priority or a separately scoped VPS `/api/lemmatize` deployment brief (persistent rate limits & quotas, global OpenAI spending safeguards, Caddy edge protection & timeouts). Do not deploy to VPS, publish another release, or touch production learner data without explicit Owner authorization.
