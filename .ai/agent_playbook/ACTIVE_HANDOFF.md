@@ -12,8 +12,17 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 2. Active task and scope
 
-- **Completed:** PR #46 & PR #47 merged into `main`; `v1.6.0` production EXE + ZIP built, locally installed over `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe` (keeping `langstudyguard.v1.5.0.exe.bak` untouched), published to GitHub Release `v1.6.0`, and AI Memory synced.
-- **Next planned feature (Owner-approved 2026-12-20):** **Reading Word Saving — Hybrid Contextual Lemmatization & Citation Form** (offline dictionary/lightweight lemma + online context-aware AI citation form & meaning + editable Save popup with automatic example sentence from Reading).
+- **Active feature branch / PR:** `feat/reading-lemmatization` (branched from `origin/main` `b5ff10f0f443`, worktree `D:\EnglishApp-worktrees\reading-lemmatization`).
+- **Implementation SHA:** `91f02f956dd862d59255c39c3e0cdabe38b8b4d5` (10 files, +2061/-25).
+- **Status:** `DEVELOPER-TESTED` / `OWNER PREVIEW PASSED` / `PENDING TECH LEAD REVIEW`.
+- **Scope:**
+  - `app/lemmatizer.py`: Tier 1 offline lemmatizer (curated irregulars across 7 languages, `'t kofschip`-aware Dutch + multilingual morphological candidate generation, anti-overstemming stopwords, article-aware `find_existing_vocab_entry`, sanitized optional contextual AI hook).
+  - `app/dictionary.py`: `has_headword` (zero-network local SQLite oracle) and `lookup_with_headword`.
+  - `app/ai/base.py`, `app/ai/openai_provider.py`, `app/ai/service.py`, `app/ai_teacher.py`, `app/account_client.py`, `app/account_server.py`: `AIProvider.lemmatize_word` + authenticated `POST /api/lemmatize` (strictly validated/sanitized, server-side key only, never mutates vocab).
+  - `app/reading_app.py`: In-window editable `Từ cần lưu` lemma UX (`Dạng bài`/`Dạng gốc` toggle), article-aware duplicate guard, automatic Reading sentence `example`, and silent background contextual AI refinement that never overwrites manual user edits and never pauses ScreenGuard.
+  - `tests/test_reading_lemmatization.py`: 68 tests (focused 6-suite run: `109 passed / 0 failed`; combined full regression `1,331` total: `1,295 passed / 26 skipped / 10 baseline failed / 0 errors`).
+- **VPS / Release boundary:** `/api/lemmatize` has NOT been deployed to VPS `langstudyguard.com` (desktop falls back silently to Tier 1 offline); public release remains `v1.6.0` (`fda24795e12c`); installed local EXE (`35EC02A6…`) and v1.5.0 backup (`6954DBDA…`) untouched.
+- **Completed prior milestone:** PR #46 & PR #47 merged into `main`; `v1.6.0` released (`fda24795e12c`), locally installed, and Personal AI Brain synced (`b5ff10f0f443`).
 
 ## 3. Latest Leader / Owner decisions
 
@@ -35,4 +44,4 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 6. Next permitted action
 
-Start a fresh feature branch from `main` for **Reading Hybrid Contextual Lemmatization** when directed by the Owner.
+Await ChatGPT Tech Lead review of the `feat/reading-lemmatization` PR (`91f02f956dd8` + docs commit). Do not merge, deploy `/api/lemmatize` to VPS, rebuild production EXE, release, or run `brain sync` without explicit Owner authorization.

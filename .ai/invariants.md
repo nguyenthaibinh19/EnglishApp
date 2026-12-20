@@ -144,6 +144,7 @@ Near answers and hint-assisted exact answers are **non-mastered**. Do not casual
 
 - Reading remains optional when enabled in settings.
 - Reading / AI / network failure must not permanently block lock-session completion after **required** vocabulary work is complete.
+- **Reading Hybrid Lemmatization (`feat/reading-lemmatization`, `91f02f956dd8`, `DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`):** Word-click lookup/save stays an in-window `tk.Frame` overlay (never pauses ScreenGuard); offline `dictionary.has_headword` never makes network requests; contextual AI lemmatization (`/api/lemmatize`) is advisory only, never auto-writes `vocab.json`, never leaks AI credentials to desktop, never overwrites manual user edits in the popup, and fails silently back to Tier 1 offline lemmatization if offline or if `/api/lemmatize` is not yet deployed.
 
 ## Listening optionality / audio safety
 

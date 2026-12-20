@@ -158,6 +158,10 @@ Distinguish **historical v1.5.0** vs **released v1.6.0 / canonical `main`**. Cod
 - StudyMaster keeps the parent root mapped during child activities; parent uses `pause_enforcement` (not fullscreen release) while a child ScreenGuard is active. Avoid withdraw/deiconify.
 - `ScreenGuard.pause_enforcement` / `enforcement_paused` stop focus/topmost fighting without changing fullscreen/state/geometry. `release_display` is the rare heavy path (e.g. updater).
 - Micro-popups that would still flash as `Toplevel` under lock (Reading word actions) may use an in-window overlay Frame and must **not** pause ScreenGuard enforcement.
+- **Reading Word Saving — Hybrid Contextual Lemmatization (`feat/reading-lemmatization`, commit `91f02f956dd8` — `DEVELOPER-TESTED / OWNER PREVIEW PASSED / PENDING TECH LEAD REVIEW`):**
+  - Tier 1 offline (`app/lemmatizer.py` + `app/dictionary.py`): resolves clicked inflected tokens instantaneously via curated irregular tables (`nl`, `en`, `de`, `fr`, `es`, `it`, `pt`) and morphological candidate generation (respecting Dutch `'t kofschip` voicing rules and anti-overstemming base stopwords) verified against existing `VocabStore` entries and offline SQLite dictionary packs (`dictionary.has_headword`, `dictionary.lookup_with_headword` — zero network).
+  - Tier 2 optional contextual AI (`AIProvider.lemmatize_word` → `OpenAIProvider` → `AIService.lemmatize_word` → `POST /api/lemmatize` on `account_server.py` / `account_client.lemmatize_word`): runs asynchronously in background when `ai_teacher.is_configured()` is True, strictly sanitized (`sanitize_lemmatize_ai_payload`), never overwrites manual user edits (`user_edited` guard), and fails silently back to Tier 1 offline when offline or before VPS deploys `/api/lemmatize`.
+  - UX (`ReadingApp._open_word_popup`): remains an in-window `tk.Frame` overlay (never pauses ScreenGuard), pre-fills an editable `Từ cần lưu` / `Word to save` entry with `Dạng bài`/`Dạng gốc` toggle, performs article-aware duplicate detection (`find_existing_vocab_entry`), and attaches the surrounding Reading sentence as `example`.
 - `reset_window` restores `state("normal")` on real page/root transitions only — not micro-navigation.
 - Utility windows should use `transient(parent)` / `open_owned_popup` rather than appearing as independent app restarts.
 - **CustomTkinter UI unification & F4 hardening (2026-12-19/20, branch `feat/ui-unification`, accepted implementation `c7eb6a7e2baf` — `APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED` at source-review level; pending Windows/Codex QA if requested):** Shared CTK helpers live in `app/ui_foundation.py` across desktop screens while keeping `ScreenGuard` lock safety and tracked `ttk.Combobox` controls intact. `_cleanup_option_menu_dropdown` isolates the CustomTkinter `5.2.2` `_dropdown_menu` / `ScalingTracker` private-API compatibility shim (idempotent, destroys dropdown when alive, removes only that dropdown's bound `_set_scaling` callback, logs unexpected failures). `StudyMasterApp` tracks and cancels `_dict_check_job`, `_preferred_adaptive_job`, and `_sync_refresh_job` when its shell frame is destroyed.
@@ -168,7 +172,7 @@ Distinguish **historical v1.5.0** vs **released v1.6.0 / canonical `main`**. Cod
 consumers → ai_teacher facade → AIService → AIProvider → OpenAIProvider
 ```
 
-Capabilities: grade sentence, generate reading, enrich vocabulary (POS/forms/examples).
+Capabilities: grade sentence, generate reading, generate listening, enrich vocabulary (POS/forms/examples), contextual word lemmatization (`/api/lemmatize`, PR branch `feat/reading-lemmatization` pending Tech Lead review & VPS deploy).
 
 - OpenAI is one implementation, not the architecture ([ADR-003](decisions/ADR-003-ai-provider-boundary.md)).
 - Production API key remains **server-side**.
@@ -177,7 +181,7 @@ Capabilities: grade sentence, generate reading, enrich vocabulary (POS/forms/exa
 ## Account / server
 
 - Desktop uses HTTP + account token (`Bearer` + body token).
-- Authenticated AI endpoints: `/api/grade`, `/api/reading`, `/api/enrich`, `/api/listening`.
+- Authenticated AI endpoints: `/api/grade`, `/api/reading`, `/api/enrich`, `/api/listening` (plus `/api/lemmatize` on PR branch `feat/reading-lemmatization` `91f02f956dd8`, not yet deployed to VPS).
 - Do not expose the account DB directly to the desktop client.
 - Reading generation wire may still use field name `vi` for meaning — local vocab schema remains canonical `meaning`.
 
