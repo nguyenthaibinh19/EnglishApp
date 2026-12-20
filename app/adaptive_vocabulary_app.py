@@ -88,6 +88,8 @@ class AdaptiveVocabularyApp:
         self._completion_calls = 0
         self._applied_writes = 0
         self._authoritative_write_failed = False
+        self._authoritative_write_error = None
+        self._terminated = False
         self._last_completed_word = False
         self._card_token = 0
         self.window.title(
@@ -156,10 +158,17 @@ class AdaptiveVocabularyApp:
         self.shell.pack(fill=tk.BOTH, expand=True)
 
     def _on_return(self, _event=None):
+        if self._terminated:
+            return "break"
         if self._phase == "feedback":
             self._continue()
         elif self._phase == "complete":
             self._close_complete()
+        elif self._phase in ("empty", "incomplete"):
+            if self._is_required_locked():
+                self._recover_to_study_master()
+            else:
+                self._leave()
         elif self._phase == "answer":
             self._check()
         return "break"
@@ -244,6 +253,8 @@ class AdaptiveVocabularyApp:
             self._checking = False
 
     def _check_card(self, card) -> None:
+        if self._terminated or self._authoritative_write_failed:
+            return
         if not self._binding_current():
             self._reject_stale_action()
             return
@@ -322,13 +333,13 @@ class AdaptiveVocabularyApp:
             self._show_current()
 
     def _continue(self) -> None:
-        if self._phase != "feedback":
+        if self._terminated or self._phase != "feedback":
             return
         if not self._binding_current():
             self._reject_stale_action()
             return
         if self._authoritative_write_failed:
-            self._leave()
+            self._recover_to_study_master()
             return
         result = self.session.continue_card()
         if result.session_finished or self.session.finished:
@@ -364,7 +375,7 @@ class AdaptiveVocabularyApp:
             "This study window is no longer current. No further answers were saved.",
         )
         self._show_unsaved_notice()
-        self._leave()
+        self._recover_to_study_master()
 
     def _practice_failure_text(self) -> str:
         if self.practice_persistence == "unavailable":
@@ -443,19 +454,29 @@ class AdaptiveVocabularyApp:
         self._unsaved_notice = ""
 
     def _apply_write(self, result) -> bool:
-        """Apply one independent write. False means no authoritative learning evidence."""
+        """Apply one independent write. False means authoritative persistence failed or is absent.
+
+        Exceptions from Progress/Attempt persistence are caught honestly and marked
+        as an authoritative write failure so the session cannot complete or blindly
+        replay a partial write.
+        """
         if result.write is None:
             return True
         if self.progress is None or self.attempts is None:
             return False
         if not self._binding_current():
             return False
-        apply_independent_write(
-            self.progress,
-            self.attempts,
-            result.write,
-            timestamp=utc_now_iso(),
-        )
+        try:
+            apply_independent_write(
+                self.progress,
+                self.attempts,
+                result.write,
+                timestamp=utc_now_iso(),
+            )
+        except Exception as error:
+            self._authoritative_write_failed = True
+            self._authoritative_write_error = f"{type(error).__name__}: {error}"
+            return False
         self._applied_writes += 1
         return True
 
@@ -521,11 +542,33 @@ class AdaptiveVocabularyApp:
         except tk.TclError:
             pass
 
+    def _is_required_locked(self) -> bool:
+        """True only while a required session is actively locked with a usable credential."""
+        return bool(
+            self.required
+            and self.guard.locks_the_user()
+            and not self.guard.allows_unlocked_leave()
+        )
+
     def _show_empty(self) -> None:
         """An empty plan is not a finished study session."""
         self._phase = "empty"
         self.shell.set_stage("")
         self.shell.set_progress(0, 0, "0/0")
+        if self._is_required_locked():
+            self.shell.show_complete(
+                config.ui("Chưa có từ trong phiên này.", "This session has no planned words."),
+                config.ui(
+                    "Phiên này chưa hoàn thành. Màn hình học vẫn đang khóa.\n"
+                    "Quay lại menu học để thử lại hoặc dùng Thoát khẩn cấp nếu cần.",
+                    "This session is not complete. The study lock remains active.\n"
+                    "Return to the Study menu to retry or use Emergency exit if needed.",
+                ),
+                config.ui("Quay lại menu học", "Return to Study menu"),
+                celebrate=False,
+            )
+            self.shell.continue_button.configure(command=self._recover_to_study_master)
+            return
         self.shell.show_complete(
             config.ui("Chưa có từ trong phiên này.", "This session has no planned words."),
             config.ui("Phiên này chưa hoàn thành.", "This is not a completed session."),
@@ -547,6 +590,23 @@ class AdaptiveVocabularyApp:
             total,
             config.ui(f"Từ vựng {done}/{total}", f"Vocabulary {done}/{total}"),
         )
+        if self._is_required_locked():
+            detail = config.ui(
+                f"Đã hoàn thành {done}/{total} từ.\n"
+                f"{deferred} từ đã tạm gác trong vòng này — chưa tính hoàn thành.\n"
+                "Màn hình học vẫn đang khóa. Quay lại menu học để bắt đầu vòng mới.",
+                f"Completed {done}/{total} words.\n"
+                f"{deferred} word(s) deferred in this round — not counted complete.\n"
+                "The study lock remains active. Return to the Study menu to start a new round.",
+            )
+            self.shell.show_complete(
+                config.ui("Chưa hoàn thành phần từ vựng.", "Vocabulary round incomplete."),
+                detail,
+                config.ui("Quay lại menu học", "Return to Study menu"),
+                celebrate=False,
+            )
+            self.shell.continue_button.configure(command=self._recover_to_study_master)
+            return
         detail = config.ui(
             f"Đã hoàn thành {done}/{total} từ.\n"
             f"{deferred} từ để lúc khác — chưa tính hoàn thành.\n"
@@ -664,13 +724,46 @@ class AdaptiveVocabularyApp:
             return
         self._close_practice_store()
 
+    def _terminate_without_completion(self, *, notify_leave: bool = True) -> None:
+        """Idempotent, non-recursive teardown that never marks vocabulary complete."""
+        if self._terminated:
+            return
+        self._terminated = True
+        self._phase = "closed"
+        if self.bridge is not None:
+            try:
+                self.bridge.leave()
+            except Exception:
+                pass
+        if notify_leave and callable(self.on_leave):
+            try:
+                self.on_leave()
+            except Exception:
+                pass
+        self._close_practice_store()
+        try:
+            self.window.destroy()
+        except tk.TclError:
+            pass
+
+    def _recover_to_study_master(self) -> None:
+        """System-driven recovery for empty, incomplete, stale, or failed sessions.
+
+        Closes this child window without marking Vocabulary complete so control
+        returns safely to the still-locked StudyMaster (which resumes enforcement).
+        """
+        self._terminate_without_completion(notify_leave=True)
+
     def _close_complete(self) -> None:
-        if self._phase != "complete" or self._completion_calls:
+        if self._terminated or self._phase != "complete" or self._completion_calls:
             return
         if self._authoritative_write_failed or not self._binding_current():
-            self._leave()
+            # Non-recursive terminal teardown: never deliver completion on stale
+            # identity or authoritative persistence failure.
+            self._terminate_without_completion(notify_leave=True)
             return
         self._completion_calls += 1
+        self._terminated = True
         self._phase = "closed"
         notified = False
         if self.bridge is not None and self._binding_current():
@@ -684,28 +777,33 @@ class AdaptiveVocabularyApp:
             pass
 
     def _leave(self) -> None:
+        """Ordinary user leave (unlocked / optional sessions only)."""
+        if self._terminated:
+            return
         if self._phase == "complete":
             self._close_complete()
             return
-        if self.bridge is not None:
-            self.bridge.leave()
-        if callable(self.on_leave):
-            self.on_leave()
-        self._close_practice_store()
-        try:
-            self.window.destroy()
-        except tk.TclError:
-            pass
+        if self._is_required_locked():
+            # Required locked sessions never permit ordinary premature leave.
+            self._on_close_attempt()
+            return
+        self._terminate_without_completion(notify_leave=True)
 
     def _on_close_attempt(self) -> None:
+        if self._terminated:
+            return
         if self._phase == "complete":
             self._close_complete()
             return
-        if self.guard.allows_unlocked_leave():
-            self._leave()
+        if not self._is_required_locked():
+            self._terminate_without_completion(notify_leave=True)
             return
-        if not self.required:
-            self._leave()
+        if (
+            self._phase in ("empty", "incomplete")
+            or self._authoritative_write_failed
+            or not self._binding_current()
+        ):
+            self._recover_to_study_master()
             return
         counters = self.session.counters
         self.guard.show_info(
@@ -721,13 +819,27 @@ class AdaptiveVocabularyApp:
         )
 
     def _emergency_exit(self) -> None:
+        if self._terminated:
+            return
         if not self.guard.confirm_emergency_exit():
             return
+        self._terminated = True
+        self._phase = "closed"
         if self.bridge is not None:
-            self.bridge.leave()
+            try:
+                self.bridge.leave()
+            except Exception:
+                pass
         self._close_practice_store()
         if callable(self.on_emergency):
-            self.on_emergency()
+            try:
+                self.on_emergency()
+            finally:
+                try:
+                    if self.window.winfo_exists():
+                        self.window.destroy()
+                except tk.TclError:
+                    pass
         else:
             try:
                 self.window.destroy()

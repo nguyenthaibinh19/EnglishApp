@@ -109,17 +109,22 @@ def test_launch_toplevel_app_keeps_window_on_success(monkeypatch):
 
 
 def test_study_master_activity_emergency_uses_quit_all():
-    """Regression: open_reading/listening used missing self.exit_all → blank Toplevel."""
+    """Regression: child activities must wire a real, save-failure-resilient emergency callback."""
     reading_src = inspect.getsource(StudyMasterApp.open_reading_section)
     listening_open_src = inspect.getsource(StudyMasterApp.open_listening_section)
     listening_src = inspect.getsource(
         StudyMasterApp._open_listening_with_resolved_provider
     )
+    vocab_src = inspect.getsource(StudyMasterApp.open_vocab_section)
+    adaptive_src = inspect.getsource(StudyMasterApp.open_adaptive_vocab_section)
+    assert callable(getattr(StudyMasterApp, "_force_emergency_terminate", None))
     assert "self.exit_all" not in reading_src
     assert "self.exit_all" not in listening_open_src
     assert "self.exit_all" not in listening_src
-    assert "on_emergency=self.quit_all" in reading_src
-    assert "on_emergency=self.quit_all" in listening_src
+    assert "on_emergency=self._force_emergency_terminate" in reading_src
+    assert "on_emergency=self._force_emergency_terminate" in listening_src
+    assert "on_emergency=self._force_emergency_terminate" in vocab_src
+    assert "on_emergency=self._force_emergency_terminate" in adaptive_src
     assert "launch_toplevel_app" in reading_src
     assert "launch_toplevel_app" in listening_src
     assert "required=False" in reading_src

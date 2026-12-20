@@ -988,8 +988,10 @@ def test_locked_adaptive_enforces_screenguard_and_emergency_exit(monkeypatch, tm
         _close_window(w2)
 
 
-def test_quiz_app_practice_and_manager_views_use_ctk(tmp_path, tk_root):
+def test_quiz_app_practice_and_manager_views_use_ctk(monkeypatch, tmp_path, tk_root):
+    import ai_teacher
     import customtkinter as ctk
+    import ui_common
     from progress import Progress
     from quiz_app import VocabQuizApp
     from vocab_store import VocabStore
@@ -999,6 +1001,26 @@ def test_quiz_app_practice_and_manager_views_use_ctk(tmp_path, tk_root):
     store.add("de fiets", "xe đạp")
     store.add("het huis", "ngôi nhà")
     progress = Progress(str(tmp_path / "progress.json"))
+
+    # Run async grading synchronously in test so _grade_sentence callback chain executes end-to-end.
+    monkeypatch.setattr(
+        ui_common,
+        "run_async",
+        lambda _w, work, on_ok, on_err: on_ok(work()),
+    )
+    graded_calls = []
+
+    def _fake_check_sentence(word, sentence, meaning):
+        graded_calls.append((word, sentence, meaning))
+        return {
+            "is_correct_usage": True,
+            "score": 0.95,
+            "feedback_vi": "Câu rất tự nhiên.",
+            "corrected_sentence": "",
+            "suggested_sentence": "Ik fiets elke dag.",
+        }
+
+    monkeypatch.setattr(ai_teacher, "check_sentence", _fake_check_sentence)
 
     window = tk.Toplevel(tk_root)
     try:
@@ -1013,30 +1035,61 @@ def test_quiz_app_practice_and_manager_views_use_ctk(tmp_path, tk_root):
         )
         window.update()
 
-        # Practice (sentence writing) view builds with CTK widgets and handles grading updates.
+        # Practice (sentence writing) view: empty validation + mocked AI grading + error path.
         app._open_practice("free")
         window.update()
         assert isinstance(app.practice_view, ctk.CTkFrame)
         assert isinstance(app.practice_input, ctk.CTkTextbox)
         assert isinstance(app.practice_result, ctk.CTkTextbox)
         assert isinstance(app.grade_button, ctk.CTkButton)
-        app._on_sentence_graded(
-            {
-                "is_correct_usage": True,
-                "score": 0.95,
-                "feedback_vi": "Câu rất tự nhiên.",
-                "corrected_sentence": "",
-                "suggested_sentence": "Ik fiets elke dag.",
-            }
-        )
+
+        # Empty input shows warning and does not invoke AI.
+        app._grade_sentence()
+        assert graded_calls == []
+        assert app.practice_status.cget("text")
+
+        # Valid sentence runs mocked check_sentence and writes result into CTkTextbox.
+        app.practice_input.insert("1.0", "Ik ga met de fiets naar school.")
+        app._grade_sentence()
+        assert len(graded_calls) == 1
         assert "Câu rất tự nhiên." in app.practice_result.get("1.0", "end")
+        assert str(app.grade_button.cget("state")) == "normal"
+
+        # Error handler re-enables grade button and shows error feedback safely.
+        app._on_sentence_error(RuntimeError("network down"))
+        assert str(app.grade_button.cget("state")) == "normal"
+        assert "network down" in app.practice_result.get("1.0", "end")
         app._leave_practice()
 
-        # Vocabulary manager view builds with CTK widgets and refreshes cleanly.
+        # Vocabulary manager view: CTK widgets + synthetic add, select, update, delete.
         app._open_manager()
         window.update()
         assert isinstance(app.manager_view, ctk.CTkFrame)
         assert isinstance(app.search_entry, ctk.CTkEntry)
+        assert app.word_listbox.size() == 2
+
+        # Add a new word via form vars.
+        app.form_vars["word"].set("het boek")
+        app.form_vars["vi"].set("quyển sách")
+        app._add_word()
+        assert store.count() == 3
+        assert app.word_listbox.size() == 3
+
+        # Select and update the added word.
+        app.word_listbox.selection_clear(0, tk.END)
+        app.word_listbox.selection_set(2)
+        app._on_word_selected()
+        assert app.form_vars["word"].get() == "het boek"
+        app.form_vars["vi"].set("cuốn sách")
+        app._update_word()
+        assert store.get(2)["meaning"] == "cuốn sách"
+
+        # Delete the selected word with mocked yes confirmation.
+        monkeypatch.setattr(app.guard, "ask_yes_no", lambda _t, _m: True)
+        app.word_listbox.selection_clear(0, tk.END)
+        app.word_listbox.selection_set(2)
+        app._delete_word()
+        assert store.count() == 2
         assert app.word_listbox.size() == 2
         app._close_manager()
     finally:

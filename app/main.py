@@ -1186,7 +1186,7 @@ class StudyMasterApp:
                     if config.activity_enabled("reading")
                     else None
                 ),
-                on_emergency=self.quit_all,
+                on_emergency=self._force_emergency_terminate,
                 required=not session.vocabulary_complete(),
                 locked=True,
                 target=session.planned_vocab_count,
@@ -1317,7 +1317,15 @@ class StudyMasterApp:
         # no authoritative Progress/Attempt writers (domain also enforces write=None).
         bound_progress = None if review_only else self.progress
         bound_attempts = None if review_only else self.attempts
-        bridge = None if review_only else attach_bridge(session, adaptive_session, locked=is_locked)
+        try:
+            bridge = None if review_only else attach_bridge(session, adaptive_session, locked=is_locked)
+        except Exception:
+            if built.practice.store is not None:
+                try:
+                    built.practice.store.close()
+                except Exception:
+                    pass
+            raise
         self._suspend_for_activity()
 
         def _still_same_binding() -> bool:
@@ -1357,7 +1365,7 @@ class StudyMasterApp:
                     if is_locked
                     else (lambda c=code: self._offer_sentence_after_vocab(c, generation))
                 ),
-                on_emergency=self.quit_all if is_locked else None,
+                on_emergency=self._force_emergency_terminate if is_locked else None,
                 locked=is_locked,
                 required=not review_only,
             )
@@ -1689,7 +1697,7 @@ class StudyMasterApp:
                 progress=self.progress,
                 on_completed=self._on_reading_completed,
                 on_request_switch=self._switch_to_vocab,
-                on_emergency=self.quit_all,
+                on_emergency=self._force_emergency_terminate,
                 on_failed=self._mark_reading_unavailable,
                 on_skip=self._skip_reading,
                 required=False,
@@ -1893,7 +1901,7 @@ class StudyMasterApp:
                 on_completed=lambda c=code: self._on_listening_completed(c),
                 on_failed=lambda c=code: self._mark_listening_unavailable(c),
                 on_skip=lambda c=code: self._skip_listening(c),
-                on_emergency=self.quit_all,
+                on_emergency=self._force_emergency_terminate,
                 required=False,
                 locked=True,
             )
@@ -1956,6 +1964,8 @@ class StudyMasterApp:
 
     def _resume_after_activity(self):
         """Resume parent guard after a failed launch or when no child remains."""
+        if getattr(self, "_force_exit", False):
+            return
         if self._child_open() or not self._menu_hidden:
             return
         self._menu_hidden = False
@@ -1972,7 +1982,14 @@ class StudyMasterApp:
         ):
             return
         if event.widget is self.vocab_window:
+            self.vocab_window = None
             self._vocab_binding_language = None
+        elif event.widget is self.reading_window:
+            self.reading_window = None
+        elif event.widget is self.listening_window:
+            self.listening_window = None
+        if getattr(self, "_force_exit", False):
+            return
         self.root.after(50, self._show_menu)
         self.root.after(50, self._refresh_status)
 
@@ -2259,14 +2276,39 @@ class StudyMasterApp:
         self.quit_all()
 
     def emergency_exit_all(self):
-        if self.guard.confirm_emergency_exit():
-            self._force_exit = True
-            self.quit_all()
+        if not self.guard.confirm_emergency_exit():
+            return
+        self._force_emergency_terminate()
 
-    def quit_all(self):
-        self.progress.save()
+    def _force_emergency_terminate(self):
+        """Terminate immediately after an authorized emergency exit confirmation.
+
+        Persistence is best-effort: a failure in progress.save() is logged
+        honestly as unsaved and never blocks releasing ScreenGuard or exiting.
+        Never marks unfinished activities complete.
+        """
+        self._force_exit = True
+        try:
+            self.progress.save()
+        except Exception as error:
+            print(
+                f"[StudyMaster] Emergency exit: progress.save() failed (unsaved): "
+                f"{type(error).__name__}: {error}",
+                flush=True,
+            )
+        self._teardown_windows_and_exit(force_destroy=True)
+
+    def _teardown_windows_and_exit(self, *, force_destroy: bool):
         # Invalidate deferred sentence → Reading/Listening before closing children.
         self._invalidate_sentence_transitions()
+        for attr in ("_dict_check_job", "_preferred_adaptive_job", "_sync_refresh_job"):
+            job = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if job is not None:
+                try:
+                    self.root.after_cancel(job)
+                except (tk.TclError, ValueError):
+                    pass
         for window in (
             self.vocab_window,
             self.reading_window,
@@ -2275,12 +2317,16 @@ class StudyMasterApp:
         ):
             try:
                 self._close_window(window)
-            except tk.TclError:
+            except Exception:
                 pass
+        self.vocab_window = None
+        self.reading_window = None
+        self.listening_window = None
         self.sentence_window = None
+        self._vocab_binding_language = None
         self._sentence_binding_language = None
-        # FreeHome dashboard: return and refresh plan. Lock/boot mode: exit app.
-        if callable(self.on_finished) and not self._force_exit:
+        # FreeHome dashboard: return and refresh plan. Lock/boot or emergency: exit app.
+        if callable(self.on_finished) and not force_destroy and not self._force_exit:
             try:
                 self.guard.enabled = False
             except Exception:
@@ -2292,9 +2338,27 @@ class StudyMasterApp:
             self.on_finished()
             return
         try:
-            self.root.destroy()
-        except tk.TclError:
+            self.guard.enabled = False
+            if hasattr(self.guard, "_cancel_refocus"):
+                self.guard._cancel_refocus()
+        except Exception:
             pass
+        try:
+            self.root.attributes("-fullscreen", False)
+            self.root.attributes("-topmost", False)
+        except Exception:
+            pass
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
+    def quit_all(self):
+        if getattr(self, "_force_exit", False):
+            self._force_emergency_terminate()
+            return
+        self.progress.save()
+        self._teardown_windows_and_exit(force_destroy=False)
 
 
 def run_diagnostics():
