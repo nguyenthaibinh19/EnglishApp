@@ -96,3 +96,19 @@ def enrich_vocabulary(
         native_label=native_label,
     )
     return result.as_dict()
+
+
+def lemmatize_word(
+    word: str,
+    sentence: str = "",
+    profile: dict = None,
+    native_label: str = None,
+) -> dict:
+    """Đề xuất dạng chuẩn (lemma/citation form) theo ngữ cảnh câu. Không ghi vocab.json."""
+    result = get_service().lemmatize_word(
+        word,
+        sentence=sentence,
+        profile=profile,
+        native_label=native_label,
+    )
+    return result.as_dict()

@@ -89,7 +89,146 @@ def lookup_keys(word: str, source: str) -> list:
         for suffix in _SUFFIXES.get(source, ()):
             if form.endswith(suffix) and len(form) - len(suffix) >= 3:
                 add(form[: -len(suffix)])
+    try:
+        import lemmatizer
+
+        for cand in lemmatizer.lemma_lookup_keys(base, source):
+            add(cand)
+    except Exception:
+        pass
     return forms
+
+
+def has_headword(word: str, source: str) -> bool:
+    """Fast offline check whether ``word`` exists as a headword in local dict packs.
+
+    Never makes network requests. Checks the downloaded WikDict SQLite
+    (``{source}-en.sqlite3``) and cached ``{source}-vi.sqlite`` when present.
+    """
+    key = normalize(word)
+    if len(key) < 2 or not source:
+        return False
+    en_path = pack_path(source, "en")
+    if os.path.isfile(en_path):
+        connection = None
+        try:
+            connection = sqlite3.connect(en_path)
+            row = connection.execute(
+                "SELECT 1 FROM simple_translation WHERE written_rep = ? LIMIT 1",
+                (key,),
+            ).fetchone()
+            if row is not None:
+                return True
+        except sqlite3.Error:
+            pass
+        finally:
+            if connection is not None:
+                connection.close()
+    vi_path = pack_path(source, "vi")
+    if os.path.isfile(vi_path):
+        connection = None
+        try:
+            connection = sqlite3.connect(vi_path)
+            row = connection.execute(
+                "SELECT 1 FROM gloss WHERE word = ? LIMIT 1",
+                (key,),
+            ).fetchone()
+            if row is not None:
+                return True
+        except sqlite3.Error:
+            pass
+        finally:
+            if connection is not None:
+                connection.close()
+    return False
+
+
+def lookup_wikdict_with_headword(
+    path: str, word: str, source: str, *, extra_keys: list = None
+) -> tuple[str, list]:
+    """Return ``(matched_headword, glosses)`` from a WikDict SQLite file."""
+    if not path or not os.path.isfile(path):
+        return "", []
+    keys = []
+    for k in (extra_keys or []) + lookup_keys(word, source):
+        nk = normalize(k)
+        if nk and nk not in keys:
+            keys.append(nk)
+    if not keys:
+        return "", []
+    try:
+        connection = sqlite3.connect(path)
+    except sqlite3.Error as error:
+        raise DictionaryError(_msg(f"Không mở được từ điển: {error}", f"Couldn't open the dictionary: {error}")) from error
+    try:
+        for key in keys:
+            rows = connection.execute(
+                "SELECT trans_list FROM simple_translation WHERE written_rep = ? "
+                "ORDER BY max_score DESC LIMIT 4",
+                (key,),
+            ).fetchall()
+            glosses = []
+            for (trans_list,) in rows:
+                for gloss in split_glosses(trans_list):
+                    if gloss not in glosses:
+                        glosses.append(gloss)
+            if glosses:
+                return key, glosses[:6]
+    except sqlite3.Error as error:
+        raise DictionaryError(_msg(f"Không tra được từ điển: {error}", f"Couldn't look up the dictionary: {error}")) from error
+    finally:
+        connection.close()
+    return "", []
+
+
+def lookup_with_headword(
+    word: str, source: str, native: str, *, extra_keys: list = None
+) -> tuple[str, list]:
+    """Like ``lookup()``, returning ``(matched_headword, glosses)``."""
+    if not word or source == native:
+        return "", []
+    if native == "en":
+        path = pack_path(source, "en")
+        if not os.path.isfile(path):
+            raise DictionaryError(_msg(
+                "Chưa tải từ điển tiếng Anh cho ngôn ngữ này.",
+                "The English dictionary for this language is not downloaded yet.",
+            ))
+        return lookup_wikdict_with_headword(path, word, source, extra_keys=extra_keys)
+    if native != "vi":
+        return "", []
+    keys = []
+    for k in (extra_keys or []) + lookup_keys(word, source):
+        nk = normalize(k)
+        if nk and nk not in keys:
+            keys.append(nk)
+    if not keys:
+        return "", []
+    path = pack_path(source, "vi")
+    if os.path.isfile(path):
+        connection = None
+        try:
+            connection = sqlite3.connect(path)
+            connection.execute("CREATE TABLE IF NOT EXISTS gloss(word TEXT PRIMARY KEY, gloss TEXT)")
+            for key in keys:
+                row = connection.execute(
+                    "SELECT gloss FROM gloss WHERE word = ?", (key,)
+                ).fetchone()
+                if row and row[0]:
+                    return key, split_glosses(row[0])[:6]
+        except sqlite3.Error as error:
+            raise DictionaryError(_msg(
+                f"Không đọc được từ điển đã lưu: {error}",
+                f"Couldn't read the saved dictionary: {error}",
+            )) from error
+        finally:
+            if connection is not None:
+                connection.close()
+    glosses = _cloud_glosses(keys[0], source, "vi")
+    if glosses:
+        _store_cache(source, keys[0], glosses)
+        return keys[0], glosses
+    return "", []
 
 
 def split_glosses(text: str) -> list:

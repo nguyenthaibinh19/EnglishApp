@@ -183,6 +183,100 @@ def sanitize_enrichment_ai_payload(data: Any) -> VocabularyEnrichmentAIResult:
     )
 
 
+_MAX_LEMMA_LEN = 80
+_MAX_LEMMA_MEANING_LEN = 160
+_MAX_LEMMA_NOTE_LEN = 120
+_LEMMA_POS = _ENRICHMENT_POS | frozenset(
+    {"pronoun", "preposition", "conjunction", "interjection", "article"}
+)
+
+
+@dataclass(frozen=True)
+class LemmatizeWordRequest:
+    """Request contextual base/citation form for one clicked word in a sentence."""
+
+    word: str
+    sentence: str = ""
+    study_language: object = None
+    native_label: str = ""
+
+
+@dataclass(frozen=True)
+class LemmatizeWordResult:
+    """Validated contextual lemmatization suggestion. Never mutates vocab storage."""
+
+    lemma: str
+    meaning: str = ""
+    part_of_speech: str = ""
+    note: str = ""
+
+    def as_dict(self) -> dict:
+        return {
+            "lemma": self.lemma,
+            "meaning": self.meaning,
+            "part_of_speech": self.part_of_speech,
+            "note": self.note,
+        }
+
+
+def sanitize_lemmatize_ai_payload(
+    data: object, *, fallback_word: str = ""
+) -> LemmatizeWordResult:
+    """Normalize untrusted AI/HTTP lemmatization payload into a safe result."""
+    import re
+
+    if not isinstance(data, dict):
+        raise AIError("Kết quả chuẩn hóa từ của AI không hợp lệ.")
+
+    raw_lemma = data.get("lemma")
+    if raw_lemma is None:
+        raw_lemma = data.get("citation_form")
+    lemma = ""
+    if isinstance(raw_lemma, str):
+        stripped = raw_lemma.strip()
+        if stripped and "\n" not in stripped and "\r" not in stripped:
+            collapsed = " ".join(stripped.split())
+            if (
+                len(collapsed) <= _MAX_LEMMA_LEN
+                and len(collapsed.split()) <= 4
+                and re.search(r"[^\W\d_]", collapsed, re.UNICODE)
+            ):
+                lemma = collapsed
+    if not lemma:
+        fallback = " ".join(str(fallback_word or "").strip().split())[:_MAX_LEMMA_LEN]
+        if not fallback:
+            raise AIError("AI không trả về dạng chuẩn hợp lệ.")
+        lemma = fallback
+
+    raw_meaning = data.get("meaning")
+    if raw_meaning is None:
+        raw_meaning = data.get("meaning_hint")
+    meaning = ""
+    if isinstance(raw_meaning, str):
+        meaning = " ".join(raw_meaning.strip().split())[:_MAX_LEMMA_MEANING_LEN]
+
+    raw_pos = data.get("part_of_speech")
+    if raw_pos is None:
+        raw_pos = data.get("pos")
+    pos = ""
+    if isinstance(raw_pos, str):
+        cand_pos = raw_pos.strip().lower()
+        if cand_pos in _LEMMA_POS:
+            pos = cand_pos
+
+    raw_note = data.get("note")
+    note = ""
+    if isinstance(raw_note, str):
+        note = " ".join(raw_note.strip().split())[:_MAX_LEMMA_NOTE_LEN]
+
+    return LemmatizeWordResult(
+        lemma=lemma,
+        meaning=meaning,
+        part_of_speech=pos,
+        note=note,
+    )
+
+
 class AIProvider(ABC):
     """Capability interface for StudyGuard — not a generic chat API."""
 
@@ -206,3 +300,7 @@ class AIProvider(ABC):
     ) -> VocabularyEnrichmentAIResult:
         """Propose POS / forms / examples only. Never mutates vocabulary storage."""
         raise NotImplementedError
+
+    def lemmatize_word(self, request: LemmatizeWordRequest) -> LemmatizeWordResult:
+        """Propose contextual citation form / meaning. Optional capability."""
+        raise NotImplementedError("This AI provider does not support contextual lemmatization.")

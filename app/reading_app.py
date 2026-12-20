@@ -9,14 +9,16 @@ import tkinter as tk
 from tkinter import ttk
 
 import account_client
+import ai_teacher
 import config
 import dictionary
+import lemmatizer
 import reading_source
 import ui_common
 import ui_foundation
 from progress import Progress
 from reading_schema import count_questions
-from text_utils import sentence_around, strip_tags, without_article
+from text_utils import entry_word, normalize, sentence_around, strip_tags, without_article
 from vocab_store import VocabStore
 
 
@@ -495,16 +497,110 @@ class ReadingApp:
 
         body = ctk.CTkFrame(pop, fg_color=ui_foundation.COLOR_CARD, corner_radius=0)
         body.pack(padx=14, pady=12)
+
+        source = config.active_code()
+        native = config.native_code()
+        sentence = self._sentence_at(widget, index)
+        try:
+            existing_words = [entry_word(item) for item in self.store.all()]
+        except Exception:
+            existing_words = []
+        suggestion = lemmatizer.resolve_lemma(
+            word,
+            source,
+            sentence=sentence,
+            native_code=native,
+            existing_words=existing_words,
+            ai_resolver=getattr(self, "lemma_ai_resolver", None),
+        )
+
         ui_foundation.ctk_label(body, word, size=15, weight="bold").pack(anchor="w")
+        lemma_hint_label = ui_foundation.ctk_label(
+            body,
+            config.ui(
+                f"Dạng chuẩn gợi ý: {suggestion.lemma} (trong bài: {word})",
+                f"Suggested base form: {suggestion.lemma} (in text: {word})",
+            )
+            if suggestion.changed
+            else "",
+            size=11,
+            color=ui_foundation.COLOR_PRIMARY,
+            wraplength=260,
+            justify="left",
+        )
+        if suggestion.changed:
+            lemma_hint_label.pack(anchor="w", pady=(2, 4))
+
+        word_var = tk.StringVar(value=suggestion.lemma or word)
+        word_row = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
+        word_row.pack(anchor="w", fill=tk.X, pady=(2, 4))
+        user_edited = {"word": False, "meaning": False}
+        active_base = {"lemma": suggestion.lemma or word}
+
+        word_entry = ui_foundation.ctk_entry(
+            word_row,
+            textvariable=word_var,
+            placeholder_text=config.ui("Từ cần lưu…", "Word to save…"),
+            width=186 if suggestion.changed else 250,
+            height=30,
+        )
+        word_entry.pack(side=tk.LEFT)
+        getattr(word_entry, "_entry", word_entry).bind(
+            "<Key>", lambda _e: user_edited.__setitem__("word", True), add="+"
+        )
+
+        use_surface_state = {"showing_surface": False}
+        toggle_form_btn = None
+
+        def toggle_word_form():
+            user_edited["word"] = True
+            if use_surface_state["showing_surface"]:
+                word_var.set(active_base["lemma"] or word)
+                use_surface_state["showing_surface"] = False
+                if toggle_form_btn is not None:
+                    toggle_form_btn.configure(text=config.ui("Dạng bài", "Text form"))
+            else:
+                word_var.set(word)
+                use_surface_state["showing_surface"] = True
+                if toggle_form_btn is not None:
+                    toggle_form_btn.configure(text=config.ui("Dạng gốc", "Base form"))
+
+        def _ensure_toggle_button():
+            nonlocal toggle_form_btn
+            if toggle_form_btn is not None:
+                return
+            word_entry.configure(width=186)
+            toggle_form_btn = ui_foundation.ctk_quiet_button(
+                word_row,
+                config.ui("Dạng bài", "Text form"),
+                toggle_word_form,
+                height=30,
+                font_size=10,
+                width=62,
+            )
+            toggle_form_btn.pack(side=tk.LEFT, padx=(4, 0))
+            pop._toggle_word_form = toggle_word_form
+
+        if suggestion.changed:
+            _ensure_toggle_button()
+
+        meaning_var = tk.StringVar(value=suggestion.meaning_hint or "")
+        meaning_entry = ui_foundation.ctk_entry(
+            body,
+            textvariable=meaning_var,
+            placeholder_text=config.ui("Nghĩa…", "Meaning…"),
+            width=250,
+            height=30,
+        )
+        meaning_entry.pack(anchor="w", pady=(0, 4))
+        getattr(meaning_entry, "_entry", meaning_entry).bind(
+            "<Key>", lambda _e: user_edited.__setitem__("meaning", True), add="+"
+        )
+
         result_label = ui_foundation.ctk_label(
             body, "", size=12, muted=True, wraplength=260, justify="left"
         )
-        result_label.pack(anchor="w", pady=(6, 6))
-
-        meaning_var = tk.StringVar()
-        ui_foundation.ctk_entry(
-            body, textvariable=meaning_var, width=250, height=32
-        ).pack(anchor="w", pady=(2, 0))
+        result_label.pack(anchor="w", pady=(2, 6))
 
         def toggle_highlight():
             if "picked" in widget.tag_names(start):
@@ -512,15 +608,98 @@ class ReadingApp:
             else:
                 widget.tag_add("picked", start, end)
 
-        source = config.active_code()
-        native = config.native_code()
+        def _current_target_word() -> str:
+            return word_var.get().strip() or active_base["lemma"] or word
+
+        def _show_lemma_hint(text: str) -> None:
+            lemma_hint_label.configure(text=text)
+            if text and not lemma_hint_label.winfo_manager():
+                lemma_hint_label.pack(anchor="w", pady=(2, 4), before=word_row)
+
+        def _maybe_adopt_headword(matched_headword: str) -> None:
+            if not matched_headword or user_edited["word"]:
+                return
+            current = word_var.get().strip()
+            # Only auto-fill when user has not edited away from raw surface form.
+            if (
+                not suggestion.changed
+                and normalize(current) == normalize(word)
+                and normalize(matched_headword) != normalize(word)
+            ):
+                active_base["lemma"] = matched_headword
+                word_var.set(matched_headword)
+                _ensure_toggle_button()
+                _show_lemma_hint(
+                    config.ui(
+                        f"Dạng chuẩn gợi ý: {matched_headword} (trong bài: {word})",
+                        f"Suggested base form: {matched_headword} (in text: {word})",
+                    )
+                )
+
+        def _apply_ai_context_lemma(ai_payload) -> None:
+            if closed["done"] or not isinstance(ai_payload, dict):
+                return
+            validated = lemmatizer._sanitize_ai_suggestion(
+                ai_payload, surface=word, language_code=source
+            )
+            if validated is None:
+                return
+            if not user_edited["word"]:
+                existing = lemmatizer.find_existing_vocab_entry(
+                    self.store, validated.lemma, source
+                )
+                chosen = (
+                    strip_tags(entry_word(existing))
+                    if existing is not None and entry_word(existing)
+                    else validated.lemma
+                )
+                active_base["lemma"] = chosen
+                word_var.set(chosen)
+                if normalize(chosen) != normalize(word):
+                    _ensure_toggle_button()
+                note_part = f" · {validated.note}" if validated.note else ""
+                _show_lemma_hint(
+                    config.ui(
+                        f"Dạng chuẩn (AI): {chosen}{note_part}",
+                        f"Base form (AI): {chosen}{note_part}",
+                    )
+                )
+            if (
+                not user_edited["meaning"]
+                and not meaning_var.get().strip()
+                and validated.meaning_hint
+            ):
+                meaning_var.set(validated.meaning_hint)
+
+        # Optional background contextual AI refinement when signed in / AI configured.
+        # Fails silently back to offline Tier 1 suggestion if endpoint unavailable or offline.
+        if (
+            getattr(self, "lemma_ai_resolver", None) is None
+            and source != native
+            and ai_teacher.is_configured()
+        ):
+            ui_common.run_async(
+                pop,
+                lambda w=word, s=sentence: ai_teacher.lemmatize_word(w, s),
+                _apply_ai_context_lemma,
+                lambda _err: None,
+            )
+
+        def _lookup_target(query_word: str):
+            return dictionary.lookup_with_headword(query_word, source, native)
 
         def translate_word():
+            query_word = _current_target_word()
             result_label.configure(text=config.ui("Đang dịch từ…", "Translating word…"))
 
-            def show(glosses):
+            def show(outcome):
                 if closed["done"]:
                     return
+                if isinstance(outcome, tuple) and len(outcome) == 2:
+                    matched_headword, glosses = outcome
+                else:
+                    matched_headword, glosses = "", outcome
+                _maybe_adopt_headword(matched_headword)
                 self._show_word_glosses(result_label, meaning_var, glosses, source, native)
 
             def failed(error):
@@ -528,11 +707,10 @@ class ReadingApp:
                     result_label.configure(text=str(error))
 
             ui_common.run_async(
-                pop, lambda: dictionary.lookup(word, source, native), show, failed
+                pop, lambda q=query_word: _lookup_target(q), show, failed
             )
 
         def translate_sentence():
-            sentence = self._sentence_at(widget, index)
             if not sentence:
                 result_label.configure(
                     text=config.ui("Không thấy câu quanh từ này.", "No sentence around this word.")
@@ -562,44 +740,60 @@ class ReadingApp:
                 failed,
             )
 
-        def remember(meaning: str) -> bool:
-            if self.store.index_of(word) is not None:
+        def remember(target_word: str, meaning: str) -> bool:
+            existing = lemmatizer.find_existing_vocab_entry(self.store, target_word, source)
+            if existing is not None:
+                existing_label = strip_tags(entry_word(existing)) or target_word
                 result_label.configure(text=config.ui(
-                    "Từ này đã có trong danh sách.",
-                    "This word is already in your list.",
+                    f"Từ này đã có trong danh sách ({existing_label}).",
+                    f"This word is already in your list ({existing_label}).",
                 ))
                 return True
-            if not self.store.add(word, meaning):
+            try:
+                added = (
+                    self.store.add(target_word, meaning, example=sentence)
+                    if sentence
+                    else self.store.add(target_word, meaning)
+                )
+            except TypeError:
+                added = self.store.add(target_word, meaning)
+            if not added:
                 result_label.configure(text=config.ui(
                     "Chưa lưu được từ này.",
                     "Couldn't save this word.",
                 ))
                 return False
             result_label.configure(text=config.ui(
-                "Đã thêm vào danh sách từ.",
-                "Saved to your word list.",
+                f"Đã lưu “{target_word}” vào sổ từ.",
+                f"Saved “{target_word}” to your word list.",
             ))
             return True
 
         def add_word():
-            if self.store.index_of(word) is not None:
-                remember("")
+            target_word = _current_target_word()
+            if lemmatizer.find_existing_vocab_entry(self.store, target_word, source) is not None:
+                remember(target_word, "")
                 return
             meaning = meaning_var.get().strip()
             if meaning:
-                remember(meaning)
+                remember(target_word, meaning)
                 return
             result_label.configure(
                 text=config.ui("Đang tìm nghĩa để lưu…", "Looking up a meaning to save…")
             )
 
-            def show(glosses):
+            def show(outcome):
                 if closed["done"]:
                     return
+                if isinstance(outcome, tuple) and len(outcome) == 2:
+                    matched_headword, glosses = outcome
+                else:
+                    matched_headword, glosses = "", outcome
+                _maybe_adopt_headword(matched_headword)
                 self._show_word_glosses(result_label, meaning_var, glosses, source, native)
                 found = meaning_var.get().strip()
                 if found:
-                    remember(found)
+                    remember(_current_target_word(), found)
                 else:
                     result_label.configure(text=config.ui(
                         "Không thấy nghĩa. Hãy gõ nghĩa vào ô rồi bấm Lưu.",
@@ -611,8 +805,17 @@ class ReadingApp:
                     result_label.configure(text=str(error))
 
             ui_common.run_async(
-                pop, lambda: dictionary.lookup(word, source, native), show, failed
+                pop, lambda q=target_word: _lookup_target(q), show, failed
             )
+
+        pop._word_var = word_var
+        pop._meaning_var = meaning_var
+        pop._suggestion = suggestion
+        pop._save_action = add_word
+        pop._translate_action = translate_word
+        pop._result_label = result_label
+        pop._toggle_word_form = toggle_word_form if toggle_form_btn is not None else None
+        pop._user_edited = user_edited
 
         buttons = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
         buttons.pack(anchor="w", pady=(10, 0))

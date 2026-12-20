@@ -11,11 +11,14 @@ from ai.base import (
     AIProvider,
     GradeRequest,
     GradeResult,
+    LemmatizeWordRequest,
+    LemmatizeWordResult,
     ListeningRequest,
     ReadingRequest,
     VocabularyEnrichmentAIRequest,
     VocabularyEnrichmentAIResult,
     sanitize_enrichment_ai_payload,
+    sanitize_lemmatize_ai_payload,
 )
 from ai.openai_provider import OpenAIProvider
 from listening import ListeningItem
@@ -196,6 +199,33 @@ class AIService:
             part_of_speech=part_of_speech or "",
         )
         return self.provider.enrich_vocabulary(request)
+
+    def lemmatize_word(
+        self,
+        word: str,
+        sentence: str = "",
+        profile: dict = None,
+        native_label: str = None,
+        *,
+        use_account_proxy: bool = True,
+    ) -> LemmatizeWordResult:
+        """Propose contextual citation form / meaning only. Never mutates vocab."""
+        if use_account_proxy and config.uses_account_server() and profile is None:
+            import account_client
+
+            try:
+                data = account_client.lemmatize_word(word, sentence)
+            except account_client.AccountError as error:
+                raise AIError(str(error)) from error
+            return sanitize_lemmatize_ai_payload(data, fallback_word=word)
+
+        request = LemmatizeWordRequest(
+            word=word,
+            sentence=sentence or "",
+            study_language=_study_language_from_profile(profile),
+            native_label=native_label or config.native_label(),
+        )
+        return self.provider.lemmatize_word(request)
 
 
 def get_service() -> AIService:

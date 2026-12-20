@@ -123,6 +123,17 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/enrich":
                 self._send(200, _enrich(payload))
                 return
+            if self.path == "/api/lemmatize":
+                try:
+                    self._send(200, _lemmatize(payload))
+                except ValueError as error:
+                    self._send(400, {"error": str(error)})
+                except Exception as error:
+                    sys.stderr.write(
+                        "[lemmatize] contextual lookup failed: %s\n" % type(error).__name__
+                    )
+                    self._send(400, {"error": "Không chuẩn hóa được từ lúc này."})
+                return
             self._send(404, {"error": "Không có chức năng này."})
         except (ValueError, ai_teacher.AITeacherError) as error:
             self._send(400, {"error": str(error)})
@@ -256,6 +267,28 @@ def _enrich(payload: dict) -> dict:
         word,
         meaning,
         part_of_speech=str(payload.get("part_of_speech") or "").strip(),
+        profile=_profile(payload),
+        native_label=_native_label(payload),
+    )
+
+
+def _lemmatize(payload: dict) -> dict:
+    """AI contextual lemmatization — validated citation form only; no vocab write."""
+    raw_word = payload.get("word")
+    if not isinstance(raw_word, str) or not raw_word.strip():
+        raise ValueError("Cần có từ để chuẩn hóa.")
+    word = raw_word.strip()
+    if len(word) > 120:
+        raise ValueError("Từ quá dài.")
+    raw_sentence = payload.get("sentence", "")
+    if raw_sentence is None:
+        raw_sentence = ""
+    if not isinstance(raw_sentence, str):
+        raise ValueError("Câu ngữ cảnh không hợp lệ.")
+    sentence = " ".join(raw_sentence.strip().split())[:600]
+    return ai_teacher.lemmatize_word(
+        word,
+        sentence=sentence,
         profile=_profile(payload),
         native_label=_native_label(payload),
     )

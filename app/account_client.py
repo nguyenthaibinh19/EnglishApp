@@ -228,3 +228,24 @@ def enrich_vocabulary(
         },
         config.account_token(),
     )
+
+
+def lemmatize_word(
+    word: str,
+    sentence: str = "",
+    *,
+    language_code: str = None,
+    native_language: str = None,
+) -> dict:
+    """Request contextual lemma / citation form via account server. Never receives an API key."""
+    profile = config.current_language()
+    return _post(
+        "/api/lemmatize",
+        {
+            "word": str(word or "").strip(),
+            "sentence": str(sentence or "").strip()[:600],
+            "language": language_code or profile["code"],
+            "native": native_language or config.native_code(),
+        },
+        config.account_token(),
+    )
