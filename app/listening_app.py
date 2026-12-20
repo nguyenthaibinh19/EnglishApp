@@ -12,6 +12,7 @@ from typing import Callable, Optional
 
 import config
 import ui_common
+import ui_foundation
 from listening import (
     ListeningAudioError,
     ListeningAudioProvider,
@@ -66,14 +67,19 @@ class ListeningApp:
         self._prebuilt_item = item
         self._content_loader = content_loader
 
+        self._use_ctk = isinstance(window, tk.Misc)
         ui_common.apply_theme(window)
         try:
-            window.configure(bg=ui_common.COLOR_BG)
+            window.configure(bg=ui_foundation.COLOR_BG if self._use_ctk else ui_common.COLOR_BG)
         except tk.TclError:
             pass
         window.title(f"{config.APP_NAME} — {config.ui('Nghe', 'Listening')}")
         if not locked:
-            window.geometry("560x460")
+            window.geometry("600x540")
+            try:
+                window.minsize(500, 440)
+            except tk.TclError:
+                pass
 
         self.guard = ui_common.ScreenGuard(
             window,
@@ -82,20 +88,35 @@ class ListeningApp:
             on_unlocked_close=self._leave_unlocked,
         )
 
-        self.root = ttk.Frame(window, padding=ui_common.PAD_PAGE)
-        self.root.pack(fill=tk.BOTH, expand=True)
-
-        ttk.Label(
-            self.root, text=config.ui("Nghe", "Listening"), style="Page.TLabel"
-        ).pack(anchor="w")
-        ttk.Label(
-            self.root,
-            text=config.language_name(self.language_code),
-            style="Muted.TLabel",
-        ).pack(anchor="w", pady=(0, 12))
-
-        self.body = ttk.Frame(self.root)
-        self.body.pack(fill=tk.BOTH, expand=True)
+        if self._use_ctk:
+            ctk = ui_foundation.init_ctk()
+            self.root = ui_foundation.ctk_shell(window, padx=22, pady=18)
+            ui_foundation.ctk_label(
+                self.root, config.ui("Nghe", "Listening"), size=22, weight="bold"
+            ).pack(anchor="w")
+            ui_foundation.ctk_label(
+                self.root,
+                config.language_name(self.language_code),
+                size=12,
+                muted=True,
+            ).pack(anchor="w", pady=(2, 12))
+            self.body = ctk.CTkFrame(
+                self.root, fg_color="transparent", corner_radius=0
+            )
+            self.body.pack(fill=tk.BOTH, expand=True)
+        else:
+            self.root = ttk.Frame(window, padding=ui_common.PAD_PAGE)
+            self.root.pack(fill=tk.BOTH, expand=True)
+            ttk.Label(
+                self.root, text=config.ui("Nghe", "Listening"), style="Page.TLabel"
+            ).pack(anchor="w")
+            ttk.Label(
+                self.root,
+                text=config.language_name(self.language_code),
+                style="Muted.TLabel",
+            ).pack(anchor="w", pady=(0, 12))
+            self.body = ttk.Frame(self.root)
+            self.body.pack(fill=tk.BOTH, expand=True)
 
         if self._prebuilt_item is not None:
             self._bind_item(self._prebuilt_item)
@@ -119,8 +140,55 @@ class ListeningApp:
             except tk.TclError:
                 pass
 
+    def _set_status(self, widget, text: str, color: str = None):
+        if widget is None:
+            return
+        try:
+            if self._use_ctk:
+                kwargs = {"text": text}
+                if color is not None:
+                    kwargs["text_color"] = color
+                widget.configure(**kwargs)
+            else:
+                kwargs = {"text": text}
+                if color is not None:
+                    kwargs["foreground"] = color
+                widget.config(**kwargs)
+        except tk.TclError:
+            pass
+
     def _show_loading(self):
         self._clear_body()
+        if self._use_ctk:
+            ctk = ui_foundation.init_ctk()
+            card_outer = ui_foundation.ctk_card(self.body, corner_radius=14)
+            card_outer.pack(fill=tk.X)
+            card = ctk.CTkFrame(card_outer, fg_color="transparent", corner_radius=0)
+            card.pack(fill=tk.X, padx=18, pady=18)
+            ui_foundation.ctk_label(
+                card,
+                config.ui(
+                    "Đang chuẩn bị bài nghe…",
+                    "Preparing listening exercise…",
+                ),
+                size=13,
+                muted=True,
+                wraplength=480,
+            ).pack(anchor="w", pady=(0, 14))
+            actions = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+            actions.pack(fill=tk.X)
+            ui_foundation.ctk_danger_button(
+                actions,
+                config.ui("Thoát khẩn cấp", "Emergency exit"),
+                self._emergency_exit,
+            ).pack(side=tk.RIGHT)
+            if callable(self.on_skip):
+                ui_foundation.ctk_quiet_button(
+                    actions,
+                    config.ui("Bỏ qua", "Skip"),
+                    self._skip,
+                ).pack(side=tk.RIGHT, padx=(0, 8))
+            return
         ttk.Label(
             self.body,
             text=config.ui(
@@ -235,6 +303,30 @@ class ListeningApp:
             reason = extra
         elif extra:
             reason = f"{reason}\n\n{extra}" if reason else extra
+        if self._use_ctk:
+            ctk = ui_foundation.init_ctk()
+            card_outer = ui_foundation.ctk_card(self.body, corner_radius=14)
+            card_outer.pack(fill=tk.X)
+            card = ctk.CTkFrame(card_outer, fg_color="transparent", corner_radius=0)
+            card.pack(fill=tk.X, padx=18, pady=18)
+            ui_foundation.ctk_label(
+                card, reason, size=13, muted=True, wraplength=480
+            ).pack(anchor="w", pady=(0, 16))
+            actions = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+            actions.pack(fill=tk.X)
+            ui_foundation.ctk_danger_button(
+                actions,
+                config.ui("Thoát khẩn cấp", "Emergency exit"),
+                self._emergency_exit,
+            ).pack(side=tk.RIGHT)
+            ui_foundation.ctk_primary_button(
+                actions,
+                config.ui("Tiếp tục", "Continue"),
+                self._resolve_unavailable,
+                height=36,
+                width=112,
+            ).pack(side=tk.RIGHT, padx=(0, 8))
+            return
         ttk.Label(
             self.body,
             text=reason,
@@ -286,6 +378,131 @@ class ListeningApp:
     def _render_exercise_widgets(self):
         self._clear_body()
         assert self.session is not None
+        if self._use_ctk:
+            ctk = ui_foundation.init_ctk()
+            card_outer = ui_foundation.ctk_card(self.body, corner_radius=14)
+            card_outer.pack(fill=tk.BOTH, expand=True)
+            card = ctk.CTkFrame(card_outer, fg_color="transparent", corner_radius=0)
+            card.pack(fill=tk.BOTH, expand=True, padx=18, pady=16)
+
+            ui_foundation.ctk_label(
+                card,
+                config.ui(
+                    "Nghe đoạn nói, rồi trả lời câu hỏi. Nội dung chỉ hiện sau khi trả lời.",
+                    "Listen, then answer the question. The transcript appears after you answer.",
+                ),
+                size=12,
+                muted=True,
+                wraplength=480,
+            ).pack(anchor="w")
+
+            controls = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+            controls.pack(anchor="w", pady=(12, 10))
+            self.play_button = ui_foundation.ctk_secondary_button(
+                controls,
+                config.ui("Phát", "Play"),
+                lambda: self._play(NORMAL_RATE),
+                height=34,
+                font_size=12,
+                width=84,
+                corner_radius=10,
+            )
+            self.play_button.pack(side=tk.LEFT)
+            self.slow_button = ui_foundation.ctk_secondary_button(
+                controls,
+                config.ui("Chậm", "Slow"),
+                lambda: self._play(SLOW_RATE),
+                height=34,
+                font_size=12,
+                width=84,
+                corner_radius=10,
+            )
+            self.slow_button.pack(side=tk.LEFT, padx=(8, 0))
+            self.replay_button = ui_foundation.ctk_quiet_button(
+                controls,
+                config.ui("Nghe lại", "Replay"),
+                lambda: self._play(NORMAL_RATE),
+                height=34,
+                font_size=12,
+                width=92,
+            )
+            self.replay_button.pack(side=tk.LEFT, padx=(8, 0))
+
+            ui_foundation.ctk_label(
+                card, config.ui("Câu hỏi", "Question"), size=11, muted=True
+            ).pack(anchor="w", pady=(4, 2))
+            q_holder = ctk.CTkFrame(
+                card, fg_color=ui_foundation.COLOR_BG, corner_radius=10
+            )
+            q_holder.pack(fill=tk.X, pady=(0, 10))
+            self.question_text = prepare_clickable_text(
+                q_holder,
+                self.session.item.question,
+                font=ui_common.FONT_BODY,
+                on_click=self._on_question_word_click,
+                height=3,
+                width=58,
+            )
+            self.question_text.configure(bg=ui_foundation.COLOR_BG)
+            self.question_text.pack(anchor="w", fill=tk.X, padx=10, pady=8)
+
+            self.answer_var = tk.StringVar()
+            self.answer_entry = ui_foundation.ctk_entry(
+                card, textvariable=self.answer_var, width=420, height=38
+            )
+            self.answer_entry.pack(anchor="w", fill=tk.X)
+            self.answer_entry.focus_set()
+
+            self.status = ui_foundation.ctk_label(
+                card, "", size=12, muted=True, wraplength=480
+            )
+            self.status.pack(anchor="w", pady=(8, 0))
+
+            # Transcript/meaning containers stay empty until Check (no hidden content).
+            self.transcript_frame = ctk.CTkFrame(
+                card, fg_color="transparent", corner_radius=0
+            )
+            self.transcript_frame.pack(anchor="w", fill=tk.X, pady=(8, 0))
+            self.transcript_label = None
+            self.transcript_text = None
+            self.meaning_label = None
+
+            actions = ctk.CTkFrame(self.body, fg_color="transparent", corner_radius=0)
+            actions.pack(fill=tk.X, pady=(12, 0))
+            self.check_button = ui_foundation.ctk_primary_button(
+                actions,
+                config.ui("Kiểm tra", "Check"),
+                self._check,
+                height=36,
+                width=112,
+            )
+            self.check_button.pack(side=tk.LEFT)
+            self.continue_button = ui_foundation.ctk_secondary_button(
+                actions,
+                config.ui("Xong", "Finish"),
+                self._finish,
+                height=36,
+                width=92,
+                corner_radius=10,
+            )
+            ui_foundation.set_widget_enabled(self.continue_button, False)
+            self.continue_button.pack(side=tk.LEFT, padx=(8, 0))
+            if callable(self.on_skip):
+                ui_foundation.ctk_quiet_button(
+                    actions,
+                    config.ui("Bỏ qua", "Skip"),
+                    self._skip,
+                    height=36,
+                ).pack(side=tk.RIGHT)
+            ui_foundation.ctk_danger_button(
+                actions,
+                config.ui("Thoát khẩn cấp", "Emergency exit"),
+                self._emergency_exit,
+                height=36,
+            ).pack(side=tk.RIGHT, padx=(0, 8) if callable(self.on_skip) else (0, 0))
+            self.window.bind("<Return>", lambda _e: self._check())
+            return
+
         ttk.Label(
             self.body,
             text=config.ui(
@@ -448,14 +665,10 @@ class ListeningApp:
         )
 
     def _set_audio_enabled(self, enabled: bool):
-        state = ["!disabled"] if enabled else ["disabled"]
         for button in self._audio_buttons():
             if button is None:
                 continue
-            try:
-                button.state(state)
-            except tk.TclError:
-                pass
+            ui_foundation.set_widget_enabled(button, enabled)
 
     def _same_exercise(self, language: str, generation: int, item: ListeningItem) -> bool:
         return (
@@ -480,9 +693,10 @@ class ListeningApp:
             return
         token = reserve_playback()
         if token is None:
-            status.config(
-                text=config.ui("Đang phát một đoạn khác.", "Another clip is still playing."),
-                foreground=ui_common.COLOR_WARN,
+            self._set_status(
+                status,
+                config.ui("Đang phát một đoạn khác.", "Another clip is still playing."),
+                ui_common.COLOR_WARN,
             )
             return
         language = self.language_code
@@ -490,9 +704,10 @@ class ListeningApp:
         item = self.session.item
         self._play_busy = True
         self._set_audio_enabled(False)
-        status.config(
-            text=config.ui("Đang phát…", "Playing…"),
-            foreground=ui_common.COLOR_MUTED,
+        self._set_status(
+            status,
+            config.ui("Đang phát…", "Playing…"),
+            ui_foundation.COLOR_MUTED,
         )
         import voice_prefs
 
@@ -514,9 +729,10 @@ class ListeningApp:
                     self._set_audio_enabled(True)
                 lbl = getattr(self, "status", None)
                 if lbl is not None:
-                    lbl.config(
-                        text=config.ui("Đã phát.", "Played."),
-                        foreground=ui_common.COLOR_MUTED,
+                    self._set_status(
+                        lbl,
+                        config.ui("Đã phát.", "Played."),
+                        ui_foundation.COLOR_MUTED,
                     )
             except tk.TclError:
                 pass
@@ -528,7 +744,7 @@ class ListeningApp:
             try:
                 lbl = getattr(self, "status", None)
                 if lbl is not None:
-                    lbl.config(text=str(error), foreground=ui_common.COLOR_WARN)
+                    self._set_status(lbl, str(error), ui_common.COLOR_WARN)
             except tk.TclError:
                 pass
             if self.session is not None and self.session.unavailable_reason == "no_voice":
@@ -549,52 +765,89 @@ class ListeningApp:
         try:
             result = self.session.submit(self.answer_var.get())
         except ListeningError as error:
-            self.status.config(text=str(error), foreground=ui_common.COLOR_WARN)
+            self._set_status(self.status, str(error), ui_common.COLOR_WARN)
             return
         if result.correct:
-            self.status.config(
-                text=config.ui("Đúng.", "Correct."),
-                foreground=ui_common.COLOR_OK,
+            self._set_status(
+                self.status,
+                config.ui("Đúng.", "Correct."),
+                ui_foundation.COLOR_PRIMARY,
             )
         else:
-            self.status.config(
-                text=config.ui(
+            self._set_status(
+                self.status,
+                config.ui(
                     f"Chưa đúng. Gợi ý đáp án: {result.expected}",
                     f"Not yet. Expected something like: {result.expected}",
                 ),
-                foreground=ui_common.COLOR_WARN,
+                ui_common.COLOR_WARN,
             )
 
         for child in self.transcript_frame.winfo_children():
             child.destroy()
-        ttk.Label(
-            self.transcript_frame,
-            text=config.ui("Nội dung", "Transcript"),
-            style="Muted.TLabel",
-        ).pack(anchor="w")
-        self.transcript_text = prepare_clickable_text(
-            self.transcript_frame,
-            self.session.item.text,
-            font=ui_common.FONT_BODY,
-            on_click=self._on_transcript_word_click,
-            height=3,
-            width=58,
-        )
-        self.transcript_text.pack(anchor="w", fill=tk.X, pady=(2, 4))
-        if self.session.item.meaning:
-            self.meaning_label = ttk.Label(
+        if self._use_ctk:
+            ctk = ui_foundation.init_ctk()
+            ui_foundation.ctk_label(
                 self.transcript_frame,
-                text=config.ui(
-                    f"Nghĩa: {self.session.item.meaning}",
-                    f"Meaning: {self.session.item.meaning}",
-                ),
-                style="Muted.TLabel",
-                wraplength=480,
+                config.ui("Nội dung", "Transcript"),
+                size=11,
+                muted=True,
+            ).pack(anchor="w")
+            t_holder = ctk.CTkFrame(
+                self.transcript_frame, fg_color=ui_foundation.COLOR_BG, corner_radius=10
             )
-            self.meaning_label.pack(anchor="w")
+            t_holder.pack(fill=tk.X, pady=(2, 6))
+            self.transcript_text = prepare_clickable_text(
+                t_holder,
+                self.session.item.text,
+                font=ui_common.FONT_BODY,
+                on_click=self._on_transcript_word_click,
+                height=3,
+                width=58,
+            )
+            self.transcript_text.configure(bg=ui_foundation.COLOR_BG)
+            self.transcript_text.pack(anchor="w", fill=tk.X, padx=10, pady=8)
+            if self.session.item.meaning:
+                self.meaning_label = ui_foundation.ctk_label(
+                    self.transcript_frame,
+                    config.ui(
+                        f"Nghĩa: {self.session.item.meaning}",
+                        f"Meaning: {self.session.item.meaning}",
+                    ),
+                    size=12,
+                    muted=True,
+                    wraplength=480,
+                )
+                self.meaning_label.pack(anchor="w")
+        else:
+            ttk.Label(
+                self.transcript_frame,
+                text=config.ui("Nội dung", "Transcript"),
+                style="Muted.TLabel",
+            ).pack(anchor="w")
+            self.transcript_text = prepare_clickable_text(
+                self.transcript_frame,
+                self.session.item.text,
+                font=ui_common.FONT_BODY,
+                on_click=self._on_transcript_word_click,
+                height=3,
+                width=58,
+            )
+            self.transcript_text.pack(anchor="w", fill=tk.X, pady=(2, 4))
+            if self.session.item.meaning:
+                self.meaning_label = ttk.Label(
+                    self.transcript_frame,
+                    text=config.ui(
+                        f"Nghĩa: {self.session.item.meaning}",
+                        f"Meaning: {self.session.item.meaning}",
+                    ),
+                    style="Muted.TLabel",
+                    wraplength=480,
+                )
+                self.meaning_label.pack(anchor="w")
 
-        self.continue_button.state(["!disabled"])
-        self.check_button.state(["disabled"])
+        ui_foundation.set_widget_enabled(self.continue_button, True)
+        ui_foundation.set_widget_enabled(self.check_button, False)
 
     def _finish(self):
         if self._closed or self.session is None or self.session.completed:
@@ -602,7 +855,7 @@ class ListeningApp:
         try:
             self.session.finish()
         except ListeningError as error:
-            self.status.config(text=str(error), foreground=ui_common.COLOR_WARN)
+            self._set_status(self.status, str(error), ui_common.COLOR_WARN)
             return
         if callable(self.on_completed):
             self.on_completed()

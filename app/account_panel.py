@@ -10,6 +10,7 @@ import account_session
 import app_environment
 import config
 import ui_common
+import ui_foundation
 
 
 class AccountSyncStatusPoller:
@@ -101,48 +102,71 @@ class AccountPanel:
         *,
         on_session_changed: Optional[Callable[[], None]] = None,
         allow_logout: bool = True,
+        embedded: bool = False,
     ):
         self.parent = parent
         self.on_session_changed = on_session_changed
         self.allow_logout = allow_logout
+        self.embedded = bool(embedded)
         self.on_refreshed = None
-        self.frame = ttk.LabelFrame(
-            parent,
-            text=config.ui("Tài khoản", "Account"),
-            padding=8,
-        )
-        self.status_label = ttk.Label(
-            self.frame, text="", style="Muted.TLabel", wraplength=520, justify="left"
+        ctk = ui_foundation.init_ctk()
+        if self.embedded:
+            self.frame = ui_foundation.ctk_card(
+                parent,
+                fg_color=ui_foundation.COLOR_BG,
+                corner_radius=12,
+                border_width=1,
+                border_color=ui_foundation.COLOR_BORDER,
+            )
+        else:
+            self.frame = ui_foundation.ctk_card(parent)
+        inner = ctk.CTkFrame(self.frame, fg_color="transparent", corner_radius=0)
+        inner.pack(fill=tk.X, padx=14, pady=12)
+
+        ui_foundation.ctk_label(
+            inner,
+            config.ui("Tài khoản", "Account"),
+            size=14 if not self.embedded else 13,
+            weight="bold",
+        ).pack(anchor="w", pady=(0, 6))
+
+        self.status_label = ui_foundation.ctk_label(
+            inner, "", size=12, weight="bold", wraplength=520, justify="left"
         )
         self.status_label.pack(anchor="w")
-        self.detail_label = ttk.Label(
-            self.frame, text="", style="Muted.TLabel", wraplength=520, justify="left"
+        self.detail_label = ui_foundation.ctk_label(
+            inner, "", size=11, muted=True, wraplength=520, justify="left"
         )
         self.detail_label.pack(anchor="w", pady=(2, 6))
-        self.sync_label = ttk.Label(
-            self.frame, text="", style="Muted.TLabel", wraplength=520, justify="left"
+        self.sync_label = ui_foundation.ctk_label(
+            inner, "", size=11, muted=True, wraplength=520, justify="left"
         )
-        self.sync_label.pack(anchor="w", pady=(0, 6))
+        self.sync_label.pack(anchor="w", pady=(0, 8))
 
-        buttons = ttk.Frame(self.frame)
+        buttons = ctk.CTkFrame(inner, fg_color="transparent", corner_radius=0)
         buttons.pack(anchor="w", fill=tk.X)
-        self.login_button = ttk.Button(
+        self.login_button = ui_foundation.ctk_primary_button(
             buttons,
-            text=config.ui("Đăng nhập", "Log in"),
-            style="Small.TButton",
-            command=self._login,
+            config.ui("Đăng nhập", "Log in"),
+            self._login,
+            height=34,
+            font_size=12,
+            corner_radius=10,
         )
-        self.logout_button = ttk.Button(
+        self.logout_button = ui_foundation.ctk_quiet_button(
             buttons,
-            text=config.ui("Đăng xuất", "Log out"),
-            style="Small.TButton",
-            command=self._logout,
+            config.ui("Đăng xuất", "Log out"),
+            self._logout,
+            height=34,
+            font_size=12,
         )
-        self.switch_button = ttk.Button(
+        self.switch_button = ui_foundation.ctk_secondary_button(
             buttons,
-            text=config.ui("Đổi tài khoản", "Switch account"),
-            style="Small.TButton",
-            command=self._switch,
+            config.ui("Đổi tài khoản", "Switch account"),
+            self._switch,
+            height=34,
+            font_size=12,
+            corner_radius=10,
         )
         self.refresh()
 
@@ -185,9 +209,9 @@ class AccountPanel:
         signature = (signed_in, status_text, detail_text, sync_text, self.allow_logout)
         if signature != getattr(self, "_display_signature", None):
             self._display_signature = signature
-            self.status_label.config(text=status_text)
-            self.detail_label.config(text=detail_text)
-            self.sync_label.config(text=sync_text)
+            self.status_label.configure(text=status_text)
+            self.detail_label.configure(text=detail_text)
+            self.sync_label.configure(text=sync_text)
             self._pack_account_actions(signed_in)
         if notify:
             hook = getattr(self, "on_refreshed", None)

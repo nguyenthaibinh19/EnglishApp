@@ -39,7 +39,7 @@ class ProgressApp:
         except Exception:
             self._bound_account = "guest"
 
-        ui_common.apply_theme(window)
+        ctk = ui_foundation.init_ctk()
         ui_foundation.paint_root(window)
         try:
             window.configure(bg=ui_foundation.COLOR_BG)
@@ -48,46 +48,53 @@ class ProgressApp:
         window.title(
             f"{config.APP_NAME} — {config.ui('Bạn', 'You')}"
         )
-        window.geometry("560x680")
-        window.minsize(480, 520)
+        window.geometry("600x720")
+        window.minsize(500, 540)
 
-        self.shell = ttk.Frame(window, padding=ui_common.PAD_PAGE)
-        self.shell.pack(fill=tk.BOTH, expand=True)
+        self.shell = ui_foundation.ctk_shell(window, padx=22, pady=18)
 
-        header = ttk.Frame(self.shell)
+        header = ctk.CTkFrame(self.shell, fg_color="transparent", corner_radius=0)
         header.pack(fill=tk.X)
-        ttk.Label(
-            header, text=config.ui("Bạn", "You"), style="Page.TLabel"
+        ui_foundation.ctk_label(
+            header, config.ui("Bạn", "You"), size=22, weight="bold"
         ).pack(side=tk.LEFT)
-        ttk.Button(
+        ui_foundation.ctk_quiet_button(
             header,
-            text=config.ui("Làm mới", "Refresh"),
-            style="Small.TButton",
-            command=self.refresh,
+            config.ui("Làm mới", "Refresh"),
+            self.refresh,
+            height=34,
+            width=92,
         ).pack(side=tk.RIGHT)
 
-        lang_row = ttk.Frame(self.shell)
-        lang_row.pack(fill=tk.X, pady=(ui_common.GAP_SECTION, ui_common.GAP_SECTION))
-        self.language_label = ttk.Label(lang_row, text="", style="H2.TLabel")
+        lang_row = ctk.CTkFrame(self.shell, fg_color="transparent", corner_radius=0)
+        lang_row.pack(fill=tk.X, pady=(12, 12))
+        self.language_label = ui_foundation.ctk_label(
+            lang_row, "", size=16, weight="bold"
+        )
         self.language_label.pack(side=tk.LEFT)
-        self.change_lang_button = ttk.Button(
+        self.change_lang_button = ui_foundation.ctk_secondary_button(
             lang_row,
-            text=config.ui("Đổi", "Change"),
-            style="Small.TButton",
-            command=self._change_language,
+            config.ui("Đổi", "Change"),
+            self._change_language,
+            height=32,
+            font_size=12,
+            width=68,
+            corner_radius=10,
         )
         self.change_lang_button.pack(side=tk.RIGHT)
 
-        self.scroll = ui_common.ScrollableFrame(self.shell)
+        self.scroll = ui_foundation.ctk_scrollable(self.shell)
         self.scroll.pack(fill=tk.BOTH, expand=True)
-        self.body = self.scroll.body
+        self.body = self.scroll
 
-        footer = ttk.Frame(self.shell)
-        footer.pack(fill=tk.X, pady=(ui_common.GAP_SECTION, 0))
-        ttk.Button(
+        footer = ctk.CTkFrame(self.shell, fg_color="transparent", corner_radius=0)
+        footer.pack(fill=tk.X, pady=(12, 0))
+        ui_foundation.ctk_quiet_button(
             footer,
-            text=config.ui("Đóng", "Close"),
-            command=self.window.destroy,
+            config.ui("Đóng", "Close"),
+            self.window.destroy,
+            height=36,
+            width=88,
         ).pack(side=tk.RIGHT)
 
         self.refresh()
@@ -105,82 +112,90 @@ class ProgressApp:
         for child in self.body.winfo_children():
             child.destroy()
 
-    def _section(self, title: str) -> ttk.Frame:
-        box = ttk.LabelFrame(
-            self.body,
-            text=title,
-            style="Card.TLabelframe",
-            padding=ui_common.PAD_CARD,
+    def _section(self, title: str):
+        ctk = ui_foundation.init_ctk()
+        card = ui_foundation.ctk_card(self.body, corner_radius=14)
+        card.pack(fill=tk.X, pady=(0, 12), padx=(0, 6))
+        inner = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+        inner.pack(fill=tk.X, padx=18, pady=14)
+        ui_foundation.ctk_label(inner, title, size=15, weight="bold").pack(
+            anchor="w", pady=(0, 8)
         )
-        box.pack(fill=tk.X, pady=(0, ui_common.GAP_SECTION))
-        return box
+        return inner
 
     def _render(self, view: ProgressViewModel):
+        ctk = ui_foundation.init_ctk()
         self._clear_body()
-        self.language_label.config(text=view.language_label)
-        if view.can_change_language:
-            self.change_lang_button.state(["!disabled"])
-        else:
-            self.change_lang_button.state(["disabled"])
+        self.language_label.configure(text=view.language_label)
+        ui_foundation.set_widget_enabled(
+            self.change_lang_button, bool(view.can_change_language)
+        )
 
         # 1. Vocabulary headline — practiced + new (hide dense technical stats)
         headline = self._section(config.ui("Từ vựng", "Vocabulary"))
-        ttk.Label(headline, text=view.practiced_label, style="H2.TLabel").pack(anchor="w")
-        ttk.Label(headline, text=view.new_label, style="Muted.TLabel").pack(
-            anchor="w", pady=(4, 0)
-        )
+        ui_foundation.ctk_label(
+            headline, view.practiced_label, size=20, weight="bold"
+        ).pack(anchor="w")
+        ui_foundation.ctk_label(
+            headline, view.new_label, size=12, muted=True
+        ).pack(anchor="w", pady=(4, 0))
         if view.overview_hint:
-            ttk.Label(
+            ui_foundation.ctk_label(
                 headline,
-                text=view.overview_hint,
-                style="Muted.TLabel",
+                view.overview_hint,
+                size=12,
+                muted=True,
                 wraplength=460,
             ).pack(anchor="w", pady=(8, 0))
         elif view.empty_vocab:
-            ttk.Label(
+            ui_foundation.ctk_label(
                 headline,
-                text=config.ui(
+                config.ui(
                     "Chưa có từ trong kho. Thêm từ ở mục Từ để bắt đầu.",
                     "No words in your library yet. Add words under Words to begin.",
                 ),
-                style="Muted.TLabel",
+                size=12,
+                muted=True,
                 wraplength=460,
             ).pack(anchor="w", pady=(8, 0))
 
         # 2. Seven-day activity strip
         recent = self._section(view.recent_days_title)
         if view.no_attempts:
-            ttk.Label(
+            ui_foundation.ctk_label(
                 recent,
-                text=config.ui(
+                config.ui(
                     "Chưa có hoạt động trong 7 ngày gần đây.",
                     "No activity in the last 7 days.",
                 ),
-                style="Muted.TLabel",
+                size=12,
+                muted=True,
             ).pack(anchor="w")
         else:
             for row in view.recent_days:
-                block = ttk.Frame(recent)
-                block.pack(fill=tk.X, pady=2)
-                ttk.Label(block, text=row.date_label, width=12).pack(side=tk.LEFT)
-                bar_width = max(4, int(120 * row.bar_ratio)) if row.attempt_count else 4
+                block = ctk.CTkFrame(recent, fg_color="transparent", corner_radius=0)
+                block.pack(fill=tk.X, pady=3)
+                date_lbl = ui_foundation.ctk_label(block, row.date_label, size=12)
+                date_lbl.configure(width=96)
+                date_lbl.pack(side=tk.LEFT)
+                bar_width = max(4, int(130 * row.bar_ratio)) if row.attempt_count else 6
                 canvas = tk.Canvas(
                     block,
-                    width=124,
-                    height=10,
+                    width=134,
+                    height=12,
                     highlightthickness=0,
-                    bg=ui_foundation.COLOR_BG,
+                    bg=ui_foundation.COLOR_CARD,
                 )
-                canvas.pack(side=tk.LEFT, padx=(6, 8))
+                canvas.pack(side=tk.LEFT, padx=(6, 10))
                 fill = (
-                    ui_common.COLOR_OK
+                    ui_foundation.COLOR_PRIMARY
                     if row.attempt_count
-                    else ui_common.COLOR_MUTED
+                    else ui_foundation.COLOR_BORDER
                 )
-                canvas.create_rectangle(0, 1, bar_width, 9, fill=fill, width=0)
-                ttk.Label(block, text=row.summary_label, style="Muted.TLabel").pack(
-                    side=tk.LEFT
-                )
+                canvas.create_rectangle(0, 2, bar_width, 10, fill=fill, width=0)
+                ui_foundation.ctk_label(
+                    block, row.summary_label, size=11, muted=True
+                ).pack(side=tk.LEFT)
 
         # 3. Words to practice (Mistake Book attention — not due reviews)
         practice = self._section(config.ui("Từ cần luyện", "Words to practice"))
@@ -189,26 +204,35 @@ class ProgressApp:
         # 4. Recent independent vocabulary answers
         answers = self._section(view.recent_attempts_title)
         if not view.recent_attempts:
-            ttk.Label(
+            ui_foundation.ctk_label(
                 answers,
-                text=config.ui("Chưa có câu trả lời gần đây.", "No recent answers."),
-                style="Muted.TLabel",
+                config.ui("Chưa có câu trả lời gần đây.", "No recent answers."),
+                size=12,
+                muted=True,
             ).pack(anchor="w")
         else:
             for item in view.recent_attempts[:8]:
-                block = ttk.Frame(answers, padding=(0, 0, 0, 8))
-                block.pack(fill=tk.X, anchor="w")
-                ttk.Label(block, text=item.word).pack(anchor="w")
-                ttk.Label(
-                    block,
-                    text=f"{item.when_label} · {item.result_label}",
-                    style="Muted.TLabel",
+                block = ctk.CTkFrame(
+                    answers, fg_color=ui_foundation.COLOR_BG, corner_radius=10
+                )
+                block.pack(fill=tk.X, anchor="w", pady=(0, 6))
+                inner = ctk.CTkFrame(block, fg_color="transparent", corner_radius=0)
+                inner.pack(fill=tk.X, padx=10, pady=8)
+                ui_foundation.ctk_label(inner, item.word, size=12, weight="bold").pack(
+                    anchor="w"
+                )
+                ui_foundation.ctk_label(
+                    inner,
+                    f"{item.when_label} · {item.result_label}",
+                    size=11,
+                    muted=True,
                 ).pack(anchor="w")
 
         # 5. Optional read-only sentence-practice summary (env-gated)
         self._render_sentence_summary()
 
-    def _render_practice_block(self, parent: ttk.Frame, view: ProgressViewModel):
+    def _render_practice_block(self, parent, view: ProgressViewModel):
+        ctk = ui_foundation.init_ctk()
         from mistake_book import load_mistake_summaries, resolve_practice_entries
         from study_data import open_study_data
 
@@ -216,13 +240,14 @@ class ProgressApp:
         self._practice_entries = []
 
         if view.no_attention or not summaries:
-            ttk.Label(
+            ui_foundation.ctk_label(
                 parent,
-                text=config.ui(
+                config.ui(
                     "Không có từ nào cần chú ý lúc này.",
                     "No words need attention right now.",
                 ),
-                style="Muted.TLabel",
+                size=12,
+                muted=True,
                 wraplength=460,
             ).pack(anchor="w")
             return
@@ -235,8 +260,8 @@ class ProgressApp:
         except Exception:
             self._practice_entries = []
 
-        ttk.Label(parent, text=view.attention_label, style="Muted.TLabel").pack(
-            anchor="w"
+        ui_foundation.ctk_label(parent, view.attention_label, size=12, muted=True).pack(
+            anchor="w", pady=(0, 4)
         )
         for summary in summaries[:6]:
             word = str(getattr(summary, "word", "") or "")
@@ -248,26 +273,31 @@ class ProgressApp:
                 f"{count} lần cần chú ý",
                 f"{count} attention event(s)",
             )
-            ttk.Label(
-                parent, text=f"{word} — {detail}", style="Muted.TLabel"
+            ui_foundation.ctk_label(
+                parent, f"• {word} — {detail}", size=12, muted=True
             ).pack(anchor="w", pady=1)
 
-        actions = ttk.Frame(parent)
-        actions.pack(fill=tk.X, pady=(10, 0))
-        practice_btn = ttk.Button(
+        actions = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
+        actions.pack(fill=tk.X, pady=(12, 0))
+        practice_btn = ui_foundation.ctk_primary_button(
             actions,
-            text=config.ui("Luyện các từ này", "Practice these words"),
-            style="Primary.TButton",
-            command=self._start_practice,
+            config.ui("Luyện các từ này", "Practice these words"),
+            self._start_practice,
+            height=36,
+            font_size=12,
+            width=144,
         )
         practice_btn.pack(side=tk.LEFT)
         if not self._practice_entries:
-            practice_btn.state(["disabled"])
-        ttk.Button(
+            ui_foundation.set_widget_enabled(practice_btn, False)
+        ui_foundation.ctk_secondary_button(
             actions,
-            text=config.ui("Mở sổ lỗi", "Open Mistake Book"),
-            style="Secondary.TButton",
-            command=self._open_mistake_book,
+            config.ui("Mở sổ lỗi", "Open Mistake Book"),
+            self._open_mistake_book,
+            height=36,
+            font_size=12,
+            width=120,
+            corner_radius=10,
         ).pack(side=tk.LEFT, padx=(8, 0))
 
     def _render_sentence_summary(self):
@@ -281,25 +311,27 @@ class ProgressApp:
             return
 
         box = self._section(summary.title)
-        ttk.Label(
-            box, text=summary.subtitle, style="Muted.TLabel", wraplength=460
+        ui_foundation.ctk_label(
+            box, summary.subtitle, size=12, muted=True, wraplength=460
         ).pack(anchor="w")
         if summary.status == "ok":
             for line in summary.detail_lines:
-                ttk.Label(box, text=line, style="Muted.TLabel").pack(
+                ui_foundation.ctk_label(box, line, size=12, muted=True).pack(
                     anchor="w", pady=(4, 0)
                 )
             if summary.suggestion:
-                ttk.Label(
+                ui_foundation.ctk_label(
                     box,
-                    text=summary.suggestion,
-                    style="Muted.TLabel",
+                    summary.suggestion,
+                    size=12,
+                    muted=True,
                     wraplength=460,
                 ).pack(anchor="w", pady=(6, 0))
-        ttk.Label(
+        ui_foundation.ctk_label(
             box,
-            text=summary.device_local_note,
-            style="Muted.TLabel",
+            summary.device_local_note,
+            size=11,
+            muted=True,
             wraplength=460,
         ).pack(anchor="w", pady=(8, 0))
 
@@ -413,26 +445,36 @@ class ProgressApp:
         codes = config.study_codes()
         if len(codes) <= 1:
             return
+        ctk = ui_foundation.init_ctk()
         dialog = tk.Toplevel(self.window)
         dialog.title(config.ui("Chọn ngôn ngữ", "Choose language"))
         dialog.resizable(False, False)
         dialog.transient(self.window)
-        frame = ttk.Frame(dialog, padding=16)
-        frame.pack()
-        ttk.Label(
+        try:
+            dialog.configure(bg=ui_foundation.COLOR_BG)
+        except tk.TclError:
+            pass
+        shell = ui_foundation.ctk_shell(dialog, padx=16, pady=16)
+        card = ui_foundation.ctk_card(shell, corner_radius=14)
+        card.pack(fill=tk.BOTH, expand=True)
+        frame = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+        frame.pack(padx=18, pady=16)
+        ui_foundation.ctk_label(
             frame,
-            text=config.ui(
+            config.ui(
                 "Xem tiến độ ngôn ngữ nào?",
                 "Progress for which language?",
             ),
-        ).pack(anchor="w", pady=(0, 8))
+            size=14,
+            weight="bold",
+        ).pack(anchor="w", pady=(0, 12))
         for code in codes:
-            ttk.Button(
+            ui_foundation.ctk_secondary_button(
                 frame,
-                text=config.language_name(code),
-                style="Secondary.TButton",
-                command=lambda c=code: self._select_language(c, dialog),
-            ).pack(fill=tk.X, pady=2)
+                config.language_name(code),
+                lambda c=code: self._select_language(c, dialog),
+                width=210,
+            ).pack(fill=tk.X, pady=4)
 
     def _select_language(self, code: str, dialog: tk.Toplevel):
         dialog.destroy()

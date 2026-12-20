@@ -47,6 +47,7 @@ Do not conflate “due now” with “requeued later in this session”. See [AD
 - Guest and account files stay separate. The file is not `account_study.db`.
 - Observable error classes are `near_match` and `incorrect_answer`. Practice older than the latest independent attempt does not override that attempt.
 - Persistence is authorized by `learning_persistence_policy` after runtime-mode, account, language, and exact data-root checks. See Environment identity, persistence, and Phase 20.3B activation. Phase 19.4C development-only Home writes are historical; proposed v1.6.0 merged source also opens authorized practice files for genuine production and production-connected RC. Public v1.5.0 does not contain this store.
+- On branch `feat/ui-unification` (`4d2aab8c5ba8`, `DEVELOPER-TESTED` / `PENDING TECH LEAD REVIEW`), `practice_records.db` keeps `schema_version = 1`, remains separate from `account_study.db` and the sync outbox, and adds an additive `exercise_history` table (monotonic `history_id`, no learner text) driving **purpose-aware** bounded LRU rotation over actual rendered kinds: eligible `planned` words filter `exercise_history` to `review_purpose == "planned"` (guaranteeing authoritative `independent_recall` at least once every `<= 3` submitted eligible planned sessions for that word when feasible and local history is available), while `free_review` / `future_fallback` see all rows for variety. Not guaranteed across devices, unavailable storage, abandoned exercises, or unselected words. Recognition, assisted, `FUTURE`-fallback, and `free_review` submissions emit `write=None`.
 
 ## MistakeBook
 
@@ -127,23 +128,26 @@ ListeningSession → WindowsSpeechProvider
 
 ## Adaptive Study and locked quiz
 
-Distinguish release vs merged source. Code: `learning_runtime.py`, `adaptive_study.py`. Historical 19.4C opt-in plan remains in [PHASE-19.4C-adaptive-study-integration.md](plans/PHASE-19.4C-adaptive-study-integration.md) and is not the current production activation mechanism.
+Distinguish **public release**, **canonical `main`**, and **unmerged PR #47**. Code: `learning_runtime.py`, `adaptive_study.py`. Historical 19.4C opt-in plan remains in [PHASE-19.4C-adaptive-study-integration.md](plans/PHASE-19.4C-adaptive-study-integration.md) and is not the current production activation mechanism.
 
-| Surface | Public v1.5.0 | Proposed v1.6.0 merged source (unreleased) |
-|---------|---------------|--------------------------------------------|
-| Installed Study / locked ScreenGuard | Legacy `VocabQuizApp` | Still legacy quiz. Locked Adaptive replacement is deferred. |
-| Unlocked Adaptive | Not in the download | Authorized when `PRODUCTION_ADAPTIVE_PRODUCT_ENABLED` and runtime mode is genuine `PRODUCTION` or `PRODUCTION_RC`. |
-| Development preview | N/A as a public install | Source `LG_ADAPTIVE_STUDY=1` + validated isolated `LG_DATA_DIR` only. |
-| Local candidate / isolated 20d2 RC | N/A | Isolated authorized roots; network guest-trial boundary. |
-| Genuine production | Classic locked quiz; `%APPDATA%\langstudyguard` | Unlocked Adaptive after `authorize_genuine_production`; still not a public release. |
-| Production-connected RC | N/A | Unlocked Adaptive after exact `20d3-release` authorization; ScreenGuard lock remains forbidden. |
+| Surface | Public v1.5.0 | Canonical `main` (unreleased) | Current unmerged PR #47 (`TECH LEAD ACCEPTED AT SOURCE-REVIEW LEVEL`, unmerged / not released) |
+|---------|---------------|-------------------------------|--------------------------------------------------------------------------|
+| Installed Study / locked ScreenGuard | Legacy `VocabQuizApp` | Still legacy `VocabQuizApp` (locked Adaptive deferred on `main`). | Routes Vocabulary to locked `AdaptiveVocabularyApp` via `adaptive_vocab_allowed(guard)` while preserving ScreenGuard lock, required completion, Emergency Exit, and unlocked-only Sentence Practice (`adaptive_unlocked_allowed(guard)` stays `False` when locked). |
+| Unlocked Adaptive | Not in the download | Authorized when `PRODUCTION_ADAPTIVE_PRODUCT_ENABLED` and runtime mode is genuine `PRODUCTION` or `PRODUCTION_RC`. | Same runtime gate; unified single `Vocabulary` / `Từ vựng` button, 1 varied active exercise per word per session (purpose-aware LRU rotation), F1/F2/F3 boundaries. |
+| Development preview | N/A as a public install | Source `LG_ADAPTIVE_STUDY=1` + validated isolated `LG_DATA_DIR` only. | Unchanged. |
+| Local candidate / isolated 20d2 RC | N/A | Isolated authorized roots; network guest-trial boundary. | Unchanged. |
+| Genuine production | Classic locked quiz; `%APPDATA%\langstudyguard` | Unlocked Adaptive after `authorize_genuine_production`; locked stays `VocabQuizApp`. | Both unlocked and locked Vocabulary use Adaptive Vocabulary after `authorize_genuine_production` (still unmerged / not a public release). |
+| Production-connected RC | N/A | Unlocked Adaptive after exact `20d3-release` authorization; ScreenGuard lock remains forbidden. | Unchanged (ScreenGuard lock remains forbidden on RC). |
 
-- FreeHome **Start learning** keeps the required StudyMaster → locked `VocabQuizApp` route unless a later accepted brief replaces locked study.
-- Unlocked Adaptive opens `AdaptiveVocabularyApp` only when `adaptive_unlocked_allowed` is true.
-- Due/new selection must equal `planned_vocab_count`; a smaller eligible set refuses Adaptive and leaves vocabulary unresolved.
+- On **public v1.5.0** and **canonical `main`**, locked StudyMaster routes to `VocabQuizApp`, unlocked Adaptive requires `adaptive_unlocked_allowed`, and strict due/new selection refuses smaller sets (`allow_future_fallback=False`).
 - Practice persistence statuses: `ok` / `unavailable` / `disabled`. Unavailable is never reported as saved.
 - Account generation + language bindings invalidate stale callbacks.
 - `LG_ADAPTIVE_STUDY` is a development/preview opt-in. It is not the production Adaptive activation mechanism.
+- **Unmerged PR #47 (`feat/ui-unification`, accepted implementation `c7eb6a7e2baf`, reviewed HEAD `bf42d4d3717d` — `APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED` at source-review level; unmerged / not independently QA'd / not released):**
+  - `AdaptiveVocabularySession` assigns one varied active exercise per word per session (`multiple_choice`, `missing_letters`, or `independent_recall`) using purpose-aware bounded LRU rotation (`choose_exercise_kind`) over feasible kinds and enforces explicit `session_purpose` (`planned` | `free_review`) and per-word `write_eligibility` (`authoritative` | `practice_only`). `select_session_entries` splits `due_new_ids` vs `future_fallback_ids` (`allow_future_fallback` defaults to `False` for strict callers).
+  - `StudyMaster` exposes a single `Từ vựng` / `Vocabulary` button per language row and routes **both** unlocked and locked `ScreenGuard` sessions to `AdaptiveVocabularyApp` via `adaptive_vocab_allowed(guard)` (while `SentencePracticeApp` remains unlocked-only via `adaptive_unlocked_allowed(guard)`). Both unlocked and locked `StudyMaster` pass `allow_future_fallback=True` (keeping `FUTURE` fallback words strictly practice-only with zero authoritative writes) and route post-completion clicks to `SESSION_PURPOSE_FREE_REVIEW` (`bridge=None, progress=None, attempts=None, on_completed=None`, `required=False`).
+  - **Locked safety & exception-safe terminal finalization (`9e3af9fa5293` / `c7eb6a7e2baf`):** Required locked sessions (`_is_required_locked()`) never expose an ordinary premature `Leave` action on active, empty, or exhausted/deferred screens; empty/incomplete/stale/write-failed sessions use non-recursive, idempotent `_recover_to_study_master()` / `_terminate_without_completion()` without marking Vocabulary complete so parent `StudyMasterApp` resumes ScreenGuard enforcement via `<Destroy>` → scheduled `_show_menu`. `_apply_write()` catches authoritative persistence exceptions honestly without blindly replaying partial writes, and `_close_complete()` never recurses into `_leave()`. `_close_complete()` wraps `bridge.note_finished()` and `on_completed()` with `try/except/finally` + `_finalize_window_teardown()`: completion is delivered at most once, `_bridge_completed` vs `_completion_notified` preserves the distinction when downstream notification fails after legitimate bridge completion (without rolling back or replaying valid learning evidence), `practice_store` cleanup and window destruction are guaranteed in `finally`, `_terminated` is set only after the window is actually gone, and authorized `_emergency_exit()` stays usable whenever `_window_alive()` is True. Parent and all child activities share `StudyMasterApp._force_emergency_terminate()`, which runs after `confirm_emergency_exit()` succeeds, treats `progress.save()` as best-effort (logging unsaved failures honestly without blocking ScreenGuard release or exit), never marks unfinished activities complete, and preserves missing/lost emergency credential disarming (`allows_unlocked_leave()`).
+  - `VocabQuizApp` legacy practice/manager subviews are migrated to CustomTkinter (`ui_common.set_text` uses `.configure(state=...)`).
 
 ## UI (Tkinter)
 
@@ -156,6 +160,7 @@ Distinguish release vs merged source. Code: `learning_runtime.py`, `adaptive_stu
 - Micro-popups that would still flash as `Toplevel` under lock (Reading word actions) may use an in-window overlay Frame and must **not** pause ScreenGuard enforcement.
 - `reset_window` restores `state("normal")` on real page/root transitions only — not micro-navigation.
 - Utility windows should use `transient(parent)` / `open_owned_popup` rather than appearing as independent app restarts.
+- **CustomTkinter UI unification & F4 hardening (2026-12-19/20, branch `feat/ui-unification`, accepted implementation `c7eb6a7e2baf` — `APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED` at source-review level; pending Windows/Codex QA if requested):** Shared CTK helpers live in `app/ui_foundation.py` across desktop screens while keeping `ScreenGuard` lock safety and tracked `ttk.Combobox` controls intact. `_cleanup_option_menu_dropdown` isolates the CustomTkinter `5.2.2` `_dropdown_menu` / `ScalingTracker` private-API compatibility shim (idempotent, destroys dropdown when alive, removes only that dropdown's bound `_set_scaling` callback, logs unexpected failures). `StudyMasterApp` tracks and cancels `_dict_check_job`, `_preferred_adaptive_job`, and `_sync_refresh_job` when its shell frame is destroyed.
 
 ## AI
 

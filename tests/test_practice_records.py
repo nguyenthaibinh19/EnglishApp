@@ -352,15 +352,21 @@ def test_recent_practice_changes_the_start_and_ignores_stale_rows():
         attempts=[missed],
         practice_history=failures,
         now=NOW,
+        level_overrides={FIETS: MISSING_LETTERS},
     )
     assert session.current_card().kind == MISSING_LETTERS
     assert session.current_card().kind != INDEPENDENT_RECALL
 
 
-def test_practice_submission_does_not_write_progress(tmp_path):
+def test_practice_submission_keeps_separate_store(tmp_path):
     progress = Progress(str(tmp_path / "progress.json"))
     store = open_guest_store(str(tmp_path), "nl")
-    session = AdaptiveVocabularySession([word()], language_code="nl", rng=__import__("random").Random(4))
+    session = AdaptiveVocabularySession(
+        [word()],
+        language_code="nl",
+        rng=__import__("random").Random(4),
+        level_overrides={FIETS: INTRODUCTION},
+    )
     try:
         intro = session.continue_card()
         assert intro.practice.outcome == "acknowledged"
@@ -379,8 +385,178 @@ def test_practice_submission_does_not_write_progress(tmp_path):
         assert choice.practice is not None
         assert choice.practice.outcome == "exact"
         assert choice.write is None
+        assert choice.history_entry is not None
+        assert choice.completed_word is True
         store.append(choice.practice)
+        store.append_exercise_history(choice.history_entry)
         assert progress.data["words"] == {}
         assert not list(Path(tmp_path).rglob("account_study.db"))
+    finally:
+        store.close()
+
+
+def test_exercise_history_is_idempotent_ordered_and_keeps_schema_v1(tmp_path):
+    from practice_record import build_exercise_history_entry
+
+    store = open_guest_store(str(tmp_path), "nl")
+    english = open_guest_store(str(tmp_path), "en")
+    try:
+        version = store._connection.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()[0]
+        assert version == "1"
+        same_ts = "2026-11-27T12:00:00+00:00"
+        e1 = build_exercise_history_entry(
+            exercise_instance_id=uuid.uuid4().hex,
+            session_id=uuid.uuid4().hex,
+            vocab_id=FIETS,
+            language_code="nl",
+            actual_kind="multiple_choice",
+            intended_kind="multiple_choice",
+            review_purpose="planned",
+            occurred_at=same_ts,
+        )
+        e2 = build_exercise_history_entry(
+            exercise_instance_id=uuid.uuid4().hex,
+            session_id=uuid.uuid4().hex,
+            vocab_id=FIETS,
+            language_code="nl",
+            actual_kind="independent_recall",
+            intended_kind="independent_recall",
+            review_purpose="free_review",
+            occurred_at=same_ts,
+        )
+        s1 = store.append_exercise_history(e1)
+        replay = store.append_exercise_history(e1)
+        assert replay.history_id == s1.history_id
+        s2 = store.append_exercise_history(e2)
+        assert s2.history_id > s1.history_id
+        conflict = build_exercise_history_entry(
+            exercise_instance_id=e1.exercise_instance_id,
+            session_id=e1.session_id,
+            vocab_id=e1.vocab_id,
+            language_code=e1.language_code,
+            actual_kind="missing_letters",
+            intended_kind=e1.intended_kind,
+            review_purpose=e1.review_purpose,
+            occurred_at=e1.occurred_at,
+        )
+        with pytest.raises(PracticeStoreError):
+            store.append_exercise_history(conflict)
+        with pytest.raises(PracticeStoreError):
+            english.append_exercise_history(e1)
+        rows = store.exercise_history_for_vocab(FIETS, "nl")
+        assert [r.actual_kind for r in rows] == ["multiple_choice", "independent_recall"]
+        assert [r.review_purpose for r in rows] == ["planned", "free_review"]
+        assert english.exercise_history_for_vocab(FIETS, "en") == []
+    finally:
+        store.close()
+        english.close()
+
+
+def test_legacy_v1_practice_db_opens_without_losing_rows(tmp_path):
+    """Synthetic v1 DB (no exercise_history table) upgrades additively and preserves history."""
+    from practice_record import build_exercise_history_entry
+
+    db_dir = tmp_path / "languages" / "nl"
+    db_dir.mkdir(parents=True)
+    db_path = db_dir / "practice_records.db"
+    legacy_rec = record("multiple_choice", "exact", when="2026-11-27T11:00:00+00:00")
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute("INSERT INTO meta (key, value) VALUES ('schema_version', '1')")
+        conn.execute("INSERT INTO meta (key, value) VALUES ('format_version', '1')")
+        conn.execute(
+            """
+            CREATE TABLE practice_records (
+                practice_event_id TEXT PRIMARY KEY,
+                exercise_instance_id TEXT NOT NULL UNIQUE,
+                session_id TEXT NOT NULL,
+                vocab_id TEXT NOT NULL,
+                language_code TEXT NOT NULL,
+                actual_kind TEXT NOT NULL,
+                intended_kind TEXT NOT NULL,
+                support_level TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                error_class TEXT NOT NULL DEFAULT '',
+                occurred_at TEXT NOT NULL,
+                policy_id TEXT NOT NULL,
+                format_version INTEGER NOT NULL,
+                owner_scope TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO practice_records (
+                practice_event_id, exercise_instance_id, session_id, vocab_id,
+                language_code, actual_kind, intended_kind, support_level,
+                outcome, error_class, occurred_at, policy_id, format_version, owner_scope
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                legacy_rec.practice_event_id,
+                legacy_rec.exercise_instance_id,
+                legacy_rec.session_id,
+                legacy_rec.vocab_id,
+                legacy_rec.language_code,
+                legacy_rec.actual_kind,
+                legacy_rec.intended_kind,
+                legacy_rec.support_level,
+                legacy_rec.outcome,
+                legacy_rec.error_class,
+                legacy_rec.occurred_at,
+                legacy_rec.policy_id,
+                legacy_rec.format_version,
+                "guest",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    store = open_guest_store(str(tmp_path), "nl")
+    try:
+        ver = store._connection.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()[0]
+        assert ver == "1"
+        assert store.count() == 1
+        preserved = store.for_vocab(FIETS, "nl")
+        assert [r.practice_event_id for r in preserved] == [legacy_rec.practice_event_id]
+        assert store.exercise_history_for_vocab(FIETS, "nl") == []
+
+        # First session uses legacy PracticeRecord deterministically (excludes multiple_choice).
+        first_session = AdaptiveVocabularySession(
+            [word()],
+            language_code="nl",
+            pool=[
+                word(),
+                {"id": "22222222-2222-4222-8222-222222222222", "word": "het huis", "meaning": "house"},
+                {"id": "33333333-3333-4333-8333-333333333333", "word": "het boek", "meaning": "book"},
+                {"id": "44444444-4444-4444-8444-444444444444", "word": "het water", "meaning": "water"},
+            ],
+            practice_history=preserved,
+            exercise_history=store.exercise_history_for_vocab(FIETS, "nl"),
+            now=NOW,
+            rng=__import__("random").Random(1),
+        )
+        assert first_session.current_card().kind != "multiple_choice"
+
+        # Appending new exercise_history keeps historical PracticeRecord rows intact.
+        new_hist = build_exercise_history_entry(
+            exercise_instance_id=uuid.uuid4().hex,
+            session_id=uuid.uuid4().hex,
+            vocab_id=FIETS,
+            language_code="nl",
+            actual_kind="missing_letters",
+            intended_kind="missing_letters",
+            review_purpose="planned",
+            occurred_at="2026-11-27T12:00:00+00:00",
+        )
+        store.append_exercise_history(new_hist)
+        assert store.count() == 1
+        assert [r.actual_kind for r in store.exercise_history_for_vocab(FIETS, "nl")] == ["missing_letters"]
     finally:
         store.close()

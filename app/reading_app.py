@@ -13,6 +13,7 @@ import config
 import dictionary
 import reading_source
 import ui_common
+import ui_foundation
 from progress import Progress
 from reading_schema import count_questions
 from text_utils import sentence_around, strip_tags, without_article
@@ -58,7 +59,13 @@ class ReadingApp:
         self._bank = None
         self._bank_suspended = False
 
+        ctk = ui_foundation.init_ctk()
         ui_common.apply_theme(window)
+        ui_foundation.paint_root(window)
+        try:
+            window.configure(bg=ui_foundation.COLOR_BG)
+        except tk.TclError:
+            pass
         self.guard = ui_common.ScreenGuard(
             window,
             enabled=config.LOCK_SCREEN if locked else False,
@@ -66,8 +73,10 @@ class ReadingApp:
             on_unlocked_close=self._leave_unlocked,
         )
 
-        self.container = ttk.Frame(window, padding=16)
-        self.container.pack(fill=tk.BOTH, expand=True)
+        self.container = ctk.CTkFrame(
+            window, fg_color=ui_foundation.COLOR_BG, corner_radius=0
+        )
+        self.container.pack(fill=tk.BOTH, expand=True, padx=18, pady=16)
 
         self.loading_view = self._build_loading_view()
         self.test_view = None
@@ -79,37 +88,61 @@ class ReadingApp:
     # Khung chờ
     # ============================================================
 
-    def _build_loading_view(self) -> ttk.Frame:
-        view = ttk.Frame(self.container)
+    def _build_loading_view(self):
+        ctk = ui_foundation.init_ctk()
+        view = ctk.CTkFrame(
+            self.container, fg_color=ui_foundation.COLOR_BG, corner_radius=0
+        )
 
-        holder = ttk.Frame(view)
-        holder.place(relx=0.5, rely=0.42, anchor="center")
+        holder_outer = ui_foundation.ctk_card(view, corner_radius=16)
+        holder_outer.place(relx=0.5, rely=0.44, anchor="center")
+        holder = ctk.CTkFrame(holder_outer, fg_color="transparent", corner_radius=0)
+        holder.pack(padx=32, pady=28)
 
-        ttk.Label(
+        ui_foundation.ctk_label(
             holder,
-            text=config.ui(
+            config.ui(
                 f"Luyện đọc {config.current_language()['name_vi']}",
                 f"{config.language_name(config.active_code())} reading",
             ),
-            style="Title.TLabel",
+            size=22,
+            weight="bold",
+            anchor="center",
+            justify="center",
         ).pack()
-        self.loading_label = ttk.Label(holder, text="", style="H2.TLabel", justify="center")
-        self.loading_label.pack(pady=14)
+        self.loading_label = ui_foundation.ctk_label(
+            holder, "", size=15, weight="bold", anchor="center", justify="center"
+        )
+        self.loading_label.pack(pady=(12, 10))
 
-        self.loading_bar = ttk.Progressbar(holder, mode="indeterminate", length=340)
+        self.loading_bar = ctk.CTkProgressBar(
+            holder,
+            mode="indeterminate",
+            width=360,
+            progress_color=ui_foundation.COLOR_PRIMARY,
+            fg_color=ui_foundation.COLOR_SOFT_GREEN,
+        )
         self.loading_bar.pack(pady=6)
 
-        self.loading_detail = ttk.Label(
-            holder, text="", style="Muted.TLabel", justify="center", wraplength=620
+        self.loading_detail = ui_foundation.ctk_label(
+            holder,
+            "",
+            size=12,
+            muted=True,
+            anchor="center",
+            justify="center",
+            wraplength=540,
         )
-        self.loading_detail.pack(pady=10)
+        self.loading_detail.pack(pady=(8, 12))
 
-        self.loading_buttons = ttk.Frame(holder)
-        self.loading_buttons.pack(pady=10)
+        self.loading_buttons = ctk.CTkFrame(
+            holder, fg_color="transparent", corner_radius=0
+        )
+        self.loading_buttons.pack(pady=(4, 0))
 
         return view
 
-    def _show(self, view: ttk.Frame):
+    def _show(self, view):
         for other in (self.loading_view, self.test_view):
             if other is not None and other is not view:
                 other.pack_forget()
@@ -129,19 +162,19 @@ class ReadingApp:
         self._show(self.loading_view)
 
         word_count = len(reading_source.select_words(self.store, self.progress))
-        self.loading_label.config(
+        self.loading_label.configure(
             text=config.ui(
                 f"Đang soạn bài đọc từ {word_count} từ bạn vừa học…",
                 f"Preparing a reading from {word_count} words you just studied…",
             )
         )
-        self.loading_detail.config(
+        self.loading_detail.configure(
             text=config.ui(
                 "AI viết bài mất khoảng 20–40 giây, bạn chờ một chút nhé.",
                 "The AI needs about 20–40 seconds to write the passage.",
             )
         )
-        self.loading_bar.start(12)
+        self.loading_bar.start()
 
         ui_common.run_async(
             self.window,
@@ -170,67 +203,86 @@ class ReadingApp:
         self.load_failed = True
         if callable(self.on_failed):
             self.on_failed()
-        self.loading_label.config(text=config.ui("Chưa tạo được bài đọc", "Couldn't create a reading"))
-        self.loading_detail.config(text=str(error))
+        self.loading_label.configure(
+            text=config.ui("Chưa tạo được bài đọc", "Couldn't create a reading")
+        )
+        self.loading_detail.configure(text=str(error))
 
-        ttk.Button(
+        ui_foundation.ctk_primary_button(
             self.loading_buttons,
-            text=config.ui("Thử lại", "Try again"),
-            command=lambda: self._load_test(True),
-        ).pack(side=tk.LEFT, padx=6)
+            config.ui("Thử lại", "Try again"),
+            lambda: self._load_test(True),
+            height=34,
+            font_size=12,
+        ).pack(side=tk.LEFT, padx=5)
         if callable(self.on_skip):
-            ttk.Button(
+            ui_foundation.ctk_secondary_button(
                 self.loading_buttons,
-                text=config.ui("Kết thúc sớm", "Finish early"),
-                command=self._finish_early,
-            ).pack(side=tk.LEFT, padx=6)
-        ttk.Button(
+                config.ui("Kết thúc sớm", "Finish early"),
+                self._finish_early,
+                height=34,
+                font_size=12,
+                corner_radius=10,
+            ).pack(side=tk.LEFT, padx=5)
+        ui_foundation.ctk_quiet_button(
             self.loading_buttons,
-            text=config.ui("Sổ từ", "Word list"),
-            command=self._open_word_bank,
-        ).pack(side=tk.LEFT, padx=6)
+            config.ui("Sổ từ", "Word list"),
+            self._open_word_bank,
+            height=34,
+        ).pack(side=tk.LEFT, padx=5)
         if self.on_request_switch is not None:
-            ttk.Button(
+            ui_foundation.ctk_quiet_button(
                 self.loading_buttons,
-                text=config.ui("Sang phần từ vựng", "Go to vocabulary"),
-                command=self.on_request_switch,
-            ).pack(side=tk.LEFT, padx=6)
-        ttk.Button(
+                config.ui("Sang phần từ vựng", "Go to vocabulary"),
+                self.on_request_switch,
+                height=34,
+            ).pack(side=tk.LEFT, padx=5)
+        ui_foundation.ctk_danger_button(
             self.loading_buttons,
-            text=config.ui("Thoát khẩn cấp", "Emergency exit"),
-            command=self._emergency_exit,
-        ).pack(side=tk.LEFT, padx=6)
+            config.ui("Thoát khẩn cấp", "Emergency exit"),
+            self._emergency_exit,
+            height=34,
+        ).pack(side=tk.LEFT, padx=5)
 
     # ============================================================
     # Khung làm bài
     # ============================================================
 
-    def _build_test_view(self) -> ttk.Frame:
-        view = ttk.Frame(self.container)
+    def _build_test_view(self):
+        ctk = ui_foundation.init_ctk()
+        view = ctk.CTkFrame(
+            self.container, fg_color=ui_foundation.COLOR_BG, corner_radius=0
+        )
 
-        header = ttk.Frame(view)
+        header = ctk.CTkFrame(view, fg_color="transparent", corner_radius=0)
         header.pack(fill=tk.X)
-        ttk.Label(header, text=self.test["title"], style="Title.TLabel").pack(side=tk.LEFT)
+        ui_foundation.ctk_label(
+            header, self.test["title"], size=22, weight="bold"
+        ).pack(side=tk.LEFT)
 
         badge = self.test.get("level") or config.READING_LEVEL
         source = config.ui(
             "AI soạn theo từ vừa học" if self.test.get("source") == "ai" else "bài có sẵn",
             "written from words you just studied" if self.test.get("source") == "ai" else "saved passage",
         )
-        ttk.Label(
+        ui_foundation.ctk_badge(
             header,
-            text=config.ui(f"Trình độ {badge} • {source}", f"Level {badge} • {source}"),
-            style="Muted.TLabel",
+            config.ui(f"Trình độ {badge} • {source}", f"Level {badge} • {source}"),
+            fg_color=ui_foundation.COLOR_SOFT_GREEN,
+            text_color=ui_foundation.COLOR_TEXT,
         ).pack(side=tk.RIGHT)
 
         if self.test.get("warning"):
-            ttk.Label(
-                view, text=self.test["warning"], style="Muted.TLabel",
-                foreground=ui_common.COLOR_WARN, wraplength=1100,
+            ui_foundation.ctk_label(
+                view,
+                self.test["warning"],
+                size=12,
+                color=ui_common.COLOR_WARN,
+                wraplength=1100,
             ).pack(fill=tk.X, pady=(6, 0))
 
-        body = ttk.Frame(view)
-        body.pack(fill=tk.BOTH, expand=True, pady=10)
+        body = ctk.CTkFrame(view, fg_color="transparent", corner_radius=0)
+        body.pack(fill=tk.BOTH, expand=True, pady=12)
 
         self._build_passage_panel(body)
         self._build_questions_panel(body)
@@ -239,33 +291,45 @@ class ReadingApp:
 
     # ---------- Bên trái: bài đọc ----------
 
-    def _build_passage_panel(self, parent: ttk.Frame):
-        left = ttk.Frame(parent)
-        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 12))
+    def _build_passage_panel(self, parent):
+        ctk = ui_foundation.init_ctk()
+        left = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 14))
 
-        row = ttk.Frame(left)
-        row.pack(fill=tk.X)
-        ttk.Label(row, text=config.ui("Bài đọc", "Reading"), style="H2.TLabel").pack(side=tk.LEFT)
-        ttk.Label(
+        row = ctk.CTkFrame(left, fg_color="transparent", corner_radius=0)
+        row.pack(fill=tk.X, pady=(0, 6))
+        ui_foundation.ctk_label(
+            row, config.ui("Bài đọc", "Reading"), size=15, weight="bold"
+        ).pack(side=tk.LEFT)
+        ui_foundation.ctk_label(
             row,
-            text=config.ui(
-                "Bấm một từ trong bài hoặc trong câu hỏi để tô sáng, dịch hoặc lưu.",
-                "Click a word in the passage or the questions to highlight, translate, or save.",
+            config.ui(
+                "Bấm một từ trong bài hoặc câu hỏi để tô sáng, dịch hoặc lưu.",
+                "Click a word in the passage or questions to highlight, translate, or save.",
             ),
-            style="Muted.TLabel",
+            size=11,
+            muted=True,
         ).pack(side=tk.LEFT, padx=12)
-        self.translation_button = ttk.Button(
+        self.translation_button = ui_foundation.ctk_quiet_button(
             row,
-            text=config.ui("Hiện bản dịch cả bài", "Show full translation"),
-            style="Small.TButton",
-            command=self._toggle_translation,
+            config.ui("Hiện bản dịch cả bài", "Show full translation"),
+            self._toggle_translation,
+            height=30,
+            font_size=11,
         )
         self.translation_button.pack(side=tk.RIGHT)
 
-        passage_frame = ttk.Frame(left, relief=tk.GROOVE, borderwidth=1)
-        passage_frame.pack(fill=tk.BOTH, expand=True, pady=6)
+        passage_outer = ui_foundation.ctk_card(left, corner_radius=14)
+        passage_outer.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+        passage_frame = ctk.CTkFrame(
+            passage_outer, fg_color=ui_foundation.COLOR_CARD, corner_radius=0
+        )
+        passage_frame.pack(fill=tk.BOTH, expand=True, padx=12, pady=10)
         self.passage_text = ui_common.make_text(
-            passage_frame, font=("Georgia", 13), padx=14, pady=12, spacing2=4, spacing3=8
+            passage_frame, font=("Georgia", 13), padx=10, pady=8, spacing2=4, spacing3=8
+        )
+        self.passage_text.configure(
+            bg=ui_foundation.COLOR_CARD, fg=ui_foundation.COLOR_TEXT
         )
         ui_common.set_text(self.passage_text, self.test["passage"])
         self.passage_text.config(state="normal")
@@ -275,9 +339,16 @@ class ReadingApp:
         self._highlight_target_words()
         self._word_popup = None
 
-        self.translation_frame = ttk.Frame(left, relief=tk.GROOVE, borderwidth=1)
+        self.translation_frame = ui_foundation.ctk_card(left, corner_radius=14)
+        trans_inner = ctk.CTkFrame(
+            self.translation_frame, fg_color=ui_foundation.COLOR_CARD, corner_radius=0
+        )
+        trans_inner.pack(fill=tk.BOTH, expand=True, padx=12, pady=8)
         self.translation_text = ui_common.make_text(
-            self.translation_frame, font=ui_common.FONT_BODY, height=10, padx=14, pady=10
+            trans_inner, font=ui_common.FONT_BODY, height=8, padx=8, pady=6
+        )
+        self.translation_text.configure(
+            bg=ui_foundation.COLOR_CARD, fg=ui_foundation.COLOR_TEXT
         )
         ui_common.set_text(self.translation_text, self._translation_content())
 
@@ -303,10 +374,10 @@ class ReadingApp:
         self.translation_visible = not self.translation_visible
         if self.translation_visible:
             self.translation_frame.pack(fill=tk.BOTH, expand=False, pady=(0, 4))
-            self.translation_button.config(text=config.ui("Ẩn bản dịch cả bài", "Hide full translation"))
+            self.translation_button.configure(text=config.ui("Ẩn bản dịch cả bài", "Hide full translation"))
         else:
             self.translation_frame.pack_forget()
-            self.translation_button.config(text=config.ui("Hiện bản dịch cả bài", "Show full translation"))
+            self.translation_button.configure(text=config.ui("Hiện bản dịch cả bài", "Show full translation"))
 
     def _block_passage_edit(self, event):
         if event.state & 0x4 and event.keysym.lower() in ("c", "a", "insert"):
@@ -333,8 +404,7 @@ class ReadingApp:
 
     def _prepare_lookup_text(self, parent, content, font, foreground=None):
         """Ô chữ không sửa được. Bấm một từ thì hiện cùng bảng tô / dịch / lưu như bài đọc."""
-        style = ttk.Style()
-        background = style.lookup("TFrame", "background") or self.window.cget("bg")
+        background = ui_foundation.COLOR_CARD
         widget = tk.Text(
             parent,
             wrap="word",
@@ -348,7 +418,7 @@ class ReadingApp:
             pady=1,
             cursor="hand2",
             background=background,
-            foreground=foreground or "#1a1a1a",
+            foreground=foreground or ui_foundation.COLOR_TEXT,
             insertwidth=0,
             takefocus=0,
         )
@@ -394,10 +464,11 @@ class ReadingApp:
                 pass
 
         # In-window Frame: keep ScreenGuard enforcement fully active (no pause).
+        ctk = ui_foundation.init_ctk()
         pop = tk.Frame(
             self.window,
-            bg=ui_common.COLOR_CARD,
-            highlightbackground=ui_common.COLOR_BORDER,
+            bg=ui_foundation.COLOR_CARD,
+            highlightbackground=ui_foundation.COLOR_BORDER,
             highlightthickness=1,
             bd=0,
         )
@@ -422,16 +493,18 @@ class ReadingApp:
         pop.bind("<Destroy>", lambda event: close() if event.widget is pop else None)
         pop.bind("<Escape>", close)
 
-        body = ttk.Frame(pop, padding=12)
-        body.pack()
-        ttk.Label(body, text=word, style="H2.TLabel").pack(anchor="w")
-        result_label = ttk.Label(body, text="", wraplength=240, justify="left")
-        result_label.pack(anchor="w", pady=(6, 4))
+        body = ctk.CTkFrame(pop, fg_color=ui_foundation.COLOR_CARD, corner_radius=0)
+        body.pack(padx=14, pady=12)
+        ui_foundation.ctk_label(body, word, size=15, weight="bold").pack(anchor="w")
+        result_label = ui_foundation.ctk_label(
+            body, "", size=12, muted=True, wraplength=260, justify="left"
+        )
+        result_label.pack(anchor="w", pady=(6, 6))
 
         meaning_var = tk.StringVar()
-        meaning_row = ttk.Frame(body)
-        meaning_row.pack(anchor="w", pady=(4, 0))
-        ttk.Entry(meaning_row, textvariable=meaning_var, width=28, font=ui_common.FONT_BODY).pack(anchor="w")
+        ui_foundation.ctk_entry(
+            body, textvariable=meaning_var, width=250, height=32
+        ).pack(anchor="w", pady=(2, 0))
 
         def toggle_highlight():
             if "picked" in widget.tag_names(start):
@@ -443,7 +516,7 @@ class ReadingApp:
         native = config.native_code()
 
         def translate_word():
-            result_label.config(text=config.ui("Đang dịch từ…", "Translating word…"))
+            result_label.configure(text=config.ui("Đang dịch từ…", "Translating word…"))
 
             def show(glosses):
                 if closed["done"]:
@@ -452,7 +525,7 @@ class ReadingApp:
 
             def failed(error):
                 if not closed["done"]:
-                    result_label.config(text=str(error))
+                    result_label.configure(text=str(error))
 
             ui_common.run_async(
                 pop, lambda: dictionary.lookup(word, source, native), show, failed
@@ -461,24 +534,26 @@ class ReadingApp:
         def translate_sentence():
             sentence = self._sentence_at(widget, index)
             if not sentence:
-                result_label.config(text=config.ui("Không thấy câu quanh từ này.", "No sentence around this word."))
+                result_label.configure(
+                    text=config.ui("Không thấy câu quanh từ này.", "No sentence around this word.")
+                )
                 return
-            result_label.config(text=config.ui("Đang dịch câu…", "Translating sentence…"))
+            result_label.configure(text=config.ui("Đang dịch câu…", "Translating sentence…"))
 
             def show(text):
                 if closed["done"]:
                     return
                 if text:
-                    result_label.config(text=f"{sentence}\n\n{text}")
+                    result_label.configure(text=f"{sentence}\n\n{text}")
                 else:
-                    result_label.config(text=config.ui(
+                    result_label.configure(text=config.ui(
                         f"Không dịch được câu:\n{sentence}",
                         f"Couldn't translate:\n{sentence}",
                     ))
 
             def failed(error):
                 if not closed["done"]:
-                    result_label.config(text=str(error))
+                    result_label.configure(text=str(error))
 
             ui_common.run_async(
                 pop,
@@ -489,18 +564,18 @@ class ReadingApp:
 
         def remember(meaning: str) -> bool:
             if self.store.index_of(word) is not None:
-                result_label.config(text=config.ui(
+                result_label.configure(text=config.ui(
                     "Từ này đã có trong danh sách.",
                     "This word is already in your list.",
                 ))
                 return True
             if not self.store.add(word, meaning):
-                result_label.config(text=config.ui(
+                result_label.configure(text=config.ui(
                     "Chưa lưu được từ này.",
                     "Couldn't save this word.",
                 ))
                 return False
-            result_label.config(text=config.ui(
+            result_label.configure(text=config.ui(
                 "Đã thêm vào danh sách từ.",
                 "Saved to your word list.",
             ))
@@ -514,7 +589,9 @@ class ReadingApp:
             if meaning:
                 remember(meaning)
                 return
-            result_label.config(text=config.ui("Đang tìm nghĩa để lưu…", "Looking up a meaning to save…"))
+            result_label.configure(
+                text=config.ui("Đang tìm nghĩa để lưu…", "Looking up a meaning to save…")
+            )
 
             def show(glosses):
                 if closed["done"]:
@@ -524,38 +601,40 @@ class ReadingApp:
                 if found:
                     remember(found)
                 else:
-                    result_label.config(text=config.ui(
+                    result_label.configure(text=config.ui(
                         "Không thấy nghĩa. Hãy gõ nghĩa vào ô rồi bấm Lưu.",
                         "No meaning found. Type one in the box, then press Save.",
                     ))
 
             def failed(error):
                 if not closed["done"]:
-                    result_label.config(text=str(error))
+                    result_label.configure(text=str(error))
 
             ui_common.run_async(
                 pop, lambda: dictionary.lookup(word, source, native), show, failed
             )
 
-        buttons = ttk.Frame(body)
-        buttons.pack(anchor="w", pady=(8, 0))
-        row1 = ttk.Frame(buttons)
+        buttons = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
+        buttons.pack(anchor="w", pady=(10, 0))
+        row1 = ctk.CTkFrame(buttons, fg_color="transparent", corner_radius=0)
         row1.pack(anchor="w")
-        row2 = ttk.Frame(buttons)
+        row2 = ctk.CTkFrame(buttons, fg_color="transparent", corner_radius=0)
         row2.pack(anchor="w", pady=(6, 0))
-        ttk.Button(row1, text=config.ui("Tô sáng", "Highlight"), command=toggle_highlight).pack(
-            side=tk.LEFT, padx=(0, 6)
-        )
-        ttk.Button(row1, text=config.ui("Dịch từ", "Translate word"), command=translate_word).pack(
-            side=tk.LEFT, padx=(0, 6)
-        )
-        ttk.Button(row1, text=config.ui("Dịch câu", "Translate sentence"), command=translate_sentence).pack(
-            side=tk.LEFT
-        )
-        ttk.Button(row2, text=config.ui("Lưu từ", "Save word"), command=add_word).pack(
-            side=tk.LEFT, padx=(0, 6)
-        )
-        ttk.Button(row2, text=config.ui("Đóng", "Close"), command=close).pack(side=tk.LEFT)
+        ui_foundation.ctk_quiet_button(
+            row1, config.ui("Tô sáng", "Highlight"), toggle_highlight, height=30, font_size=11
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ui_foundation.ctk_secondary_button(
+            row1, config.ui("Dịch từ", "Translate word"), translate_word, height=30, font_size=11, corner_radius=8
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ui_foundation.ctk_secondary_button(
+            row1, config.ui("Dịch câu", "Translate sentence"), translate_sentence, height=30, font_size=11, corner_radius=8
+        ).pack(side=tk.LEFT)
+        ui_foundation.ctk_primary_button(
+            row2, config.ui("Lưu từ", "Save word"), add_word, height=30, font_size=11, corner_radius=8
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ui_foundation.ctk_quiet_button(
+            row2, config.ui("Đóng", "Close"), close, height=30, font_size=11
+        ).pack(side=tk.LEFT)
 
         self._place_word_overlay(pop, x_root, y_root)
         try:
@@ -597,18 +676,18 @@ class ReadingApp:
     def _show_word_glosses(self, label, meaning_var, glosses, source, native):
         native_name = "English" if native == "en" else "tiếng Việt"
         if source == native:
-            label.config(text=config.ui(
+            label.configure(text=config.ui(
                 "Đây là ngôn ngữ gốc, không cần dịch.",
                 "This is already your language.",
             ))
             return
         if not glosses:
-            label.config(text=config.ui(
+            label.configure(text=config.ui(
                 f"Không thấy trong từ điển {native_name}.",
                 f"Not in the {native_name} dictionary.",
             ))
             return
-        label.config(text="\n".join(f"• {item}" for item in glosses))
+        label.configure(text="\n".join(f"• {item}" for item in glosses))
         if not meaning_var.get():
             meaning_var.set(glosses[0])
 
@@ -638,50 +717,66 @@ class ReadingApp:
 
     # ---------- Bên phải: câu hỏi ----------
 
-    def _build_questions_panel(self, parent: ttk.Frame):
-        right = ttk.Frame(parent, width=520)
+    def _build_questions_panel(self, parent):
+        ctk = ui_foundation.init_ctk()
+        right = ctk.CTkFrame(
+            parent, width=520, fg_color="transparent", corner_radius=0
+        )
         right.pack(side=tk.RIGHT, fill=tk.BOTH)
         right.pack_propagate(False)
 
-        ttk.Label(right, text=config.ui("Câu hỏi", "Questions"), style="H2.TLabel").pack(anchor="w")
-        ttk.Label(
+        ui_foundation.ctk_label(
+            right, config.ui("Câu hỏi", "Questions"), size=15, weight="bold"
+        ).pack(anchor="w")
+        ui_foundation.ctk_label(
             right,
-            text=config.ui(
+            config.ui(
                 "Bấm một từ ở đây cũng tô sáng, dịch hoặc lưu được.",
                 "Click a word here to highlight, translate, or save it too.",
             ),
-            style="Muted.TLabel",
+            size=11,
+            muted=True,
             wraplength=480,
-        ).pack(anchor="w")
+        ).pack(anchor="w", pady=(0, 6))
 
-        scroller = ui_common.ScrollableFrame(right)
-        self._question_canvas = scroller.canvas
-        scroller.pack(fill=tk.BOTH, expand=True, pady=6)
+        scroller = ui_foundation.ctk_scrollable(right)
+        self._question_canvas = getattr(scroller, "_parent_canvas", None)
+        scroller.pack(fill=tk.BOTH, expand=True)
 
         for group in self.test["groups"]:
             if group["kind"] == "matching":
-                self._build_matching_group(scroller.body, group)
+                self._build_matching_group(scroller, group)
             else:
-                self._build_choice_group(scroller.body, group)
+                self._build_choice_group(scroller, group)
 
-    def _build_matching_group(self, parent: ttk.Frame, group: dict):
-        frame = ttk.LabelFrame(parent, text=group["title"], padding=8)
-        frame.pack(fill=tk.X, pady=6, padx=4)
+    def _build_matching_group(self, parent, group: dict):
+        ctk = ui_foundation.init_ctk()
+        outer = ui_foundation.ctk_card(parent, corner_radius=14)
+        outer.pack(fill=tk.X, pady=(0, 10), padx=(0, 6))
+        frame = ctk.CTkFrame(outer, fg_color="transparent", corner_radius=0)
+        frame.pack(fill=tk.X, padx=14, pady=12)
+        ui_foundation.ctk_label(frame, group["title"], size=13, weight="bold").pack(
+            anchor="w", pady=(0, 6)
+        )
 
         if group["instructions"]:
             instructions = self._prepare_lookup_text(
-                frame, group["instructions"], ui_common.FONT_SMALL, ui_common.COLOR_MUTED
+                frame, group["instructions"], ui_common.FONT_SMALL, ui_foundation.COLOR_MUTED
             )
             instructions.pack(fill=tk.X, pady=(0, 6))
 
-        options_frame = ttk.Frame(frame)
+        options_frame = ctk.CTkFrame(frame, fg_color="transparent", corner_radius=0)
         options_frame.pack(fill=tk.X, pady=(0, 8))
         for option in group["options"]:
-            option_row = ttk.Frame(options_frame)
+            option_row = ctk.CTkFrame(options_frame, fg_color="transparent", corner_radius=0)
             option_row.pack(fill=tk.X, pady=1)
-            ttk.Label(option_row, text=f"{option['code']}.", width=4).pack(side=tk.LEFT, anchor="n")
+            code_lbl = ui_foundation.ctk_label(
+                option_row, f"{option['code']}.", size=12, weight="bold"
+            )
+            code_lbl.configure(width=28)
+            code_lbl.pack(side=tk.LEFT, anchor="n")
             option_text = self._prepare_lookup_text(
-                option_row, option["text"], ui_common.FONT_SMALL, ui_common.COLOR_MUTED
+                option_row, option["text"], ui_common.FONT_SMALL, ui_foundation.COLOR_MUTED
             )
             option_text.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
@@ -689,10 +784,12 @@ class ReadingApp:
         variables, marks = [], []
 
         for index, prompt in enumerate(group["prompts"]):
-            row = ttk.Frame(frame)
+            row = ctk.CTkFrame(frame, fg_color="transparent", corner_radius=0)
             row.pack(fill=tk.X, pady=3)
 
-            ttk.Label(row, text=str(prompt["number"]), width=3).pack(side=tk.LEFT)
+            num_lbl = ui_foundation.ctk_label(row, str(prompt["number"]), size=12, weight="bold")
+            num_lbl.configure(width=24)
+            num_lbl.pack(side=tk.LEFT)
 
             var = tk.StringVar()
             combo = ttk.Combobox(
@@ -702,7 +799,8 @@ class ReadingApp:
             self.guard.track_combobox(combo)
             variables.append(var)
 
-            mark = ttk.Label(row, text="", width=3, anchor="center")
+            mark = ui_foundation.ctk_label(row, "", size=13, weight="bold", anchor="center")
+            mark.configure(width=24)
             mark.pack(side=tk.RIGHT)
             marks.append(mark)
 
@@ -719,26 +817,37 @@ class ReadingApp:
             }
         )
 
-    def _build_choice_group(self, parent: ttk.Frame, group: dict):
-        frame = ttk.LabelFrame(parent, text=group["title"], padding=8)
-        frame.pack(fill=tk.X, pady=6, padx=4)
+    def _build_choice_group(self, parent, group: dict):
+        ctk = ui_foundation.init_ctk()
+        outer = ui_foundation.ctk_card(parent, corner_radius=14)
+        outer.pack(fill=tk.X, pady=(0, 10), padx=(0, 6))
+        frame = ctk.CTkFrame(outer, fg_color="transparent", corner_radius=0)
+        frame.pack(fill=tk.X, padx=14, pady=12)
+        ui_foundation.ctk_label(frame, group["title"], size=13, weight="bold").pack(
+            anchor="w", pady=(0, 6)
+        )
 
         if group["instructions"]:
             instructions = self._prepare_lookup_text(
-                frame, group["instructions"], ui_common.FONT_SMALL, ui_common.COLOR_MUTED
+                frame, group["instructions"], ui_common.FONT_SMALL, ui_foundation.COLOR_MUTED
             )
             instructions.pack(fill=tk.X, pady=(0, 6))
 
         variables, answers, marks, explanations, explain_labels = [], [], [], [], []
 
         for question in group["questions"]:
-            block = ttk.Frame(frame)
-            block.pack(fill=tk.X, pady=(6, 2))
+            block = ctk.CTkFrame(frame, fg_color="transparent", corner_radius=0)
+            block.pack(fill=tk.X, pady=(6, 4))
 
-            title_row = ttk.Frame(block)
+            title_row = ctk.CTkFrame(block, fg_color="transparent", corner_radius=0)
             title_row.pack(fill=tk.X)
-            ttk.Label(title_row, text=f"{question['number']}.", width=4).pack(side=tk.LEFT, anchor="n")
-            mark = ttk.Label(title_row, text="", width=3, anchor="center")
+            q_num = ui_foundation.ctk_label(
+                title_row, f"{question['number']}.", size=12, weight="bold"
+            )
+            q_num.configure(width=28)
+            q_num.pack(side=tk.LEFT, anchor="n")
+            mark = ui_foundation.ctk_label(title_row, "", size=13, weight="bold", anchor="center")
+            mark.configure(width=24)
             mark.pack(side=tk.RIGHT)
             marks.append(mark)
             prompt_text = self._prepare_lookup_text(title_row, question["prompt"], ui_common.FONT_BODY)
@@ -746,16 +855,25 @@ class ReadingApp:
 
             var = tk.StringVar()
             for option in question["options"]:
-                option_row = ttk.Frame(block)
-                option_row.pack(fill=tk.X, padx=12)
-                ttk.Radiobutton(
-                    option_row, text=option["key"], variable=var, value=option["key"],
+                option_row = ctk.CTkFrame(block, fg_color="transparent", corner_radius=0)
+                option_row.pack(fill=tk.X, padx=12, pady=1)
+                ctk.CTkRadioButton(
+                    option_row,
+                    text=option["key"],
+                    variable=var,
+                    value=option["key"],
+                    font=ui_foundation.ctk_font(size=12, weight="bold"),
+                    text_color=ui_foundation.COLOR_TEXT,
+                    fg_color=ui_foundation.COLOR_PRIMARY,
+                    hover_color=ui_foundation.COLOR_PRIMARY_ACTIVE,
+                    border_color=ui_foundation.COLOR_BORDER,
+                    width=48,
                 ).pack(side=tk.LEFT, anchor="n")
                 option_text = self._prepare_lookup_text(option_row, option["text"], ui_common.FONT_BODY)
                 option_text.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
             explain = self._prepare_lookup_text(
-                block, "", ui_common.FONT_SMALL, ui_common.COLOR_MUTED
+                block, "", ui_common.FONT_SMALL, ui_foundation.COLOR_MUTED
             )
             explain_labels.append(explain)
 
@@ -775,39 +893,59 @@ class ReadingApp:
 
     # ---------- Thanh nút ----------
 
-    def _build_footer(self, parent: ttk.Frame):
-        footer = ttk.Frame(parent)
+    def _build_footer(self, parent):
+        ctk = ui_foundation.init_ctk()
+        footer = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
         footer.pack(fill=tk.X)
 
-        ttk.Button(footer, text=config.ui("Chấm bài", "Check answers"), command=self._check_answers).pack(side=tk.LEFT)
-        ttk.Button(
-            footer, text=config.ui("Tạo bài đọc mới", "New passage"), style="Small.TButton",
-            command=lambda: self._load_test(True),
-        ).pack(side=tk.LEFT, padx=6)
-        ttk.Button(
-            footer, text=config.ui("Sổ từ", "Word list"), style="Small.TButton",
-            command=self._open_word_bank,
-        ).pack(side=tk.LEFT, padx=6)
+        ui_foundation.ctk_primary_button(
+            footer,
+            config.ui("Chấm bài", "Check answers"),
+            self._check_answers,
+            height=36,
+            width=120,
+        ).pack(side=tk.LEFT)
+        ui_foundation.ctk_secondary_button(
+            footer,
+            config.ui("Tạo bài đọc mới", "New passage"),
+            lambda: self._load_test(True),
+            height=36,
+            font_size=12,
+            corner_radius=10,
+        ).pack(side=tk.LEFT, padx=(8, 0))
+        ui_foundation.ctk_quiet_button(
+            footer,
+            config.ui("Sổ từ", "Word list"),
+            self._open_word_bank,
+            height=36,
+        ).pack(side=tk.LEFT, padx=(8, 0))
 
         if self.on_request_switch is not None:
-            ttk.Button(
-                footer, text=config.ui("Sang phần từ vựng", "Go to vocabulary"), style="Small.TButton",
-                command=self.on_request_switch,
-            ).pack(side=tk.LEFT, padx=6)
+            ui_foundation.ctk_quiet_button(
+                footer,
+                config.ui("Sang phần từ vựng", "Go to vocabulary"),
+                self.on_request_switch,
+                height=36,
+            ).pack(side=tk.LEFT, padx=(8, 0))
 
-        ttk.Button(
-            footer, text=config.ui("Thoát khẩn cấp", "Emergency exit"), style="Small.TButton",
-            command=self._emergency_exit,
+        ui_foundation.ctk_danger_button(
+            footer,
+            config.ui("Thoát khẩn cấp", "Emergency exit"),
+            self._emergency_exit,
+            height=36,
         ).pack(side=tk.RIGHT)
 
         need = f"{config.READING_PASS_RATIO * 100:.0f}%"
-        self.feedback_label = ttk.Label(
+        self.feedback_label = ui_foundation.ctk_label(
             parent,
-            text=config.ui(
+            config.ui(
                 f"Cần đúng ít nhất {need} số câu để qua phần này.",
                 f"You need at least {need} correct to pass.",
             ),
-            style="Muted.TLabel", wraplength=1100, justify="left",
+            size=12,
+            muted=True,
+            wraplength=1100,
+            justify="left",
         )
         self.feedback_label.pack(fill=tk.X, pady=(8, 0))
 
@@ -827,12 +965,12 @@ class ReadingApp:
 
                 if not given:
                     unanswered += 1
-                    mark.config(text="•", foreground=ui_common.COLOR_WARN)
+                    mark.configure(text="•", text_color=ui_common.COLOR_WARN)
                 elif given == expected:
                     correct += 1
-                    mark.config(text="✔", foreground=ui_common.COLOR_OK)
+                    mark.configure(text="✔", text_color=ui_foundation.COLOR_PRIMARY)
                 else:
-                    mark.config(text="✘", foreground=ui_common.COLOR_BAD)
+                    mark.configure(text="✘", text_color=ui_foundation.COLOR_ERROR_TEXT)
 
                 self._show_explanation(state, index, revealed=bool(given) and given != expected)
 
@@ -845,12 +983,12 @@ class ReadingApp:
         if passed:
             self.completed = True
             self.progress.mark_reading_done(correct, total)
-            self.feedback_label.config(
+            self.feedback_label.configure(
                 text=config.ui(
                     f"Đúng {correct}/{total} câu. Qua phần đọc!",
                     f"{correct}/{total} correct. Reading complete!",
                 ),
-                foreground=ui_common.COLOR_OK,
+                text_color=ui_foundation.COLOR_PRIMARY,
             )
             self.guard.show_info(
                 config.ui("Xong phần đọc", "Reading complete"),
@@ -871,7 +1009,7 @@ class ReadingApp:
             if unanswered else ""
         )
         need = f"{config.READING_PASS_RATIO * 100:.0f}%"
-        self.feedback_label.config(
+        self.feedback_label.configure(
             text=config.ui(
                 f"Đúng {correct}/{total} câu ({ratio * 100:.0f}%){missing}. "
                 f"Cần {need} để qua. "
@@ -880,7 +1018,7 @@ class ReadingApp:
                 f"You need {need}. "
                 "Wrong answers are marked ✘. Read the explanation and try again.",
             ),
-            foreground=ui_common.COLOR_BAD,
+            text_color=ui_foundation.COLOR_ERROR_TEXT,
         )
 
     def _show_explanation(self, state: dict, index: int, revealed: bool):

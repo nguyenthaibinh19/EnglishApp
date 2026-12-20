@@ -13,6 +13,7 @@ from tkinter import messagebox, ttk
 
 import config
 import ui_common
+import ui_foundation
 
 
 def preview_guest_vocabulary(language_code: str, data_root: str = None) -> dict:
@@ -65,24 +66,50 @@ class LegacyImportApp:
         self.window.title(
             config.APP_NAME + " — " + config.ui("Nhập dữ liệu khách", "Import guest data")
         )
-        ui_common.apply_theme(window)
-        self.root = ttk.Frame(window, padding=12)
-        self.root.pack(fill=tk.BOTH, expand=True)
-        self.preview = preview_guest_vocabulary(self.language_code)
-        ttk.Label(
+        ctk = ui_foundation.init_ctk()
+        ui_foundation.paint_root(window)
+        try:
+            self.window.geometry("600x540")
+            self.window.minsize(500, 440)
+            self.window.configure(bg=ui_foundation.COLOR_BG)
+        except tk.TclError:
+            pass
+        self.root = ui_foundation.ctk_shell(window, padx=20, pady=18)
+        ui_foundation.ctk_label(
             self.root,
-            text=config.ui(
+            config.ui("Nhập dữ liệu khách", "Import guest data"),
+            size=20,
+            weight="bold",
+        ).pack(anchor="w", pady=(0, 10))
+
+        scroll = ui_foundation.ctk_scrollable(self.root)
+        scroll.pack(fill=tk.BOTH, expand=True)
+
+        self.preview = preview_guest_vocabulary(self.language_code)
+
+        # Card 1: Guest vocabulary preview + consent
+        vocab_outer = ui_foundation.ctk_card(scroll, corner_radius=14)
+        vocab_outer.pack(fill=tk.X, pady=(0, 12), padx=(0, 6))
+        vocab_card = ctk.CTkFrame(vocab_outer, fg_color="transparent", corner_radius=0)
+        vocab_card.pack(fill=tk.X, padx=16, pady=14)
+        ui_foundation.ctk_label(
+            vocab_card, config.ui("Từ vựng khách", "Guest vocabulary"), size=14, weight="bold"
+        ).pack(anchor="w", pady=(0, 6))
+        ui_foundation.ctk_label(
+            vocab_card,
+            config.ui(
                 "Nhập từ vựng guest vào tài khoản đang đăng nhập. "
                 "Không tự động khi đăng nhập. File guest không bị ghi đè.",
                 "Import guest vocabulary into the signed-in account. "
                 "Never automatic on login. Guest files are not rewritten.",
             ),
-            wraplength=520,
-            style="Muted.TLabel",
+            size=12,
+            muted=True,
+            wraplength=490,
         ).pack(anchor="w", pady=(0, 8))
-        ttk.Label(
-            self.root,
-            text=config.ui(
+        ui_foundation.ctk_label(
+            vocab_card,
+            config.ui(
                 f"Ngôn ngữ: {self.preview['language_code']} · "
                 f"{self.preview['entry_count']} từ · "
                 f"{self.preview['attempt_line_count']} dòng lịch sử (xem trước).",
@@ -90,60 +117,80 @@ class LegacyImportApp:
                 f"{self.preview['entry_count']} words · "
                 f"{self.preview['attempt_line_count']} history lines (preview).",
             ),
-            wraplength=520,
-        ).pack(anchor="w", pady=(0, 8))
-        sample = ttk.Label(self.root, text="", style="Muted.TLabel", wraplength=520)
-        words = []
-        for entry in self.preview["entries"][:8]:
-            words.append(str(entry.get("word") or ""))
-        sample.config(
-            text=config.ui("Mẫu: ", "Sample: ") + (", ".join(w for w in words if w) or "—")
-        )
-        sample.pack(anchor="w", pady=(0, 8))
-        ttk.Checkbutton(
-            self.root,
-            text=config.ui(
-                "Tôi đồng ý nhập từ vựng guest vào tài khoản này (không phải tài khoản khác).",
-                "I consent to import guest vocabulary into this account (not another account).",
+            size=12,
+            weight="bold",
+            wraplength=490,
+        ).pack(anchor="w", pady=(0, 4))
+        words = [str(entry.get("word") or "") for entry in self.preview["entries"][:8]]
+        ui_foundation.ctk_label(
+            vocab_card,
+            config.ui("Mẫu: ", "Sample: ") + (", ".join(w for w in words if w) or "—"),
+            size=11,
+            muted=True,
+            wraplength=490,
+        ).pack(anchor="w", pady=(0, 10))
+        ui_foundation.ctk_checkbox(
+            vocab_card,
+            config.ui(
+                "Tôi đồng ý nhập từ vựng guest vào tài khoản này.",
+                "I consent to import guest vocabulary into this account.",
             ),
             variable=self.consent_var,
-        ).pack(anchor="w", pady=(0, 8))
-        ttk.Label(
-            self.root,
-            text=config.ui(
+        ).pack(anchor="w")
+
+        # Card 2: Attempt history separate consent
+        att_outer = ui_foundation.ctk_card(scroll, corner_radius=14)
+        att_outer.pack(fill=tk.X, pady=(0, 8), padx=(0, 6))
+        att_card = ctk.CTkFrame(att_outer, fg_color="transparent", corner_radius=0)
+        att_card.pack(fill=tk.X, padx=16, pady=14)
+        ui_foundation.ctk_label(
+            att_card, config.ui("Lịch sử trả lời", "Attempt history"), size=14, weight="bold"
+        ).pack(anchor="w", pady=(0, 6))
+        ui_foundation.ctk_label(
+            att_card,
+            config.ui(
                 "Đồng ý từ vựng không nhập lịch sử trả lời. Lịch sử cần một lần "
                 "đồng ý riêng cho đúng tài khoản và đúng file nguồn.",
                 "Vocabulary consent does not import attempt history. History needs "
                 "its own consent for this account and this source file.",
             ),
-            wraplength=520,
-            style="Muted.TLabel",
-        ).pack(anchor="w", pady=(0, 8))
+            size=12,
+            muted=True,
+            wraplength=490,
+        ).pack(anchor="w", pady=(0, 10))
         self.attempt_consent_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
-            self.root,
-            text=config.ui(
+        ui_foundation.ctk_checkbox(
+            att_card,
+            config.ui(
                 "Tôi đồng ý nhập lịch sử trả lời guest vào tài khoản đang đăng nhập.",
                 "I consent to import guest attempt history into the current account.",
             ),
             variable=self.attempt_consent_var,
-        ).pack(anchor="w", pady=(0, 8))
-        buttons = ttk.Frame(self.root)
-        buttons.pack(anchor="e", fill=tk.X)
-        ttk.Button(
+        ).pack(anchor="w")
+
+        buttons = ctk.CTkFrame(self.root, fg_color="transparent", corner_radius=0)
+        buttons.pack(fill=tk.X, pady=(12, 0))
+        ui_foundation.ctk_quiet_button(
             buttons,
-            text=config.ui("Hủy", "Cancel"),
-            command=self.window.destroy,
+            config.ui("Hủy", "Cancel"),
+            self.window.destroy,
+            height=36,
+            width=84,
         ).pack(side=tk.RIGHT)
-        ttk.Button(
+        ui_foundation.ctk_secondary_button(
             buttons,
-            text=config.ui("Nhập lịch sử", "Import attempt history"),
-            command=self._import_attempts,
+            config.ui("Nhập lịch sử", "Import attempt history"),
+            self._import_attempts,
+            height=36,
+            width=148,
+            corner_radius=10,
         ).pack(side=tk.RIGHT, padx=(0, 8))
-        ttk.Button(
+        ui_foundation.ctk_primary_button(
             buttons,
-            text=config.ui("Nhập từ vựng", "Import vocabulary"),
-            command=self._import,
+            config.ui("Nhập từ vựng", "Import vocabulary"),
+            self._import,
+            height=36,
+            width=138,
         ).pack(side=tk.RIGHT, padx=(0, 8))
 
     def invalidate(self, reason: str = ""):

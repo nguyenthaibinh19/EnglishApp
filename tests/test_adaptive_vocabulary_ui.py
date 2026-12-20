@@ -12,7 +12,9 @@ import ui_foundation
 import voice_prefs
 from adaptive_vocabulary import (
     INDEPENDENT_RECALL,
+    INTRODUCTION,
     MISSING_LETTERS,
+    MULTIPLE_CHOICE,
     AdaptiveSessionBridge,
     AdaptiveVocabularySession,
 )
@@ -116,6 +118,7 @@ def test_preview_leave_and_missing_voice_do_not_record(tmp_path, monkeypatch, tk
         language_code="nl",
         pool=pool(),
         rng=random.Random(4),
+        level_overrides={FIETS: INTRODUCTION},
     )
     study = build_study_session(_plan())
     bridge = AdaptiveSessionBridge(study, controller, locked=False)
@@ -191,7 +194,7 @@ def test_wrong_independent_answer_records_once_on_the_card(tmp_path, tk_root):
             provider=_SilentVoice(),
         )
         window.update()
-        assert config.ui("Tự nhớ", "Recall") in app.shell.exercise.kicker.cget("text")
+        assert config.ui("Gõ từ", "Type the word") in app.shell.exercise.kicker.cget("text")
         app.shell.exercise.entry.insert(0, "nope")
         app._check()
         window.update()
@@ -266,12 +269,13 @@ def test_empty_plan_does_not_show_successful_completion(tmp_path, tk_root):
     assert study.vocabulary_complete() is False
 
 
-def test_keyboard_walk_completes_once_without_early_writes(tmp_path, tk_root):
+def test_keyboard_walk_completes_once_with_authoritative_write(tmp_path, tk_root):
     controller = AdaptiveVocabularySession(
         [pool()[0]],
         language_code="nl",
         pool=pool(),
         rng=random.Random(4),
+        level_overrides={FIETS: MULTIPLE_CHOICE},
     )
     study = build_study_session(_plan())
     bridge = AdaptiveSessionBridge(study, controller, locked=False)
@@ -292,17 +296,8 @@ def test_keyboard_walk_completes_once_without_early_writes(tmp_path, tk_root):
             locked=False,
         )
         window.update()
-        seen = []
-
-        assert app.session.current_card().kind == "introduction"
-        seen.append("introduction")
-        app.shell.check_button.invoke()
-        window.update()
-        assert attempts.load_attempts() == []
-
         card = app.session.current_card()
         assert card.kind == "multiple_choice"
-        seen.append(card.kind)
         window.focus_force()
         window.event_generate(str(card.correct_index + 1))
         window.update()
@@ -321,48 +316,17 @@ def test_keyboard_walk_completes_once_without_early_writes(tmp_path, tk_root):
         assert app.session.counters.recognition_successes == before + 1
         chosen = app.shell.exercise.buttons[card.correct_index]
         assert chosen.cget("fg_color") == ui_foundation.COLOR_SOFT_GREEN
+        # Multiple choice completes the word without writing LearningAttempt or Progress.
         assert attempts.load_attempts() == []
         assert progress.data["words"] == {}
-        app.shell.continue_button.invoke()
-        window.update()
-
-        card = app.session.current_card()
-        assert card.kind == "missing_letters"
-        seen.append(card.kind)
-        guidance = app.shell.exercise.support.cget("text")
-        assert config.ui("Điền các chữ", "Fill in the missing") in guidance
-        _answer_whole_word(app, window)
-        assert attempts.load_attempts() == []
-        app.shell.continue_button.invoke()
-        window.update()
-
-        card = app.session.current_card()
-        assert card.kind == "guided_typing"
-        seen.append(card.kind)
-        _answer_whole_word(app, window)
-        assert attempts.load_attempts() == []
-        assert progress.data["words"] == {}
-        app.shell.continue_button.invoke()
-        window.update()
-
-        card = app.session.current_card()
-        assert card.kind == "independent_recall"
-        seen.append(card.kind)
-        assert app.shell.hear_button.winfo_ismapped() == 0
-        app._hear(0)
-        window.update()
-        assert voice.calls == []
-        _answer_whole_word(app, window)
-        assert "de fiets" in app.shell.feedback.cget("text")
-        assert len(attempts.load_attempts()) == 1
-        assert attempts.load_attempts()[0].correct is True
-        assert app._applied_writes == 1
+        assert app._applied_writes == 0
+        assert config.ui("Từ vựng 1/1", "Vocabulary 1/1") in app.shell.counter.cget("text")
         app._check()
-        assert app._applied_writes == 1
+        assert app._applied_writes == 0
         app.shell.continue_button.invoke()
         window.update()
         assert app._phase == "complete"
-        assert config.ui("Tự nhớ 1/1", "Recall 1/1") in app.shell.counter.cget("text")
+        assert config.ui("Từ vựng 1/1", "Vocabulary 1/1") in app.shell.counter.cget("text")
         assert app.shell.progress.get() == 1
         assert config.ui("Xong phần từ vựng", "vocabulary round is done") in app.shell.feedback.cget("text")
         assert config.ui("vẫn còn", "still waiting") in app.shell.feedback.cget("text")
@@ -370,13 +334,6 @@ def test_keyboard_walk_completes_once_without_early_writes(tmp_path, tk_root):
         app._close_complete()
     finally:
         _close_window(window)
-    assert seen == [
-        "introduction",
-        "multiple_choice",
-        "missing_letters",
-        "guided_typing",
-        "independent_recall",
-    ]
     assert finished == ["done"]
     assert bridge.completion_calls == 1
     assert study.vocabulary_complete() is True
@@ -385,7 +342,7 @@ def test_keyboard_walk_completes_once_without_early_writes(tmp_path, tk_root):
 
 
 def test_five_new_words_gui_callbacks_reach_five_of_five(tmp_path, tk_root):
-    """Owner bug regression: cooperative correct answers must advance 0/5 → 5/5 via IR."""
+    """Five new words finish in five varied exercises (1 per word)."""
     poort = "55555555-5555-4555-8555-555555555555"
     entries = [
         word(FIETS, "beginnen", "to begin", "Ik wil beginnen."),
@@ -416,6 +373,7 @@ def test_five_new_words_gui_callbacks_reach_five_of_five(tmp_path, tk_root):
     progress = Progress(str(tmp_path / "progress5.json"))
     attempts = AttemptHistory(str(tmp_path / "attempts5.jsonl"), language_code="nl")
     finished = []
+    seen_kinds = []
     window = tk.Toplevel(tk_root)
     try:
         app = AdaptiveVocabularyApp(
@@ -429,30 +387,27 @@ def test_five_new_words_gui_callbacks_reach_five_of_five(tmp_path, tk_root):
             locked=False,
         )
         window.update()
-        assert config.ui("Tự nhớ 0/5", "Recall 0/5") in app.shell.counter.cget("text")
-        assert config.ui("Làm quen", "Introduction") in app.shell.stage.cget("text")
-        assert config.ui("luyện có hỗ trợ", "assisted practice") in app.shell.stage.cget("text")
+        assert config.ui("Từ vựng 0/5", "Vocabulary 0/5") in app.shell.counter.cget("text")
+        assert config.ui("luyện có hỗ trợ", "assisted practice") not in app.shell.stage.cget("text")
 
-        for _ in range(30):
+        for _ in range(10):
             if app.session.finished or app._phase == "complete":
                 break
             card = app.session.current_card()
             assert card is not None
-            if card.kind == "introduction":
-                app.shell.check_button.invoke()
-                window.update()
-                continue
+            seen_kinds.append(card.kind)
+            before_writes = app._applied_writes
+            expected_delta = 1 if card.kind == "independent_recall" else 0
             if card.kind == "multiple_choice":
                 app.shell.exercise._select(card.correct_index)
                 window.update()
                 app.shell.check_button.invoke()
                 window.update()
                 assert app._phase == "feedback"
+                assert app._applied_writes == before_writes
                 app.shell.continue_button.invoke()
                 window.update()
                 continue
-            before_writes = app._applied_writes
-            was_independent = card.kind == "independent_recall"
             exercise = app.shell.exercise
             inputs = getattr(exercise, "inputs", None)
             if inputs:
@@ -476,18 +431,19 @@ def test_five_new_words_gui_callbacks_reach_five_of_five(tmp_path, tk_root):
                 app.shell.feedback.cget("text"),
                 exercise.answer_text(),
             )
-            if was_independent:
-                assert app._applied_writes == before_writes + 1
-            else:
-                assert app._applied_writes == before_writes
+            assert app._applied_writes == before_writes + expected_delta
             app.shell.continue_button.invoke()
             window.update()
 
+        ir_count = sum(1 for k in seen_kinds if k == "independent_recall")
+        assert len(seen_kinds) == 5
+        assert set(seen_kinds) == {"multiple_choice", "missing_letters", "independent_recall"}
         assert app._phase == "complete"
         assert app.session.counters.words_completed == 5
-        assert config.ui("Tự nhớ 5/5", "Recall 5/5") in app.shell.counter.cget("text")
-        assert len(attempts.load_attempts()) == 5
-        assert app._applied_writes == 5
+        assert config.ui("Từ vựng 5/5", "Vocabulary 5/5") in app.shell.counter.cget("text")
+        assert len(attempts.load_attempts()) == ir_count
+        assert app._applied_writes == ir_count
+        assert ir_count < 5
         app.shell.continue_button.invoke()
         app._close_complete()
     finally:
@@ -504,6 +460,7 @@ def test_stale_and_busy_voice_stay_on_the_current_card(tk_root):
         language_code="nl",
         pool=pool(),
         rng=random.Random(4),
+        level_overrides={FIETS: INTRODUCTION},
     )
     gate = threading.Event()
 
@@ -588,6 +545,7 @@ def test_playback_failure_is_not_a_missing_voice(tk_root):
         language_code="nl",
         pool=pool(),
         rng=random.Random(4),
+        level_overrides={FIETS: INTRODUCTION},
     )
     window = tk.Toplevel(tk_root)
     try:
@@ -708,7 +666,7 @@ def test_long_missing_letter_mask_wraps_inside_the_card(tk_root):
         _close_window(window)
 
 
-def test_preview_persists_practice_without_an_attempt_or_completion(tmp_path, tk_root):
+def test_preview_persists_practice_and_rotates_next_session(tmp_path, tk_root):
     from practice_store import PracticeStoreError, open_guest_store
 
     store = open_guest_store(str(tmp_path / "guest"), "nl")
@@ -717,6 +675,7 @@ def test_preview_persists_practice_without_an_attempt_or_completion(tmp_path, tk
         language_code="nl",
         pool=pool(),
         rng=random.Random(4),
+        level_overrides={FIETS: INTRODUCTION},
     )
     study = build_study_session(_plan())
     bridge = AdaptiveSessionBridge(study, controller, locked=False)
@@ -765,9 +724,12 @@ def test_preview_persists_practice_without_an_attempt_or_completion(tmp_path, tk
             language_code="nl",
             pool=pool(),
             rng=random.Random(4),
+            attempts=attempts.load_attempts(),
             practice_history=reopened.for_vocab(FIETS, "nl"),
+            exercise_history=reopened.exercise_history_for_vocab(FIETS, "nl"),
         )
-        assert again.current_card().kind != "introduction"
+        assert again.current_card().kind != "multiple_choice"
+        assert again.current_card().kind in ("missing_letters", "independent_recall")
     finally:
         reopened.close()
 
@@ -833,7 +795,13 @@ def test_preview_persists_practice_without_an_attempt_or_completion(tmp_path, tk
     try:
         app = AdaptiveVocabularyApp(
             broken_window,
-            AdaptiveVocabularySession([pool()[0]], language_code="nl", pool=pool(), rng=random.Random(4)),
+            AdaptiveVocabularySession(
+                [pool()[0]],
+                language_code="nl",
+                pool=pool(),
+                rng=random.Random(4),
+                level_overrides={FIETS: INTRODUCTION},
+            ),
             practice_store=_Broken(),
             provider=_SilentVoice(),
             locked=False,
@@ -846,3 +814,283 @@ def test_preview_persists_practice_without_an_attempt_or_completion(tmp_path, tk
         assert config.ui("chưa được lưu", "was not saved") in app.shell.exercise.voice_note.cget("text")
     finally:
         _close_window(broken_window)
+
+
+def test_free_review_window_refuses_bridge_and_writes_zero_srs(tmp_path, tk_root):
+    from adaptive_vocabulary import SESSION_PURPOSE_FREE_REVIEW
+
+    controller = AdaptiveVocabularySession(
+        [pool()[0]],
+        language_code="nl",
+        pool=pool(),
+        rng=random.Random(4),
+        level_overrides={FIETS: INDEPENDENT_RECALL},
+        session_purpose=SESSION_PURPOSE_FREE_REVIEW,
+    )
+    progress = Progress(str(tmp_path / "fr-progress.json"))
+    attempts = AttemptHistory(str(tmp_path / "fr-attempts.jsonl"), language_code="nl")
+    window = tk.Toplevel(tk_root)
+    try:
+        app = AdaptiveVocabularyApp(
+            window,
+            controller,
+            bridge=None,
+            progress=progress,
+            attempts=attempts,
+            provider=_SilentVoice(),
+            locked=False,
+        )
+        window.update()
+        app.shell.exercise.entry.insert(0, "de fiets")
+        app._check()
+        window.update()
+        assert app._applied_writes == 0
+        assert attempts.load_attempts() == []
+        assert progress.data["words"] == {}
+        app._continue()
+        window.update()
+        assert app._phase == "complete"
+        assert config.ui("không thay đổi lịch ôn SRS", "SRS schedule unchanged") in app.shell.feedback.cget("text")
+    finally:
+        _close_window(window)
+
+
+def test_locked_adaptive_enforces_screenguard_and_emergency_exit(monkeypatch, tmp_path, tk_root):
+    import ui_common
+    from adaptive_vocabulary import AdaptiveSessionBridge
+    from daily_study import DailyStudyPlan
+    from study_session import build_study_session
+
+    info_calls = []
+    confirm_answers = [False, True]
+
+    class _FakeLockingGuard:
+        def __init__(self, window, enabled=False, on_close_attempt=None, on_unlocked_close=None):
+            self.window = window
+            self.enabled = bool(enabled)
+            self.on_close_attempt = on_close_attempt
+            self.on_unlocked_close = on_unlocked_close
+
+        def locks_the_user(self):
+            return self.enabled
+
+        def allows_unlocked_leave(self):
+            return not self.enabled
+
+        def show_info(self, title, body):
+            info_calls.append((title, body))
+
+        def confirm_emergency_exit(self):
+            return confirm_answers.pop(0) if confirm_answers else True
+
+    monkeypatch.setattr(config, "LOCK_SCREEN", True)
+    monkeypatch.setattr(ui_common, "ScreenGuard", _FakeLockingGuard)
+
+    plan = DailyStudyPlan(
+        language_code="nl",
+        vocab_total=1,
+        due_review_count=0,
+        new_word_count=1,
+        future_review_count=0,
+        attention_word_count=0,
+        planned_vocab_count=1,
+        reading_enabled=False,
+        listening_enabled=False,
+    )
+
+    # 1. Incomplete locked session refuses close and requires emergency confirmation.
+    study1 = build_study_session(plan)
+    ctrl1 = AdaptiveVocabularySession(
+        [pool()[0]],
+        language_code="nl",
+        pool=pool(),
+        rng=random.Random(4),
+        level_overrides={FIETS: MULTIPLE_CHOICE},
+    )
+    bridge1 = AdaptiveSessionBridge(study1, ctrl1, locked=True)
+    emergencies = []
+    completions1 = []
+    w1 = tk.Toplevel(tk_root)
+    try:
+        app1 = AdaptiveVocabularyApp(
+            w1,
+            ctrl1,
+            bridge=bridge1,
+            on_completed=lambda: completions1.append("done"),
+            on_emergency=lambda: emergencies.append("exit"),
+            on_sentence_practice=lambda: None,
+            provider=_SilentVoice(),
+            locked=True,
+            required=True,
+        )
+        w1.update()
+        assert app1.guard.locks_the_user() is True
+        assert app1.shell.emergency_button.winfo_manager() == "pack"
+        assert app1.shell.leave_button.winfo_manager() == ""
+
+        # Premature close is refused while required & incomplete.
+        app1._on_close_attempt()
+        assert w1.winfo_exists()
+        assert len(info_calls) == 1
+        assert study1.vocabulary_complete() is False
+        assert completions1 == []
+
+        # Emergency exit declined -> stays open.
+        app1._emergency_exit()
+        assert w1.winfo_exists()
+        assert emergencies == []
+
+        # Emergency exit confirmed -> calls on_emergency, never marks complete.
+        app1._emergency_exit()
+        assert emergencies == ["exit"]
+        assert study1.vocabulary_complete() is False
+        assert completions1 == []
+    finally:
+        _close_window(w1)
+
+    # 2. Completing all planned words unlocks cleanly and suppresses optional sentence CTA.
+    study2 = build_study_session(plan)
+    ctrl2 = AdaptiveVocabularySession(
+        [pool()[0]],
+        language_code="nl",
+        pool=pool(),
+        rng=random.Random(4),
+        level_overrides={FIETS: MULTIPLE_CHOICE},
+    )
+    bridge2 = AdaptiveSessionBridge(study2, ctrl2, locked=True)
+    completions2 = []
+    w2 = tk.Toplevel(tk_root)
+    try:
+        app2 = AdaptiveVocabularyApp(
+            w2,
+            ctrl2,
+            bridge=bridge2,
+            on_completed=lambda: completions2.append("done"),
+            on_emergency=lambda: emergencies.append("unexpected"),
+            on_sentence_practice=lambda: None,
+            provider=_SilentVoice(),
+            locked=True,
+            required=True,
+        )
+        w2.update()
+        card = ctrl2.current_card()
+        app2.shell.exercise._select(card.correct_index)
+        app2._check()
+        app2._continue()
+        w2.update()
+        assert app2._phase == "complete"
+        assert app2._sentence_cta is None
+        app2._on_close_attempt()
+        assert completions2 == ["done"]
+        assert study2.vocabulary_complete() is True
+        assert not w2.winfo_exists()
+    finally:
+        _close_window(w2)
+
+
+def test_quiz_app_practice_and_manager_views_use_ctk(monkeypatch, tmp_path, tk_root):
+    import ai_teacher
+    import customtkinter as ctk
+    import ui_common
+    from progress import Progress
+    from quiz_app import VocabQuizApp
+    from vocab_store import VocabStore
+
+    vocab_path = tmp_path / "vocab.json"
+    store = VocabStore(str(vocab_path))
+    store.add("de fiets", "xe đạp")
+    store.add("het huis", "ngôi nhà")
+    progress = Progress(str(tmp_path / "progress.json"))
+
+    # Run async grading synchronously in test so _grade_sentence callback chain executes end-to-end.
+    monkeypatch.setattr(
+        ui_common,
+        "run_async",
+        lambda _w, work, on_ok, on_err: on_ok(work()),
+    )
+    graded_calls = []
+
+    def _fake_check_sentence(word, sentence, meaning):
+        graded_calls.append((word, sentence, meaning))
+        return {
+            "is_correct_usage": True,
+            "score": 0.95,
+            "feedback_vi": "Câu rất tự nhiên.",
+            "corrected_sentence": "",
+            "suggested_sentence": "Ik fiets elke dag.",
+        }
+
+    monkeypatch.setattr(ai_teacher, "check_sentence", _fake_check_sentence)
+
+    window = tk.Toplevel(tk_root)
+    try:
+        app = VocabQuizApp(
+            window,
+            store=store,
+            progress=progress,
+            locked=False,
+            allow_manage=True,
+            target=2,
+            language_code="nl",
+        )
+        window.update()
+
+        # Practice (sentence writing) view: empty validation + mocked AI grading + error path.
+        app._open_practice("free")
+        window.update()
+        assert isinstance(app.practice_view, ctk.CTkFrame)
+        assert isinstance(app.practice_input, ctk.CTkTextbox)
+        assert isinstance(app.practice_result, ctk.CTkTextbox)
+        assert isinstance(app.grade_button, ctk.CTkButton)
+
+        # Empty input shows warning and does not invoke AI.
+        app._grade_sentence()
+        assert graded_calls == []
+        assert app.practice_status.cget("text")
+
+        # Valid sentence runs mocked check_sentence and writes result into CTkTextbox.
+        app.practice_input.insert("1.0", "Ik ga met de fiets naar school.")
+        app._grade_sentence()
+        assert len(graded_calls) == 1
+        assert "Câu rất tự nhiên." in app.practice_result.get("1.0", "end")
+        assert str(app.grade_button.cget("state")) == "normal"
+
+        # Error handler re-enables grade button and shows error feedback safely.
+        app._on_sentence_error(RuntimeError("network down"))
+        assert str(app.grade_button.cget("state")) == "normal"
+        assert "network down" in app.practice_result.get("1.0", "end")
+        app._leave_practice()
+
+        # Vocabulary manager view: CTK widgets + synthetic add, select, update, delete.
+        app._open_manager()
+        window.update()
+        assert isinstance(app.manager_view, ctk.CTkFrame)
+        assert isinstance(app.search_entry, ctk.CTkEntry)
+        assert app.word_listbox.size() == 2
+
+        # Add a new word via form vars.
+        app.form_vars["word"].set("het boek")
+        app.form_vars["vi"].set("quyển sách")
+        app._add_word()
+        assert store.count() == 3
+        assert app.word_listbox.size() == 3
+
+        # Select and update the added word.
+        app.word_listbox.selection_clear(0, tk.END)
+        app.word_listbox.selection_set(2)
+        app._on_word_selected()
+        assert app.form_vars["word"].get() == "het boek"
+        app.form_vars["vi"].set("cuốn sách")
+        app._update_word()
+        assert store.get(2)["meaning"] == "cuốn sách"
+
+        # Delete the selected word with mocked yes confirmation.
+        monkeypatch.setattr(app.guard, "ask_yes_no", lambda _t, _m: True)
+        app.word_listbox.selection_clear(0, tk.END)
+        app.word_listbox.selection_set(2)
+        app._delete_word()
+        assert store.count() == 2
+        assert app.word_listbox.size() == 2
+        app._close_manager()
+    finally:
+        _close_window(window)

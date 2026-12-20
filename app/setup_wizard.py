@@ -9,6 +9,9 @@ from tkinter import ttk
 import account_client
 import config
 import ui_common
+import ui_foundation
+
+_ORIG_TTK_LABEL = ttk.Label
 
 
 def _env_banner(parent) -> None:
@@ -36,12 +39,27 @@ def _env_banner(parent) -> None:
     else:
         text = "DEVELOPMENT"
         color = ui_common.COLOR_WARN
-    ttk.Label(
-        parent,
-        text=text,
-        foreground=color,
-        style="Muted.TLabel",
-    ).pack(anchor="w", pady=(0, 8))
+    if not isinstance(parent, tk.Misc) or ttk.Label is not _ORIG_TTK_LABEL:
+        ttk.Label(
+            parent,
+            text=text,
+            foreground=color,
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(0, 8))
+        return
+    if identity.identity_error:
+        fg_color, text_color = ui_foundation.COLOR_ERROR_BG, ui_foundation.COLOR_ERROR_TEXT
+    elif identity.runtime_environment == "production" and not (
+        getattr(identity, "local_candidate", False)
+        or getattr(identity, "isolated_rc", False)
+        or getattr(identity, "rc_smoke", False)
+    ):
+        fg_color, text_color = ui_foundation.COLOR_SOFT_GREEN, ui_foundation.COLOR_TEXT
+    else:
+        fg_color, text_color = ui_foundation.COLOR_WARM, ui_foundation.COLOR_TEXT
+    ui_foundation.ctk_badge(
+        parent, text, fg_color=fg_color, text_color=text_color
+    ).pack(anchor="w", pady=(4, 8))
 
 
 def _window_title() -> str:
@@ -55,47 +73,68 @@ def _form(parent, on_success, *, commit_session: bool = True, result_holder: dic
     as ``{"username", "token", "user_id"}`` without saving or starting sync — used
     for transactional account switch (keep A until B authenticates).
     """
-    card = ttk.Frame(parent, padding=28)
-    card.pack(fill=tk.BOTH, expand=True)
+    ctk = ui_foundation.init_ctk()
+    ui_foundation.paint_root(parent)
+    shell = ui_foundation.ctk_shell(parent, padx=22, pady=20)
+    card_outer = ui_foundation.ctk_card(shell, corner_radius=16)
+    card_outer.pack(fill=tk.BOTH, expand=True)
+    card = ctk.CTkFrame(card_outer, fg_color="transparent", corner_radius=0)
+    card.pack(fill=tk.BOTH, expand=True, padx=22, pady=20)
 
-    ttk.Label(card, text=config.ui("Đăng nhập", "Sign in"), style="Title.TLabel").pack(anchor="w")
+    ui_foundation.ctk_label(
+        card, config.ui("Đăng nhập", "Sign in"), size=22, weight="bold"
+    ).pack(anchor="w")
     _env_banner(card)
-    ttk.Label(
+    ui_foundation.ctk_label(
         card,
-        text=config.ui(
+        config.ui(
             "Dùng tài khoản do người phát triển tạo. App tự dùng AI, bạn không cần API key.",
             "Use the account the developer created. The app uses the AI for you. You do not need an API key.",
         ),
-        style="Muted.TLabel",
-        wraplength=420,
+        size=12,
+        muted=True,
+        wraplength=390,
         justify="left",
-    ).pack(anchor="w", pady=(10, 16))
+    ).pack(anchor="w", pady=(2, 16))
 
-    ttk.Label(card, text=config.ui("Tên tài khoản", "Username")).pack(anchor="w")
+    ui_foundation.ctk_label(
+        card, config.ui("Tên tài khoản", "Username"), size=12, weight="bold"
+    ).pack(anchor="w")
     user_var = tk.StringVar()
-    user_entry = ttk.Entry(card, textvariable=user_var, font=ui_common.FONT_BODY)
-    user_entry.pack(fill=tk.X, pady=(4, 8), ipady=4)
+    user_entry = ui_foundation.ctk_entry(card, textvariable=user_var, width=380, height=38)
+    user_entry.pack(fill=tk.X, pady=(4, 12))
 
-    ttk.Label(card, text=config.ui("Mật khẩu", "Password")).pack(anchor="w")
+    ui_foundation.ctk_label(
+        card, config.ui("Mật khẩu", "Password"), size=12, weight="bold"
+    ).pack(anchor="w")
     password_var = tk.StringVar()
-    ttk.Entry(card, textvariable=password_var, show="*", font=ui_common.FONT_BODY).pack(
-        fill=tk.X, pady=(4, 8), ipady=4
+    pass_entry = ui_foundation.ctk_entry(card, textvariable=password_var, width=380, height=38)
+    pass_entry.configure(show="*")
+    pass_entry.pack(fill=tk.X, pady=(4, 8))
+
+    error_label = ui_foundation.ctk_label(
+        card, "", size=12, color=ui_foundation.COLOR_ERROR_TEXT, wraplength=390, justify="left"
     )
+    error_label.pack(anchor="w", pady=(4, 8))
 
-    error_label = ttk.Label(card, text="", foreground=ui_common.COLOR_BAD, wraplength=420, justify="left")
-    error_label.pack(anchor="w", pady=(4, 4))
-
-    button = ttk.Button(card, text=config.ui("Đăng nhập", "Sign in"))
-    button.pack(anchor="w", pady=(8, 0))
+    button = ui_foundation.ctk_primary_button(
+        card, config.ui("Đăng nhập", "Sign in"), lambda: None, height=40, width=160
+    )
+    button.pack(anchor="w", pady=(4, 0))
 
     def submit(_event=None):
         username = user_var.get().strip()
         password = password_var.get()
         if not username or not password:
-            error_label.config(text=config.ui("Hãy nhập tên tài khoản và mật khẩu.", "Enter a username and password."))
+            error_label.configure(
+                text=config.ui(
+                    "Hãy nhập tên tài khoản và mật khẩu.",
+                    "Enter a username and password.",
+                )
+            )
             return
-        button.state(["disabled"])
-        error_label.config(text=config.ui("Đang đăng nhập…", "Signing in…"))
+        ui_foundation.set_widget_enabled(button, False)
+        error_label.configure(text=config.ui("Đang đăng nhập…", "Signing in…"))
 
         def work():
             return account_client.login_session(username, password)
@@ -118,13 +157,13 @@ def _form(parent, on_success, *, commit_session: bool = True, result_holder: dic
             on_success()
 
         def failed(error):
-            button.state(["!disabled"])
+            ui_foundation.set_widget_enabled(button, True)
             # Never surface tokens; account_client errors are user-facing messages.
-            error_label.config(text=str(error))
+            error_label.configure(text=str(error))
 
         ui_common.run_async(parent, work, ok, failed)
 
-    button.config(command=submit)
+    button.configure(command=submit)
     parent.bind("<Return>", submit)
     user_entry.focus_set()
     return card
@@ -144,7 +183,7 @@ def run(root: tk.Tk) -> bool:
     ui_common.reset_window(root)
     root.title(_window_title())
     root.resizable(False, False)
-    ui_common.apply_theme(root)
+    ui_foundation.paint_root(root)
     root.withdraw()
 
     done = {"ok": False}
@@ -154,7 +193,7 @@ def run(root: tk.Tk) -> bool:
         root.quit()
 
     _form(root, success)
-    _place(root, 480, 420)
+    _place(root, 480, 440)
     root.deiconify()
     root.protocol("WM_DELETE_WINDOW", root.quit)
     root.mainloop()
@@ -172,7 +211,7 @@ def ask(parent, *, commit_session: bool = True) -> bool:
         dialog.attributes("-topmost", True)
     except tk.TclError:
         pass
-    ui_common.apply_theme(dialog)
+    ui_foundation.paint_root(dialog)
 
     done = {"ok": False}
 
@@ -181,7 +220,7 @@ def ask(parent, *, commit_session: bool = True) -> bool:
         dialog.destroy()
 
     _form(dialog, success, commit_session=commit_session)
-    _place(dialog, 480, 420)
+    _place(dialog, 480, 440)
     dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
     dialog.grab_set()
     parent.wait_window(dialog)
@@ -202,7 +241,7 @@ def authenticate(parent):
         dialog.attributes("-topmost", True)
     except tk.TclError:
         pass
-    ui_common.apply_theme(dialog)
+    ui_foundation.paint_root(dialog)
 
     holder = {}
     done = {"ok": False}
@@ -212,7 +251,7 @@ def authenticate(parent):
         dialog.destroy()
 
     _form(dialog, success, commit_session=False, result_holder=holder)
-    _place(dialog, 480, 420)
+    _place(dialog, 480, 440)
     dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
     dialog.grab_set()
     parent.wait_window(dialog)

@@ -136,8 +136,12 @@ class VocabQuizApp:
     # ============================================================
 
     def _build_ui(self):
-        self.container = ttk.Frame(self.window, padding=12)
-        self.container.pack(fill=tk.BOTH, expand=True)
+        ctk = ui_foundation.init_ctk()
+        ui_foundation.paint_root(self.window)
+        self.container = ctk.CTkFrame(
+            self.window, fg_color=ui_foundation.COLOR_BG, corner_radius=0
+        )
+        self.container.pack(fill=tk.BOTH, expand=True, padx=12, pady=12)
 
         if self.manage_only:
             self.quiz_view = None
@@ -153,7 +157,7 @@ class VocabQuizApp:
         # Ô nhập bị khóa lúc đang hiện đáp án, nên Enter phải bắt ở cấp cửa sổ.
         self.window.bind("<Return>", self._on_window_return)
 
-    def _show(self, view: ttk.Frame):
+    def _show(self, view):
         for other in (self.quiz_view, self.practice_view, self.manager_view):
             if other is not None and other is not view:
                 other.pack_forget()
@@ -161,8 +165,11 @@ class VocabQuizApp:
 
     # ---------- Khung làm bài ----------
 
-    def _build_quiz_view(self) -> ttk.Frame:
-        view = ttk.Frame(self.container)
+    def _build_quiz_view(self):
+        ctk = ui_foundation.init_ctk()
+        view = ctk.CTkFrame(
+            self.container, fg_color=ui_foundation.COLOR_BG, corner_radius=0
+        )
         language = config.language_name(self.language_code or config.active_code())
         self.shell = StudyCardShell(
             view,
@@ -433,13 +440,13 @@ class VocabQuizApp:
             self.practice_view = self._build_practice_view()
 
         word = strip_tags(entry_word(entry))
-        self.practice_word_label.config(text=word)
-        self.practice_meaning_label.config(text=self._learner_meaning(entry))
+        self.practice_word_label.configure(text=word)
+        self.practice_meaning_label.configure(text=self._learner_meaning(entry))
         self.practice_input.delete("1.0", "end")
         ui_common.set_text(self.practice_result, "")
-        self.practice_status.config(text="", foreground=ui_common.COLOR_MUTED)
-        self.grade_button.state(["!disabled"])
-        self.back_button.config(
+        self.practice_status.configure(text="", text_color=ui_foundation.COLOR_MUTED)
+        self.grade_button.configure(state="normal")
+        self.back_button.configure(
             text=config.ui("Bỏ qua, học câu khác", "Skip, next word")
             if mode == "forced"
             else config.ui("Quay lại làm bài", "Back to the quiz")
@@ -448,63 +455,106 @@ class VocabQuizApp:
         self._show(self.practice_view)
         self.practice_input.focus_set()
 
-    def _build_practice_view(self) -> ttk.Frame:
-        view = ttk.Frame(self.container)
+    def _build_practice_view(self):
+        ctk = ui_foundation.init_ctk()
+        view = ctk.CTkFrame(
+            self.container, fg_color=ui_foundation.COLOR_BG, corner_radius=0
+        )
 
-        ttk.Label(
-            view, text=config.ui("Đặt câu với từ này", "Write a sentence with this word"),
-            style="Title.TLabel",
-        ).pack(anchor="w")
+        ui_foundation.ctk_label(
+            view,
+            config.ui("Đặt câu với từ này", "Write a sentence with this word"),
+            size=20,
+            weight="bold",
+        ).pack(anchor="w", pady=(0, 8))
 
-        self.practice_word_label = ttk.Label(view, text="", font=ui_common.FONT_QUESTION)
-        self.practice_word_label.pack(pady=(16, 2))
-        self.practice_meaning_label = ttk.Label(view, text="", style="Muted.TLabel")
+        word_card = ui_foundation.ctk_card(view, corner_radius=16)
+        word_card.pack(fill=tk.X, pady=(0, 12))
+        word_inner = ctk.CTkFrame(word_card, fg_color="transparent", corner_radius=0)
+        word_inner.pack(fill=tk.X, padx=20, pady=16)
+
+        self.practice_word_label = ui_foundation.ctk_label(
+            word_inner, "", size=26, weight="bold"
+        )
+        self.practice_word_label.pack(pady=(0, 4))
+        self.practice_meaning_label = ui_foundation.ctk_label(
+            word_inner, "", size=14, muted=True
+        )
         self.practice_meaning_label.pack()
 
-        ttk.Label(
+        ui_foundation.ctk_label(
             view,
-            text=config.ui(
+            config.ui(
                 f"Viết một câu {config.current_language()['name_vi']} dùng từ trên. "
                 f"AI sẽ sửa ngữ pháp và giải thích bằng {config.native_label()}.",
                 f"Write a {config.language_name(config.active_code())} sentence using the word above. "
                 f"The AI will correct the grammar and explain in {config.native_label()}.",
             ),
-            style="H2.TLabel",
-        ).pack(pady=(20, 6))
+            size=13,
+            muted=True,
+            wraplength=760,
+        ).pack(anchor="w", pady=(0, 8))
 
-        self.practice_input = tk.Text(view, height=4, font=ui_common.FONT_BODY, wrap="word")
-        self.practice_input.pack(fill=tk.X, padx=60)
-        self.practice_input.bind("<Control-Return>", lambda _e: self._grade_sentence())
-
-        self.practice_status = ttk.Label(view, text="", style="Muted.TLabel")
-        self.practice_status.pack(pady=6)
-
-        result_frame = ttk.Frame(view)
-        result_frame.pack(fill=tk.BOTH, expand=True, padx=60, pady=(0, 10))
-        self.practice_result = ui_common.make_text(
-            result_frame, height=10, font=ui_common.FONT_BODY, state="disabled"
+        self.practice_input = ctk.CTkTextbox(
+            view,
+            height=100,
+            corner_radius=12,
+            border_width=1,
+            border_color=ui_foundation.COLOR_BORDER,
+            fg_color=ui_foundation.COLOR_CARD,
+            text_color=ui_foundation.COLOR_TEXT,
+            font=ui_foundation.ctk_font(14),
+            wrap="word",
+        )
+        self.practice_input.pack(fill=tk.X, pady=(0, 6))
+        getattr(self.practice_input, "_textbox", self.practice_input).bind(
+            "<Control-Return>", lambda _e: self._grade_sentence()
         )
 
-        buttons = ttk.Frame(view)
+        self.practice_status = ui_foundation.ctk_label(view, "", size=13, muted=True)
+        self.practice_status.pack(anchor="w", pady=(2, 6))
+
+        self.practice_result = ctk.CTkTextbox(
+            view,
+            height=190,
+            corner_radius=12,
+            border_width=1,
+            border_color=ui_foundation.COLOR_BORDER,
+            fg_color=ui_foundation.COLOR_CARD,
+            text_color=ui_foundation.COLOR_TEXT,
+            font=ui_foundation.ctk_font(13),
+            wrap="word",
+            state="disabled",
+        )
+        self.practice_result.pack(fill=tk.BOTH, expand=True, pady=(0, 12))
+
+        buttons = ctk.CTkFrame(view, fg_color="transparent", corner_radius=0)
         buttons.pack(fill=tk.X)
-        self.grade_button = ttk.Button(
-            buttons, text=config.ui("Chấm câu (Ctrl+Enter)", "Grade sentence (Ctrl+Enter)"),
-            command=self._grade_sentence,
+        self.grade_button = ui_foundation.ctk_primary_button(
+            buttons,
+            config.ui("Chấm câu (Ctrl+Enter)", "Grade sentence (Ctrl+Enter)"),
+            self._grade_sentence,
+            height=38,
+            font_size=13,
         )
         self.grade_button.pack(side=tk.LEFT)
-        self.back_button = ttk.Button(
-            buttons, text=config.ui("Quay lại làm bài", "Back to the quiz"), command=self._leave_practice
+        self.back_button = ui_foundation.ctk_quiet_button(
+            buttons,
+            config.ui("Quay lại làm bài", "Back to the quiz"),
+            self._leave_practice,
+            height=38,
+            font_size=13,
         )
-        self.back_button.pack(side=tk.LEFT, padx=8)
+        self.back_button.pack(side=tk.LEFT, padx=(10, 0))
 
         return view
 
     def _grade_sentence(self):
         sentence = self.practice_input.get("1.0", "end").strip()
         if not sentence:
-            self.practice_status.config(
+            self.practice_status.configure(
                 text=config.ui("Bạn chưa viết câu nào.", "Write a sentence first."),
-                foreground=ui_common.COLOR_WARN,
+                text_color=ui_common.COLOR_WARN,
             )
             return
 
@@ -512,10 +562,10 @@ class VocabQuizApp:
         word = strip_tags(entry_word(entry))
         meaning = self._learner_meaning(entry)
 
-        self.grade_button.state(["disabled"])
-        self.practice_status.config(
+        self.grade_button.configure(state="disabled")
+        self.practice_status.configure(
             text=config.ui("Đang gửi cho AI chấm…", "Sending to the AI…"),
-            foreground=ui_common.COLOR_MUTED,
+            text_color=ui_foundation.COLOR_MUTED,
         )
 
         ui_common.run_async(
@@ -526,14 +576,14 @@ class VocabQuizApp:
         )
 
     def _on_sentence_graded(self, result: dict):
-        self.grade_button.state(["!disabled"])
+        self.grade_button.configure(state="normal")
         ok = result["is_correct_usage"]
-        self.practice_status.config(
+        self.practice_status.configure(
             text=config.ui(
                 f"{'Đúng rồi!' if ok else 'Cần sửa thêm.'} Điểm: {result['score']:.2f}",
                 f"{'Correct!' if ok else 'Needs a fix.'} Score: {result['score']:.2f}",
             ),
-            foreground=ui_common.COLOR_OK if ok else ui_common.COLOR_WARN,
+            text_color=ui_common.COLOR_OK if ok else ui_common.COLOR_WARN,
         )
 
         lines = [result["feedback_vi"]]
@@ -550,17 +600,17 @@ class VocabQuizApp:
         ui_common.set_text(self.practice_result, "\n".join(lines).strip())
 
         if ok and self.practice_mode == "forced":
-            self.practice_status.config(
+            self.practice_status.configure(
                 text=config.ui(
                     "Đúng rồi! Quay lại bài trong giây lát…",
                     "Correct! Back to the quiz in a moment…",
                 ),
-                foreground=ui_common.COLOR_OK,
+                text_color=ui_common.COLOR_OK,
             )
             self.window.after(2000, self._leave_practice)
 
     def _on_sentence_error(self, error: Exception):
-        self.grade_button.state(["!disabled"])
+        self.grade_button.configure(state="normal")
         if isinstance(error, account_client.SessionExpired):
             self.guard.pause_enforcement()
             try:
@@ -571,9 +621,9 @@ class VocabQuizApp:
             if signed_in:
                 self._grade_sentence()
                 return
-        self.practice_status.config(
+        self.practice_status.configure(
             text=config.ui("Không chấm được câu.", "Couldn't grade the sentence."),
-            foreground=ui_common.COLOR_BAD,
+            text_color=ui_common.COLOR_BAD,
         )
         ui_common.set_text(
             self.practice_result,
@@ -601,36 +651,50 @@ class VocabQuizApp:
         self._show(self.manager_view)
         self.search_entry.focus_set()
 
-    def _build_manager_view(self) -> ttk.Frame:
-        view = ttk.Frame(self.container)
+    def _build_manager_view(self):
+        ctk = ui_foundation.init_ctk()
+        view = ctk.CTkFrame(
+            self.container, fg_color=ui_foundation.COLOR_BG, corner_radius=0
+        )
 
-        header = ttk.Frame(view)
-        header.pack(fill=tk.X)
-        ttk.Label(
-            header, text=config.ui("Quản lý từ vựng", "Manage vocabulary"), style="Title.TLabel"
+        header = ctk.CTkFrame(view, fg_color="transparent", corner_radius=0)
+        header.pack(fill=tk.X, pady=(0, 8))
+        ui_foundation.ctk_label(
+            header,
+            config.ui("Quản lý từ vựng", "Manage vocabulary"),
+            size=20,
+            weight="bold",
         ).pack(side=tk.LEFT)
-        self.manager_count_label = ttk.Label(header, text="", style="Muted.TLabel")
+        self.manager_count_label = ui_foundation.ctk_label(
+            header, "", size=13, muted=True
+        )
         self.manager_count_label.pack(side=tk.RIGHT)
 
-        body = ttk.Frame(view)
-        body.pack(fill=tk.BOTH, expand=True, pady=12)
+        body = ctk.CTkFrame(view, fg_color="transparent", corner_radius=0)
+        body.pack(fill=tk.BOTH, expand=True, pady=(4, 12))
 
         # ----- Danh sách bên trái -----
-        left = ttk.Frame(body)
+        left = ctk.CTkFrame(body, fg_color="transparent", corner_radius=0)
         left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        search_row = ttk.Frame(left)
-        search_row.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(search_row, text=config.ui("Tìm:", "Search:")).pack(side=tk.LEFT)
+        search_row = ctk.CTkFrame(left, fg_color="transparent", corner_radius=0)
+        search_row.pack(fill=tk.X, pady=(0, 8))
+        ui_foundation.ctk_label(
+            search_row, config.ui("Tìm:", "Search:"), size=13, muted=True
+        ).pack(side=tk.LEFT, padx=(0, 6))
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *_: self._refresh_word_list())
-        self.search_entry = ttk.Entry(search_row, textvariable=self.search_var, font=ui_common.FONT_BODY)
-        self.search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
+        self.search_entry = ui_foundation.ctk_entry(
+            search_row, textvariable=self.search_var, width=220, height=34
+        )
+        self.search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.search_entry.bind("<Return>", self._on_manager_search_enter)
         self.search_entry.bind("<KP_Enter>", self._on_manager_search_enter)
 
-        list_frame = ttk.Frame(left)
-        list_frame.pack(fill=tk.BOTH, expand=True)
+        list_card = ui_foundation.ctk_card(left, corner_radius=12)
+        list_card.pack(fill=tk.BOTH, expand=True)
+        list_frame = tk.Frame(list_card, bg=ui_foundation.COLOR_CARD)
+        list_frame.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
         # Keep Listbox selection when Entry fields take the PRIMARY selection
         # (e.g. Ctrl+A in Meaning); otherwise Update/Enter think nothing is selected.
         self.word_listbox = tk.Listbox(
@@ -638,6 +702,13 @@ class VocabQuizApp:
             font=ui_common.FONT_BODY,
             activestyle="none",
             exportselection=False,
+            bg=ui_foundation.COLOR_CARD,
+            fg=ui_foundation.COLOR_TEXT,
+            selectbackground=ui_foundation.COLOR_SOFT_GREEN,
+            selectforeground=ui_foundation.COLOR_TEXT,
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
         )
         scrollbar = ttk.Scrollbar(list_frame, orient="vertical", command=self.word_listbox.yview)
         self.word_listbox.config(yscrollcommand=scrollbar.set)
@@ -648,8 +719,10 @@ class VocabQuizApp:
         self.word_listbox.bind("<KP_Enter>", self._on_manager_enter)
 
         # ----- Biểu mẫu bên phải -----
-        right = ttk.Frame(body, padding=(20, 0, 0, 0))
-        right.pack(side=tk.RIGHT, fill=tk.Y)
+        right_card = ui_foundation.ctk_card(body, corner_radius=14)
+        right_card.pack(side=tk.RIGHT, fill=tk.Y, padx=(16, 0))
+        right = ctk.CTkFrame(right_card, fg_color="transparent", corner_radius=0)
+        right.pack(fill=tk.BOTH, expand=True, padx=16, pady=14)
 
         self.form_vars = {}
         self.form_entries = {}
@@ -661,29 +734,41 @@ class VocabQuizApp:
             ("example", config.ui("Câu ví dụ:", "Example sentence:"), config.ui("không bắt buộc", "optional")),
         ]
         for row, (key, label, hint) in enumerate(fields):
-            ttk.Label(right, text=label).grid(row=row * 2, column=0, sticky="w", pady=(8, 0))
+            ui_foundation.ctk_label(right, label, size=12, weight="bold").grid(
+                row=row * 2, column=0, sticky="w", pady=(8, 2)
+            )
             var = tk.StringVar()
             self.form_vars[key] = var
-            entry = ttk.Entry(right, textvariable=var, font=ui_common.FONT_BODY, width=34)
+            entry = ui_foundation.ctk_entry(
+                right, textvariable=var, placeholder_text=hint, width=260, height=34
+            )
             entry.grid(row=row * 2 + 1, column=0, sticky="ew")
             entry.bind("<Return>", self._on_manager_enter)
             entry.bind("<KP_Enter>", self._on_manager_enter)
             self.form_entries[key] = entry
-            ttk.Label(right, text=hint, style="Muted.TLabel").grid(row=row * 2 + 1, column=1, padx=6)
 
-        button_row = ttk.Frame(right)
-        button_row.grid(row=len(fields) * 2, column=0, columnspan=2, sticky="ew", pady=16)
-        ttk.Button(button_row, text=config.ui("Thêm mới", "Add"), command=self._add_word).pack(side=tk.LEFT)
-        ttk.Button(button_row, text=config.ui("Cập nhật", "Update"), command=self._update_word).pack(side=tk.LEFT, padx=6)
-        delete_btn = ttk.Button(button_row, text=config.ui("Xóa", "Delete"), command=self._delete_word)
+        button_row = ctk.CTkFrame(right, fg_color="transparent", corner_radius=0)
+        button_row.grid(row=len(fields) * 2, column=0, sticky="ew", pady=(16, 10))
+        ui_foundation.ctk_primary_button(
+            button_row, config.ui("Thêm mới", "Add"), self._add_word,
+            height=34, font_size=12, width=88,
+        ).pack(side=tk.LEFT)
+        ui_foundation.ctk_secondary_button(
+            button_row, config.ui("Cập nhật", "Update"), self._update_word,
+            height=34, font_size=12, width=88,
+        ).pack(side=tk.LEFT, padx=6)
+        delete_btn = ui_foundation.ctk_danger_button(
+            button_row, config.ui("Xóa", "Delete"), self._delete_word,
+            height=34, font_size=12, width=64,
+        )
         delete_btn.pack(side=tk.LEFT)
         # Enter khi nút Xóa đang focus vẫn là lưu, không phải xóa.
         delete_btn.bind("<Return>", self._on_manager_enter)
         delete_btn.bind("<KP_Enter>", self._on_manager_enter)
 
-        ttk.Label(
+        ui_foundation.ctk_label(
             right,
-            text=config.ui(
+            config.ui(
                 "Enter để thêm từ mới, hoặc cập nhật từ đang chọn.\n"
                 "Xóa từ phải bấm nút Xóa.\n"
                 "Mẹo: viết danh từ kèm mạo từ nếu ngôn ngữ đó có.",
@@ -691,14 +776,17 @@ class VocabQuizApp:
                 "Deleting requires the Delete button.\n"
                 "Tip: include the article when the language uses one.",
             ),
-            style="Muted.TLabel",
-            justify="left",
-        ).grid(row=len(fields) * 2 + 1, column=0, columnspan=2, sticky="w")
+            size=12,
+            muted=True,
+            wraplength=260,
+        ).grid(row=len(fields) * 2 + 1, column=0, sticky="w")
 
-        ttk.Button(
+        ui_foundation.ctk_quiet_button(
             view,
-            text=config.ui("Đóng", "Close") if self.manage_only else config.ui("Quay lại làm bài", "Back to the quiz"),
-            command=self._close_manager,
+            config.ui("Đóng", "Close") if self.manage_only else config.ui("Quay lại làm bài", "Back to the quiz"),
+            self._close_manager,
+            height=36,
+            font_size=13,
         ).pack(anchor="w")
         return view
 
@@ -733,7 +821,7 @@ class VocabQuizApp:
             self._filtered_indices.append(index)
             self.word_listbox.insert(tk.END, label)
 
-        self.manager_count_label.config(
+        self.manager_count_label.configure(
             text=config.ui(
                 f"Hiển thị {len(self._filtered_indices)}/{self.store.count()} từ",
                 f"Showing {len(self._filtered_indices)}/{self.store.count()}",

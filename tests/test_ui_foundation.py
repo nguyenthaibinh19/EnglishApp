@@ -124,6 +124,47 @@ def test_environment_badge_hides_production_and_marks_the_others():
     assert ui_foundation.environment_badge(rc) == "RC TEST"
 
 
+def test_ctk_option_menu_cleanup_removes_only_destroyed_dropdown_callbacks(tk_root):
+    from customtkinter.windows.widgets.scaling.scaling_tracker import ScalingTracker
+
+    win_live = tk.Toplevel(tk_root)
+    win_live.withdraw()
+    var_live = tk.StringVar(value="a")
+    live_menu = ui_foundation.ctk_option_menu(win_live, variable=var_live, values=("a", "b"))
+    live_menu.pack()
+    live_dropdown = live_menu._dropdown_menu
+    live_cb = live_dropdown._set_scaling
+
+    for _ in range(3):
+        win_temp = tk.Toplevel(tk_root)
+        win_temp.withdraw()
+        var_temp = tk.StringVar(value="x")
+        temp_menu = ui_foundation.ctk_option_menu(win_temp, variable=var_temp, values=("x", "y"))
+        temp_menu.pack()
+        temp_dropdown = temp_menu._dropdown_menu
+        temp_cb = temp_dropdown._set_scaling
+        tk_root.update()
+        win_temp.destroy()
+        tk_root.update()
+        remaining = [
+            cb
+            for cbs in ScalingTracker.window_widgets_dict.values()
+            for cb in cbs
+        ]
+        assert not any(
+            cb == temp_cb and getattr(cb, "__self__", None) is temp_dropdown
+            for cb in remaining
+        )
+        assert any(
+            cb == live_cb and getattr(cb, "__self__", None) is live_dropdown
+            for cb in remaining
+        )
+
+    # Scaling update must succeed with zero TclError after temp windows are destroyed.
+    ScalingTracker.update_scaling_callbacks_all()
+    win_live.destroy()
+
+
 def test_sync_status_kinds_cover_required_states():
     assert ui_foundation.sync_status_kind("Offline") == "offline"
     assert ui_foundation.sync_status_kind("Pending") == "pending"
