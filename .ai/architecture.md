@@ -46,7 +46,7 @@ Do not conflate “due now” with “requeued later in this session”. See [AD
 - Not a `LearningAttempt`, not an SRS review, and not a Cloud Sync progress event.
 - Guest and account files stay separate. The file is not `account_study.db`.
 - Observable error classes are `near_match` and `incorrect_answer`. Practice older than the latest independent attempt does not override that attempt.
-- Phase 19.4C opens the correct practice file from the live StudyBundle identity for unlocked development sessions only. Frozen installs do not write practice rows from Home.
+- Persistence is authorized by `learning_persistence_policy` after runtime-mode, account, language, and exact data-root checks. See Environment identity, persistence, and Phase 20.3B activation. Phase 19.4C development-only Home writes are historical; proposed v1.6.0 merged source also opens authorized practice files for genuine production and production-connected RC. Public v1.5.0 does not contain this store.
 
 ## MistakeBook
 
@@ -115,24 +115,35 @@ ListeningSession → WindowsSpeechProvider
 - No Progress / SRS / AttemptHistory writes from Listening.
 - Playback goes through one shared slot in `speech_player`. Listening, Voice Settings, Vocabulary Library, Word Detail, and Study Feedback use that slot. A saved voice is device-local and is not an account preference. Discovery and synthesis stay off the Tk thread. A missing same-language voice uses the unavailable path. There is no wrong-language voice and no cloud speech fallback.
 
-## Sentence practice (development)
+## Sentence practice
 
-- Progressive sentence exercises are a **separate skill** from vocabulary recall. Phase 19.5A/B are merged unreleased source. App-domain structured feedback and local SentenceSkillRecord persistence — still no `LearningAttempt`, Progress, SRS, Mistake Book, PracticeRecord v1, or sync outbox writes from sentence practice. Adaptive starts use an explicit session plan; skipped levels are not claimed as demonstrated skill.
+- Progressive sentence exercises are a **separate skill** from vocabulary recall. Phase 19.5A/B are merged unreleased source and are **not** in the public v1.5.0 download. App-domain structured feedback and local SentenceSkillRecord persistence — still no `LearningAttempt`, Progress, SRS, Mistake Book, PracticeRecord v1, or sync outbox writes from sentence practice. Adaptive starts use an explicit session plan; skipped levels are not claimed as demonstrated skill.
 - Content contract: versioned `SentenceExercise` / `GrammarRule` / `SentencePack` in `sentence_content.py`, including `family_id` for related scaffolding. Reviewed `accepted_answers` are content; AI drafts are not answer keys. Dutch A1 remains author-curated / pending expert validation.
 - Ladder: word bank → fill blank → guided writing → independent writing (`sentence_practice.py`). Local grading for reviewed answers; simulated AIService adapter for unlisted open writing — provisional only. Progress = distinct achieved levels. Explicit easier-related recovery is available.
 - Structured feedback (`sentence_feedback.py`) is validated at the trust boundary. `GradeResult` / deployed `/api/grade` / `C-APP-AI-001` v0.2.0 stay unchanged; future transport mapping is documented only ([ADR-027](decisions/ADR-027-structured-sentence-feedback-and-skill.md)).
 - Grammar Companion selects curated rules by evidenced error hints (`grammar_companion.py`), shows original/corrected segments when available, and keeps model suggestions distinct from reviewed examples. Uncertain cases stay guidance-only. No full Grammar Library browser yet.
 - Sentence skill history: append-only `sentence_skill_records.db` under guest/account data roots (`sentence_skill_store.py`). Cross-session policy `sentence-skill-family-support-v1` prefers related scaffolding for recent reliable local incorrect evidence; provisional AI does not drive selection.
-- UI: unlocked `SentencePracticeApp` via StudyMaster **Sentence** and optional post-adaptive CTA under the same `LG_ADAPTIVE_STUDY` + isolated `LG_DATA_DIR` opt-in as Adaptive Study. Post-vocab sentence defers Reading/Listening until the sentence round ends; exit/account/language invalidate deferred transitions. See [PHASE-19.5A-sentence-practice.md](plans/PHASE-19.5A-sentence-practice.md) and [PHASE-19.5B-structured-feedback-sentence-skill.md](plans/PHASE-19.5B-structured-feedback-sentence-skill.md).
+- UI: unlocked `SentencePracticeApp` via StudyMaster **Sentence** and optional post-adaptive CTA. Activation follows the same `adaptive_unlocked_allowed` runtime gate as Adaptive Study. Locked ScreenGuard sessions and the public v1.5.0 Study button do not open Sentence Practice. Post-vocab sentence defers Reading/Listening until the sentence round ends; exit/account/language invalidate deferred transitions. Residual UI copy may still mention `LG_ADAPTIVE_STUDY`; the runtime contract is `learning_runtime` + `adaptive_study`. See [PHASE-19.5A-sentence-practice.md](plans/PHASE-19.5A-sentence-practice.md) and [PHASE-19.5B-structured-feedback-sentence-skill.md](plans/PHASE-19.5B-structured-feedback-sentence-skill.md).
 
-## Adaptive Study integration (development)
+## Adaptive Study and locked quiz
 
-- Requires `LG_ADAPTIVE_STUDY=1` and a validated isolated `LG_DATA_DIR`. Frozen installs stay classic.
-- FreeHome **Start learning** keeps the required StudyMaster → locked `VocabQuizApp` route.
-- FreeHome **Adaptive Study (dev)** and StudyMaster **Adaptive** open unlocked `AdaptiveVocabularyApp` only when opted in and ScreenGuard is not locking the learner.
+Distinguish release vs merged source. Code: `learning_runtime.py`, `adaptive_study.py`. Historical 19.4C opt-in plan remains in [PHASE-19.4C-adaptive-study-integration.md](plans/PHASE-19.4C-adaptive-study-integration.md) and is not the current production activation mechanism.
+
+| Surface | Public v1.5.0 | Proposed v1.6.0 merged source (unreleased) |
+|---------|---------------|--------------------------------------------|
+| Installed Study / locked ScreenGuard | Legacy `VocabQuizApp` | Still legacy quiz. Locked Adaptive replacement is deferred. |
+| Unlocked Adaptive | Not in the download | Authorized when `PRODUCTION_ADAPTIVE_PRODUCT_ENABLED` and runtime mode is genuine `PRODUCTION` or `PRODUCTION_RC`. |
+| Development preview | N/A as a public install | Source `LG_ADAPTIVE_STUDY=1` + validated isolated `LG_DATA_DIR` only. |
+| Local candidate / isolated 20d2 RC | N/A | Isolated authorized roots; network guest-trial boundary. |
+| Genuine production | Classic locked quiz; `%APPDATA%\langstudyguard` | Unlocked Adaptive after `authorize_genuine_production`; still not a public release. |
+| Production-connected RC | N/A | Unlocked Adaptive after exact `20d3-release` authorization; ScreenGuard lock remains forbidden. |
+
+- FreeHome **Start learning** keeps the required StudyMaster → locked `VocabQuizApp` route unless a later accepted brief replaces locked study.
+- Unlocked Adaptive opens `AdaptiveVocabularyApp` only when `adaptive_unlocked_allowed` is true.
 - Due/new selection must equal `planned_vocab_count`; a smaller eligible set refuses Adaptive and leaves vocabulary unresolved.
 - Practice persistence statuses: `ok` / `unavailable` / `disabled`. Unavailable is never reported as saved.
-- Account generation + language bindings invalidate stale callbacks. See [PHASE-19.4C-adaptive-study-integration.md](plans/PHASE-19.4C-adaptive-study-integration.md).
+- Account generation + language bindings invalidate stale callbacks.
+- `LG_ADAPTIVE_STUDY` is a development/preview opt-in. It is not the production Adaptive activation mechanism.
 
 ## UI (Tkinter)
 
@@ -199,9 +210,19 @@ vocabulary_entities + vocabulary_changes
 
 Phase 18B.9 is open. The preferred store is Google Drive and the fallback is an unprovisioned Backblaze B2 bucket. [ADR-024](decisions/ADR-024-offbox-age-drive.md) accepts a local age `.age` artifact and a Drive adapter through step 18B.9D5A2C. `VERIFIED` means the downloaded ciphertext SHA-256 matches. It does not mean the daily report, a restore drill, or a production schedule. The VPS has the `lg-backup` user and an empty backup directory, and it does not have the adapter, age, or an OAuth token. `app/offbox_poc.py` remains the closed Restic proof. The step ids D4C through D5A2C1 are defined in [PHASE-18B.9-offbox-status.md](plans/PHASE-18B.9-offbox-status.md). D5A2C1 is CLOSED — Leader Accepted, 2026-11-16, as a localhost milestone. It is not installed and it is not Phase 18B.9C2.
 
-## Environment identity and isolation
+## Environment identity, persistence, and Phase 20.3B activation
 
 Build channel, runtime environment, backend host, account identity, data directory, Cloud Sync status, and version/SHA are **independent** facts ([ADR-025](decisions/ADR-025-environment-identity-and-isolation.md)). A Git branch or EXE filename alone does not authorize production network writes. Staging uses `%APPDATA%\langstudyguard-staging\` and never adopts the production session token or production host. Non-production `LG_DATA_DIR` overrides that overlap production AppData/install paths are rejected. Account/sync HTTP never follows credentialed redirects. Identity is visible on the login/setup window and StudyMaster. Unknown/mismatched identity fails closed. Staging EXE: `build_staging_exe.bat` → `dist-staging/langstudyguard-staging.exe` (must not overwrite `dist/langstudyguard.exe`). **Staging backend/trial is not activated** — reserved for future Owner authorization; local tests use development/localhost.
+
+Phase 20.3B R4 (accepted preflight on unmerged PR #46; actual frozen EXE and production-connected execution **NOT STARTED**):
+
+- Independent frozen EXE-layout anchor (`<base>/dist/langstudyguard-rc.exe`) plus matching `LG_AUTHORIZED_RC_ROOT`.
+- Network-refused RC data root: exact `<base>/data`. Connected RC data root: exact `<base>/data-connected`. No generic connected-RC fallback.
+- Genuine production AppData: exact `%APPDATA%\langstudyguard` after `authorize_genuine_production`. Trial/RC roots are not production.
+- Strict path resolution; symlink/junction/reparse redirects refused. Authorization before legacy migration and settings access. Incomplete/refused migration does not return the authorized root as success.
+- Conflicting activation markers fail closed. Network-refused 20d3 is not live connected smoke.
+
+Practice/Sentence persistence (`learning_persistence_policy.py`): device-local; genuine production may use exact production AppData only after verified production identity. Production install dir, recovery, retired `20d1-candidate` / `20d2-readiness`, and protected `%APPDATA%\langstudyguard-rc` remain refused. Guest and account files stay separate. New practice/sentence records are not Cloud Sync payloads.
 
 ## Windows installation and Startup
 

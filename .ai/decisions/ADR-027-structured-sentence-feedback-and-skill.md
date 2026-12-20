@@ -35,7 +35,11 @@ Adaptive cross-session selection may start above Word Bank. The session plan is 
 
 `SentenceSkillRecord` format version **1** is a separate append-only local record. It does not store raw learner sentences, raw AI responses, or corrected text. The file is `sentence_skill_records.db` under the captured guest language or account data root. It is not `practice_records.db` and not `account_study.db`.
 
-Safety mirrors PracticeStore: explicit isolated data root, refuse production AppData / protected RC / recovery, idempotent submission insert, contradictory replay rejection, transactional writes, parsed UTC ordering, account/guest/language isolation, validated versions, invalid-row skip on read, honest storage failure feedback, correct connection lifecycle, no implicit guest-to-account import.
+Safety mirrors PracticeStore: explicit isolated data root at 19.5B acceptance refused production AppData / protected RC / recovery; idempotent submission insert, contradictory replay rejection, transactional writes, parsed UTC ordering, account/guest/language isolation, validated versions, invalid-row skip on read, honest storage failure feedback, correct connection lifecycle, no implicit guest-to-account import.
+
+### Amendment — Phase 20 persistence authorization (2026-12-19 docs reconciliation)
+
+SentenceSkillRecord now uses the same `learning_persistence_policy` as PracticeRecord. Genuine production may persist under exact production AppData after verified identity. Production-RC uses the exact authorized `20d3-release` mode root. Protected RC AppData, recovery, install dirs, and retired trial roots remain refused. Sentence skill rows stay device-local and unsynced. This amendment does not authorize a public release.
 
 Intentionally disabled persistence (no store) is distinct from unavailable storage. Init/history failure shows honest learner-facing feedback, closes any partial store, and continues practice without claiming history is saved. Owned SQLite resources close on completion, leave, account/language switch, constructor failure, and window destruction. Closed-store operations raise `SentenceSkillStoreError`.
 

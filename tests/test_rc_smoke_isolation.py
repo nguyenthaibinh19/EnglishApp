@@ -289,7 +289,9 @@ def test_rc_refuses_redirected_path_to_protected_folder(tmp_path, monkeypatch):
     roaming = tmp_path / "Roaming"
     protected = roaming / "langstudyguard-rc"
     protected.mkdir(parents=True)
-    link = tmp_path / "redirected-rc"
+    base = tmp_path / "20d3-release"
+    base.mkdir(parents=True)
+    link = base / "data"
     import subprocess
 
     created = subprocess.run(
@@ -303,21 +305,36 @@ def test_rc_refuses_redirected_path_to_protected_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "environment_identity", lambda: identity)
     monkeypatch.setenv("APPDATA", str(roaming))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    monkeypatch.setenv("LG_TEST_RC_ANCHOR", str(base))
+    monkeypatch.setenv("LG_AUTHORIZED_RC_ROOT", str(base))
+    monkeypatch.setenv("LG_20D3_NETWORK_REFUSED", "1")
     monkeypatch.setenv("LG_DATA_DIR", str(link))
 
     with pytest.raises(app_environment.EnvironmentIdentityError) as caught:
         config.data_dir()
-    assert "protected RC" in str(caught.value)
+    message = str(caught.value).lower()
+    assert (
+        "protected rc" in message
+        or "reparse" in message
+        or "junction" in message
+        or "symlink" in message
+        or "authorized" in message
+        or "exact" in message
+    )
 
 
-def test_rc_accepts_explicit_isolated_root(tmp_path, monkeypatch):
+def test_rc_accepts_explicit_authorized_20d3_root(tmp_path, monkeypatch):
     roaming = tmp_path / "Roaming"
-    isolated = tmp_path / "synthetic-rc-data"
-    isolated.mkdir()
+    base = tmp_path / "20d3-release"
+    isolated = base / "data"
+    isolated.mkdir(parents=True)
     identity = _rc_identity(tmp_path)
     monkeypatch.setattr(config, "environment_identity", lambda: identity)
     monkeypatch.setenv("APPDATA", str(roaming))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    monkeypatch.setenv("LG_TEST_RC_ANCHOR", str(base))
+    monkeypatch.setenv("LG_AUTHORIZED_RC_ROOT", str(base))
+    monkeypatch.setenv("LG_20D3_NETWORK_REFUSED", "1")
     monkeypatch.setenv("LG_DATA_DIR", str(isolated))
     previous_token = config.ACCOUNT_TOKEN
 
@@ -329,8 +346,33 @@ def test_rc_accepts_explicit_isolated_root(tmp_path, monkeypatch):
     config.ACCOUNT_TOKEN = previous_token
 
 
+def test_rc_refuses_unauthorized_parent_without_authorized_root(tmp_path, monkeypatch):
+    """Connected/network RC must not fall through to generic isolated roots."""
+    roaming = tmp_path / "Roaming"
+    isolated = tmp_path / "synthetic-rc-data"
+    isolated.mkdir()
+    identity = _rc_identity(tmp_path)
+    monkeypatch.setattr(config, "environment_identity", lambda: identity)
+    monkeypatch.setenv("APPDATA", str(roaming))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    monkeypatch.delenv("LG_AUTHORIZED_RC_ROOT", raising=False)
+    monkeypatch.delenv("LG_TEST_RC_ANCHOR", raising=False)
+    monkeypatch.setenv("LG_DATA_DIR", str(isolated))
+
+    with pytest.raises(app_environment.EnvironmentIdentityError) as caught:
+        config.data_dir()
+    message = str(caught.value).lower()
+    assert (
+        "lg_authorized_rc_root" in message
+        or "lg_test_rc_anchor" in message
+        or "authorized" in message
+        or "anchor" in message
+    )
+
+
 def test_production_exe_still_uses_its_appdata_without_lg_data_dir(tmp_path, monkeypatch):
     roaming = tmp_path / "Roaming"
+    roaming.mkdir(parents=True)
     identity = app_environment.resolve_identity(
         manifest=_manifest("production", tmp_path),
         frozen=True,

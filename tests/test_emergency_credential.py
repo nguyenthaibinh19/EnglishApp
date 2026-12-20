@@ -163,6 +163,9 @@ def test_startup_registration_waits_for_acknowledgement(tmp_path, monkeypatch):
     installed = tmp_path / "Local" / "langstudyguard" / "langstudyguard.exe"
     installed.parent.mkdir(parents=True)
     installed.write_bytes(b"installed")
+    prod_data = tmp_path / "Roaming" / "langstudyguard"
+    prod_data.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("LG_DATA_DIR", str(prod_data))
     monkeypatch.setattr(install.config, "is_frozen", lambda: True)
     monkeypatch.setattr(install.config, "installed_exe", lambda: str(installed))
     monkeypatch.setattr(install.config, "environment_identity", lambda: _production_identity())

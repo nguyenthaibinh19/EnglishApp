@@ -44,6 +44,16 @@ Durable engineering lessons from Phases 1–14. Prefer these over repeating past
 - An installed launch must not recreate Startup. An external copy must not overwrite an existing install.
 - Creating a `--lock` shortcut is not a test of that locked session or of Emergency Exit.
 
+## Phase 20 activation and persistence
+
+- An EXE filename, Git branch, or convenience `LG_DATA_DIR` is not production or RC authorization. Require the independent frozen layout anchor and matching launcher confirmation.
+- Network-refused RC (`<base>/data`) and connected RC (`<base>/data-connected`) are different roots. Do not fall back from one to the other.
+- Authorize before mkdir, migration, or settings. Refusal evidence must not create learner-data roots.
+- Snapshot protected paths without following junctions/reparse points. A hash failure or incomplete walk is not proof that files were unchanged.
+- Incomplete legacy migration must not present the authorized production root as success.
+- Unlocked Adaptive in proposed v1.6.0 is not the same as locked Study. Public v1.5.0 remains the classic locked quiz.
+- Historical FAIL/UNVERIFIED (symlink privilege, Gate 3 v1.5.0 reader closure, Layer 4 Brain staleness) stay visible after later documentation closeout.
+
 ## Engineering style
 
 - Prefer a small pure module over a new framework.

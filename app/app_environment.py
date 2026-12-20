@@ -594,6 +594,18 @@ def validate_data_root_for_identity(
         and not identity.identity_error
         and not identity.rc_smoke
     ):
+        # Genuine production: exact AppData only (not arbitrary roots).
+        candidate = normalize_fs_path(path)
+        if not candidate:
+            return "empty data directory"
+        expected = normalize_fs_path(production_data_dir(appdata=appdata))
+        if os.path.normcase(candidate.rstrip("\\/")) != os.path.normcase(
+            expected.rstrip("\\/")
+        ):
+            return (
+                "genuine production data root must be the exact AppData location: "
+                f"{expected}"
+            )
         return None
     candidate = normalize_fs_path(path)
     if not candidate:

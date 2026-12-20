@@ -49,6 +49,10 @@ The 2026-11-18 assignment and gate table above are historical. Read [current_sta
 - `C-APP-AI-001` v0.2.0 is accepted. `LocalAIProvider` is not authorized. The private website is not deployed. Existence of the web and AI repositories is not integration.
 - Next product implementation is Adaptive Vocabulary, pending a separate Architect brief.
 
+## Later checkpoint — 2026-12-19 (EnglishApp collaboration only)
+
+The 2026-11-18 assignment table is historical ecosystem governance. Cross-repo System Leader / Architect remains ChatGPT. EnglishApp-only Owner decision **2026-12-19**: Product Owner controls EnglishApp roadmap/scope/pace; Antigravity is the primary EnglishApp implementation agent and `.ai/` maintainer; ChatGPT reviews major EnglishApp phases as Tech Lead / Architect; Codex independent QA after those reviews; Cursor optional EnglishApp support. This note does **not** rewrite GOV-0A/GOV-0E decisions, Web/AI day-to-day assignments, or historical FAIL gates above. Read [current_state.md](../current_state.md) and [AI_AGENT_WORKFLOW.md](../agent_playbook/AI_AGENT_WORKFLOW.md) for the EnglishApp working model.
+
 ## Change control
 
 Update this file only when a [LEADERSHIP_HANDOFF_PROTOCOL.md](LEADERSHIP_HANDOFF_PROTOCOL.md) handoff completes or the Owner corrects a factual error.

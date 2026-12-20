@@ -18,7 +18,7 @@ Introduction is stored as `acknowledged`. Graded recognition and assisted answer
 
 The same exercise instance is inserted once. A repeat of that submission returns the stored row only when session id, intended kind, support level, outcome, and error class also match. A contradictory replay is rejected. Rows are not updated. Ordering uses parsed UTC timestamps. Equal timestamps keep append order.
 
-The file is `practice_records.db`. A guest language uses `languages/{code}/practice_records.db`. An account uses `accounts/{user_id}/practice_records.db`. Neither file is `account_study.db`. The caller must pass an explicit, non-empty data root. Production AppData, protected RC data, and recovery directories are refused for every runtime identity. Resolved paths, including symbolic links and junctions where the platform reports them, must stay under that root. Guest rows are not copied into an account file. Invalid stored rows are skipped on read. They do not crash adaptive startup and they are not rewritten.
+The file is `practice_records.db`. A guest language uses `languages/{code}/practice_records.db`. An account uses `accounts/{user_id}/practice_records.db`. Neither file is `account_study.db`. The caller must pass an explicit, non-empty data root. At 19.4B acceptance, production AppData, protected RC data, and recovery directories were refused for every runtime identity. Resolved paths, including symbolic links and junctions where the platform reports them, must stay under that root. Guest rows are not copied into an account file. Invalid stored rows are skipped on read. They do not crash adaptive startup and they are not rewritten.
 
 Writing a practice row does not call `Progress.record`, does not change SRS fields, does not clear Mistake Book attention, and does not enqueue a Cloud Sync progress event. Independent recall keeps the existing attempt path and does not also write a practice row. If storage fails, the learner is told the practice result was not saved.
 
@@ -37,3 +37,13 @@ Easier: a later session can start from saved evidence. Harder: two local files n
 ## Do not
 
 Do not write practice rows into `account_study.db`. Do not import guest practice into an account. Do not send a practice row as a progress event. Do not treat assisted success as mastery. Do not diagnose linguistic error classes beyond `near_match` and `incorrect_answer`.
+
+## Amendment — Phase 20 persistence authorization (2026-12-19 docs reconciliation)
+
+The 19.4B refusal of production AppData for every identity is historical. Current merged source (`learning_persistence_policy.py`, `practice_store.refuse_practice_data_root`) authorizes device-local practice persistence under:
+
+- genuine production: exact production AppData after verified production identity;
+- production-connected / network-refused RC: exact authorized `20d3-release` mode root;
+- development preview, local candidate, isolated 20d2, and synthetic readiness: their isolated authorized roots.
+
+Still refused: production install directory, recovery/incident paths, protected `%APPDATA%\langstudyguard-rc`, retired `20d1-candidate` / `20d2-readiness` as production, guest-to-account import, and Cloud Sync of practice rows. This amendment does not authorize a public release or production-connected execution.

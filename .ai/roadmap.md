@@ -2,16 +2,16 @@
 
 Directional plan — **not** a rigid release commitment. HOT compact view (~8–12 KB). Older checkpoint narratives: Git `3c116b2497ccb7f61d31dc05852dd12250bfebbf:.ai/roadmap.md` and [archive/INDEX.md](archive/INDEX.md).
 
-## Now (2026-11-30)
+## Now (2026-12-19)
 
 | Priority | Status | Notes |
 |----------|--------|-------|
 | **Phase 20.3A production RC** | **CLOSED** on main | `APP_20D3A_ARCHITECT_ACCEPTED_CLOSED`; PR [#45](https://github.com/nguyenthaibinh19/EnglishApp/pull/45) `81b53d7…`; proposed v1.6.0 merged **unreleased**. [Plan](plans/PHASE-20.3-production-activation-checklist.md) |
-| **Phase 20.3B** | Next / Owner-gated | Production-connected validation + controlled upgrade. [Checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md) |
+| **Phase 20.3B** | Preflight R4 accepted; connected/upgrade **NOT STARTED** | Unmerged PR #46. Actual frozen EXE and production-connected execution remain Owner-gated. [Checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md) |
 | Knowledge lifecycle V1 | **Architect-accepted closed** | `APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED` |
 | Phase 20.2 integrated RC | CLOSED | `APP_20D2_CLOSED_INTEGRATED_RC` |
 | Phase 20.1 local candidate | CLOSED / Architect-accepted | PR #43 |
-| Public product | **v1.5.0** | Installed download; Study button = legacy locked quiz until production activation accepted |
+| Public product | **v1.5.0** | Installed download; Study button = legacy locked quiz. Proposed v1.6.0 merged source adds unlocked Adaptive; public release remains separately gated. |
 | Learning 19.2B–19.6 + 20.x | Merged, **unreleased** | Adaptive / practice / sentence / Library-Progress-Settings + 20.3A RC source |
 | **18B.9 off-box** | **PAUSED, NOT CLOSED** | Drive NOT CONFIGURED; do not resume without brief |
 | 18B.10B–E | NOT AUTHORIZED | 18B.10A audit accepted / implementation deferred |
@@ -54,8 +54,8 @@ Phases **1–14** established scheduler separation, language registry, AI abstra
 
 ## Near-term (directional)
 
-1. Prepare a bounded Phase 20.3B Owner/Architect brief; connected validation / upgrade only under that new authorization (`APP_GENUINE_LEADER_HANDOFF_V1_ACCEPTED` — Leader transition **completed**; public release remains separately gated).
-2. Owner `brain sync --project-id english-app` if Memory document index lags (does not necessarily refresh Layer 4 checkpoints).
+1. After documentation closeout: Antigravity recovers architecture/source/tests with the Owner. Next product gates remain actual frozen RC build / isolated smoke, then separately scoped connected smoke / controlled upgrade. Public release stays separately gated. PR #46 remains unmerged.
+2. After an **accepted merge to verified remote `main`**, Owner may run `brain sync --project-id english-app`. Do not sync from this unmerged review branch. Sync does not necessarily refresh Layer 4 checkpoints.
 3. Resume 18B.9 only under a new Owner brief (Drive/OAuth/age provisioning still outstanding).
 4. Optional later product: dictionary enrichment, Reading Lab, Listening analytics (not mastery), website (Antigravity workspace).
 

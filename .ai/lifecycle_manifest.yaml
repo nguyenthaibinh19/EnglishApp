@@ -49,7 +49,7 @@ entries:
   tier: HOT
   status: ACTIVE
   strategy: maintained_reference
-  notes: 'Permanent ChatGPT Leader onboarding prompt; single canonical copy'
+  notes: 'Permanent ChatGPT Tech Lead / Architect onboarding prompt; single canonical copy'
 - path: agent_playbook/ENGINEERING_AND_DIFF_STANDARD.md
   tier: WARM
   status: ACTIVE
