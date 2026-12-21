@@ -1,6 +1,6 @@
 # Free Public Beta — Account Registration, AI Quotas, Cost Proposal & Learning-Statistics Contract
 
-> Status: **IMPLEMENTED ON REVIEW BRANCH (`feature/web-account-registration-permissions`) — PENDING TECH LEAD & OWNER APPROVAL. NOT DEPLOYED TO PRODUCTION.**
+> Status: **Base PR #50 merged on canonical `main` (`1bab9a279188`); 18+ & OpenAI `store=False` privacy closure on review branch `feat/public-beta-privacy-and-age-closure` — PENDING TECH LEAD REVIEW. NOT DEPLOYED TO PRODUCTION. PUBLIC REGISTRATION CLOSED.**
 
 ## 1. Product Model & Identity Architecture (F1)
 
@@ -53,8 +53,8 @@ The previously proposed 10,500 global AI calls/day is **retired**. The implement
 
 - **Data Controller:** Independent individual developer in the Netherlands; public support & privacy contact: `mrbin12192003@gmail.com`. No KvK/company registration is claimed.
 - **Pseudonymous data accuracy:** `user_id`, `ai_quota.db` usage counters, and `auth_limits.db` hashed buckets are **pseudonymous personal data** under GDPR when linkable to an account — never represented as "anonymous data".
-- **Age eligibility proposal (for Owner approval):** Minimum age **16 years** (matching Dutch UAVG Art. 5 / GDPR Art. 8 digital consent age in the Netherlands). No automated parental-consent workflow is implemented or claimed.
-- **Processor DPAs & transfers (Owner launch gate):** Before enabling live public registration, Owner must verify/accept Data Processing Agreements (GDPR Art. 28) and international transfer safeguards (EU–US DPF / SCCs) for **Hetzner** (EU hosting), **OpenAI** (AI inference), and **Resend** (transactional email).
+- **Age eligibility (Owner-approved 2026-12-21):** Minimum age **18 years** (replacing the prior 16+ proposal). Enforced server-side via strict boolean `"age_confirmed_18_plus": true` on `POST /api/register` (and `verify_registration()`). No date of birth or identity documents are collected or accepted.
+- **Processor DPAs & OpenAI data sharing (Owner-verified 2026-12-21):** Hetzner, Resend, and OpenAI DPAs have been executed and reviewed by the Owner; OpenAI API data sharing is disabled across all three categories, and `OpenAIProvider` explicitly sends `store=False` on official OpenAI endpoints across all five AI operations (zero account PII/passwords/OTPs/tokens sent to OpenAI). Signed DPAs and private controller details are kept offline and never committed to Git.
 - **No analytics pipeline in this launch:** Only the voluntary boolean preference `users.research_opt_in` (default `0`, toggleable anytime via `POST /api/preferences/consent`, with zero impact on Free Public Beta access) is implemented now.
 
 ### Documented Future Minimal Learning-Statistics Contract (Schema v1 — Not Yet Collecting)

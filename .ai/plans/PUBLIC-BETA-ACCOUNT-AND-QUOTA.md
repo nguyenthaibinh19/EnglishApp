@@ -1,34 +1,39 @@
 # Free Public Beta — Account Registration, AI Quotas, HTTP API Contract & Rollback Readiness
 
-> Canonical `.ai/` specification and Website Agent API contract for PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50) (**`TECH LEAD CODE ACCEPTED`**, **MERGED** into canonical `main` at `e4e59162ea4e83551c68f677f05375c93cc8ba27`; approved impl `e4d9ec26d222edaa1f042a75d09947a0a91318ea`, approved review HEAD `d7d8200560aee3fe8ee8fbe06d8027b1f647d35e`).
-> Accepted cross-repo website dependency: `langstudyguard-web` at **`f6dea3081333f9e07fa3c6698217687a6ce1a5c8`**.
+> Canonical `.ai/` specification and Website Agent API contract for Free Public Beta:
+> - Base merged on canonical `main` (`1bab9a279188065e33fb214b66cf3f9296d47e64`, PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50) `TECH LEAD CODE ACCEPTED`).
+> - **Active review branch:** `feat/public-beta-privacy-and-age-closure` (impl `b6219380f9f31fe6275dda877b1fe6be8e3165ef`, `DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`, NOT MERGED, NOT DEPLOYED).
+> - **Coordinated website dependency:** `langstudyguard-web` (`f6dea3081333f9e07fa3c6698217687a6ce1a5c8`) requires a coordinated update to send `"age_confirmed_18_plus": true` on `POST /api/register` and update visible eligibility copy to **18+** before public opening.
 > Full background design notes also live in [docs/PUBLIC-BETA-ACCOUNT-AND-QUOTA.md](../../docs/PUBLIC-BETA-ACCOUNT-AND-QUOTA.md).
-> Operational startup, private smoke, activation, pause & recovery runbook: [PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md](../procedures/PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md).
+> Operational startup, private smoke, activation, pause, GDPR & recovery runbook: [PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md](../procedures/PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md).
 
 ## 1. Status & Ownership
 
-- **Status:** **`TECH LEAD CODE ACCEPTED`** (`APP_PUBLIC_BETA_CODE_REVIEW_ACCEPTED`) — **PR #50 MERGED into canonical `main` (`e4e59162ea4e83551c68f677f05375c93cc8ba27`)**; **FEATURE FREEZE active. Production deployment: NOT STARTED. Live verification: PENDING. Public registration: NOT OPEN.**
-- **Ownership:** EnglishApp owns backend (`app/account_server.py`, `app/account_store.py`, `app/ai_quota.py`, `app/auth_limits.py`, `app/email_sender.py`, `app/sync_http.py`, `deploy/hetzner/*`) and Desktop `v1.6.1` compatibility. `langstudyguard-web` (accepted at **`f6dea3081333f9e07fa3c6698217687a6ce1a5c8`**) consumes the exact HTTP API contract in Section 3 below.
+- **Status:** **`DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`** on branch `feat/public-beta-privacy-and-age-closure` (off canonical `main` `1bab9a279188065e33fb214b66cf3f9296d47e64`). **Production deployment: NOT STARTED. Live verification: PENDING. Public registration: NOT OPEN.**
+- **Owner Privacy & Compliance Decisions (2026-12-21):**
+  - Free Public Beta registration restricted to users aged **18+** (replacing prior 16+ proposal), enforced server-side via explicit boolean attestation without collecting date of birth or identity documents.
+  - Hetzner, Resend, and OpenAI DPAs executed and reviewed on 2026-12-21 (no signed DPA files, residential addresses, Organization IDs, or secrets committed to Git).
+  - OpenAI API data sharing disabled across all three categories; `OpenAIProvider` additionally sends `store=False` on official OpenAI endpoints across all 5 AI operations.
+  - Optional learning analytics remain **disabled** (zero collection endpoints or telemetry senders; `users.research_opt_in` is a preference flag only). Existing Cloud Sync is unaffected.
+- **Ownership:** EnglishApp owns backend (`app/account_server.py`, `app/account_store.py`, `app/ai_quota.py`, `app/auth_limits.py`, `app/email_sender.py`, `app/sync_http.py`, `app/ai/openai_provider.py`, `deploy/hetzner/*`) and Desktop `v1.6.1` compatibility. `langstudyguard-web` consumes the exact HTTP API contract in Section 3 below.
 - **Desktop `v1.6.1` rebuild required?** **NO.** Verified against actual `app/account_client.py` (`v1.6.1`):
   - `POST /api/login` returns `{"token", "user_id", "username", ...}` (preserving `user_id` + `username` + `token`).
   - `POST /api/session` returns `{"user_id", "username", ...}` and `401` on revoked sessions.
   - `account_client.session_still_valid()` probes `POST /api/grade` with an empty payload `{}` + token; `account_server.py` rejects empty `word`+`sentence` probes with HTTP `400` **before** acquiring `_AI_QUOTA_GUARD`, so Desktop `v1.6.1` session checks consume **0 AI quota** while still returning HTTP `401` (`SessionExpired`) on logout or password reset.
   - Email-registered users log into Desktop `v1.6.1` using their email in the existing `username` field (`account_store.login` matches `LOWER(username)` or verified `LOWER(email)`).
 
-## 2. Final Security & Activation Closure Controls (`e4d9ec26d222`)
+## 2. Final Privacy, Age, Security & Activation Closure Controls (`b6219380f9f3`)
 
-1. **F1 — Credential lifecycle atomicity (`app/account_store.py::login`, TECH LEAD ACCEPTED):** After CPU-bound password verification, `login()` acquires `BEGIN IMMEDIATE` and revalidates `active == 1` plus the exact `(password_hash, salt)` snapshot (constant-time `hmac.compare_digest`) before inserting into `sessions`.
-2. **F2 + Durable Activation Marker (`deploy/hetzner/deploy_lemmatize_update.sh`):**
-   - Removed unsafe `--keep-account-store` partial downgrade.
-   - Adds durable root-owned activation marker `/var/backups/language-guard-admin/public-beta-activated.marker` (`root:root`, `0600` inside `0700` admin root), established explicitly via `--record-public-beta-activation --reason <private-live-smoke|public-activation>` BEFORE the first authorized activation and auto-latched whenever active Public Beta state is observed. Survives pause, restart, and empty DBs; never removed by ordinary rollback; permanently blocks all pre-Public-Beta downgrades (`ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE`) while preserving safe forward recovery and compatible Beta-to-Beta rollback verifying the actual backed-up `OPENAI_MODEL` (`gpt-6-luna`).
-   - When the marker is absent, stops `language-guard.service` **before** running `safe_app_fs inspect-public-beta-state` (`O_NOFOLLOW`), preventing concurrent credential write races.
-3. **F3 + Uniform Resend Confidentiality (`app/account_server.py`, `app/account_store.py`, `app/auth_limits.py`):**
-   - `PUBLIC_REGISTRATION_ENABLED` defaults to disabled (fail closed on unset/empty/`0`/invalid; blocks `/api/register`, `/api/verify-email` including pending txs, and `/api/resend-verification` with `503` while preserving login, password recovery, Sync, and AI).
-   - `/api/resend-verification` returns the exact byte-for-byte identical `200 {"ok": true, "resend_after": 60, "message": "..."}` response across real-in-cooldown, dummy (existing email), expired, unknown, and consumed transactions while genuinely enforcing the 60s server-side email cooldown (0 emails sent, 0 email quota consumed, valid OTP preserved).
-   - Daily email quota is checked before account lookup (`auth_limits.check_email_quota`, uniform `429`); staged OTP persistence preserves prior usable recovery/signup codes on delivery failure with uniform privacy-preserving `200` responses.
-4. **Desktop & abuse hardening retained:** Empty `/api/grade` zero-quota probe guard; rate limits on `/api/password` (`10/15m`) and `/api/account/data-request` (`5/24h`); 15-file stdlib-only `--public-beta` closure (`SKIP_CADDY=1`, zero new pip packages, WAL-safe root-only `0600` `accounts-pre-migration.db`).
+1. **18+ Explicit Age Declaration & Data Minimization (`app/account_server.py`, `app/account_store.py`):**
+   - `POST /api/register` requires strict JSON boolean `"age_confirmed_18_plus": true` (missing, `false`, `null`, `1`, `"true"`, `18`, etc. fail closed with HTTP `400` before rate-limit/email-quota consumption).
+   - Unsolicited DOB or identity-document fields (`date_of_birth`, `dob`, `birth_date`, `birthdate`, `id_document`, `identity_document`, `passport`, `national_id`) fail closed with HTTP `400`.
+   - Enforced at both HTTP and store layers (`validate_age_confirmation`, `pending_registrations.age_confirmed_18_plus`, checked again inside `verify_registration()`). Persists ONLY boolean `users.age_confirmed_18_plus` + UTC `users.age_confirmed_at` via additive idempotent schema migration (existing legacy accounts stay untouched at `age_confirmed_18_plus = 0` and keep logging in seamlessly).
+2. **OpenAI Data Minimization & `store=False` (`app/ai/openai_provider.py`):**
+   - Verified across all 5 AI operations (`/api/grade`, `/api/reading`, `/api/listening`, `/api/enrich`, `/api/lemmatize`): zero account identifiers (`user_id`, `username`, `email`), passwords, OTPs, Bearer tokens, or OpenAI `user`/`metadata` parameters are ever sent to OpenAI.
+   - `OpenAIProvider._build_chat_kwargs()` explicitly sets `store=False` on official OpenAI endpoints (`base_url=None` or `*.openai.com`, covering `gpt-6-luna` and legacy models), while omitting `store` on custom third-party `OPENAI_BASE_URL` endpoints to preserve compatibility.
+3. **F1–F3 Controls Retained from PR #50 (`e4d9ec26d222`, `TECH LEAD CODE ACCEPTED`):** Atomic `login()` in `BEGIN IMMEDIATE`; durable root-owned activation marker `/var/backups/language-guard-admin/public-beta-activated.marker`; fail-closed `PUBLIC_REGISTRATION_ENABLED` default (`0`); uniform `/api/resend-verification` HTTP `200` across all 5 transaction states; staged OTP delivery preserving prior usable codes; Desktop `v1.6.1` empty `/api/grade` zero-quota probe; 15-file stdlib-only `--public-beta` closure (`SKIP_CADDY=1`).
 
-## 3. Exact HTTP API Contract for Website Agent (`langstudyguard-web` @ `f6dea3081333f9e07fa3c6698217687a6ce1a5c8`)
+## 3. Exact HTTP API Contract for Website Agent (`langstudyguard-web`)
 
 ### Common Conventions
 
@@ -54,16 +59,19 @@
     "sync_enabled": true,
     "research_opt_in": false,
     "research_opt_in_updated_at": "",
+    "age_confirmed_18_plus": true,
+    "age_confirmed_at": "2026-12-21 14:00:00",
     "created_at": "2026-12-21 14:00:00"
   }
   ```
+  *(Legacy email-less pilot accounts have `"age_confirmed_18_plus": false`, `"age_confirmed_at": ""` and continue logging in cleanly without disruption.)*
 
 ### Unauthenticated Auth Endpoints
 
 | Route | Method | Request JSON | Success (`200`) | Error Codes & Limits |
 |-------|--------|--------------|-----------------|----------------------|
 | `/` | `GET` | — | `{"ok": true, "message": "..."}` | — |
-| `/api/register` | `POST` | `{"email": str, "password": str (>=10 chars), "lang"?: "en"\|"vi", "research_opt_in"?: bool (default false)}` | `{"ok": true, "tx_id": str, "expires_in": 900, "resend_after": 60, "message": "..."}` *(identical shape for new email, existing email, or transient delivery failure; activates staged pending row ONLY after delivery succeeds)* | `400` invalid input; `429` (`5/h` IP, `3/h` email, or uniform pre-lookup `EMAIL_DAILY_LIMIT_REGISTER` cap); `503` disabled by default (`PUBLIC_REGISTRATION_ENABLED` unset/`0`/invalid), sender disabled, or `OTP_HMAC_SECRET` missing |
+| `/api/register` | `POST` | `{"email": str, "password": str (>=10 chars), "age_confirmed_18_plus": true (REQUIRED strict bool), "lang"?: "en"\|"vi", "research_opt_in"?: bool (default false)}` *(MUST NOT send DOB or identity-document fields)* | `{"ok": true, "tx_id": str, "expires_in": 900, "resend_after": 60, "message": "..."}` *(identical shape for new email, existing email, or transient delivery failure; activates staged pending row ONLY after delivery succeeds)* | `400` missing/false/non-bool `age_confirmed_18_plus` (`"You must confirm that you are at least 18 years old to register."`), unsolicited DOB/ID field (`"Do not submit date of birth or identity documents."`), or invalid email/password/boolean; `429` (`5/h` IP, `3/h` email, or uniform pre-lookup `EMAIL_DAILY_LIMIT_REGISTER` cap); `503` disabled by default (`PUBLIC_REGISTRATION_ENABLED` unset/`0`/invalid), sender disabled, or `OTP_HMAC_SECRET` missing |
 | `/api/verify-email` | `POST` | `{"email": str, "tx_id": str, "code": "6-digit OTP"}` | `{"token": str, ...SessionObject}` *(creates `users` row with `scrypt` hash, `email_verified=1`, `plan_tier="beta_pilot"`, `ai_enabled=1`, `sync_enabled=1`, issues 30-day session)* | `400` invalid/expired/consumed/max-attempt OTP or conflict; `429` (`15/15m` IP, `10/15m` email); `503` **disabled/paused (`PUBLIC_REGISTRATION_ENABLED` not `1`/`true`, blocking previously pending txs too)** or missing `OTP_HMAC_SECRET` |
 | `/api/resend-verification` | `POST` | `{"email": str, "tx_id": str, "lang"?: "en"\|"vi"}` | `{"ok": true, "resend_after": 60, "message": "..."}` *(uniform `200` across real-in-cooldown, dummy, expired, unknown, and consumed txs — enforces actual 60s server-side email cooldown silently without sending duplicate emails or disclosing account existence; rotates OTP ONLY after delivery succeeds, preserving prior OTP on failure)* | `400` invalid email; `429` (`5/h` IP, `3/h` email, or uniform pre-lookup register daily email cap); `503` disabled/paused or sender disabled |
 | `/api/login` | `POST` | `{"username" or "email": str, "password": str}` | `{"token": str, ...SessionObject}` *(accepts legacy username OR verified email; verifies `scrypt$` and legacy PBKDF2; atomically revalidates active + credential snapshot in `BEGIN IMMEDIATE` before inserting session; stays online when signup is disabled)* | `400` invalid credentials or inactive/superseded account; `429` (`40/15m` IP, `25/15m` identifier, `10/15m` failed-password lockout) |
@@ -84,11 +92,12 @@ All return `401 {"error": "Hãy đăng nhập lại."}` if token is missing, exp
 | `/api/grade`, `/api/reading`, `/api/listening`, `/api/enrich`, `/api/lemmatize` | `POST` | Existing AI payloads | Existing AI JSON (served by `gpt-6-luna`) | `400` (empty `/api/grade` `{}` returns `400` with 0 quota); `401`; `403` (`ai_enabled=0`); `429` (`ai_quota.db` / `lemmatize_quota.db`); `503` (`AI_EMERGENCY_DISABLE=1` / DB error) |
 | `/api/sync/*` | `POST` | Existing Sync payloads (strict `Authorization: Bearer`) | Existing Sync JSON | `401`; `403` (`sync_enabled=0`); `404` (`STUDY_SYNC_ENABLED != 1`) |
 
-## 4. Test Evidence (`e4d9ec26d222edaa1f042a75d09947a0a91318ea`)
+## 4. Test Evidence (`b6219380f9f31fe6275dda877b1fe6be8e3165ef`)
 
 - `CRLF_COUNT=0` on `deploy/hetzner/deploy_lemmatize_update.sh`; `bash -n` exit `0` on both Git Bash and Ubuntu WSL Linux Bash.
-- Focused 13-file regression suite: **`337 passed / 0 skipped / 0 failed`** (`0 warnings`):
-  - `tests/test_public_beta_deploy_and_rollback.py`: **`11 passed`** (F1 deterministic paused-login races; F2 synthetic + real Ubuntu WSL `root` vs `daemon` service-stop inspection, durable `root:root:600` activation marker surviving pause & empty DB, `ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE`, removed `--keep-account-store`, compatible Beta-to-Beta rollback verifying actual `gpt-6-luna` backup model; F3 fail-closed `PUBLIC_REGISTRATION_ENABLED` default blocking `/api/register` + `/api/verify-email` pending txs + `/api/resend-verification`, uniform `/api/resend-verification` across real-in-cooldown/dummy/expired/unknown/consumed txs while enforcing actual 60s server cooldown, OTP delivery-failure & quota-exhaustion code preservation; Desktop `v1.6.1` zero-quota probe; `/api/password` + `/api/account/data-request` rate limits; v1→v2 compatibility matrix).
+- Focused 14-file regression suite: **`342 passed / 0 skipped / 0 failed`** (`0 warnings`):
+  - `tests/test_privacy_age_and_openai_minimization.py`: **`5 passed`** (strict 18+ boolean enforcement across missing/False/None/1/`"true"`/18, DOB & ID-document field rejection, store-layer & unattested pending-tx rejection, pre-18+ v2 DB additive migration preserving legacy PBKDF2 accounts, all 5 AI endpoints verified for `store=False` + zero account PII/token/OTP leakage even with poisoned inputs, `store` omitted on custom third-party `OPENAI_BASE_URL`, analytics endpoints `404`, Cloud Sync unaffected, Desktop `v1.6.1` `session_still_valid()` compatible).
+  - `tests/test_public_beta_deploy_and_rollback.py`: **`11 passed`** (F1–F3 + real Ubuntu WSL `root` vs `daemon` suite).
   - `tests/test_web_account_registration.py`: **`11 passed`**.
-  - `tests/test_vps_lemmatize_deploy_preflight.py`: **`12 passed`** (incl. 2 real Ubuntu WSL `root` vs `daemon` P1/P2 suites and `TEST_MODE=0` real-SQLite errexit propagation).
+  - `tests/test_vps_lemmatize_deploy_preflight.py`: **`12 passed`** (incl. 2 real Ubuntu WSL `root` vs `daemon` P1/P2 suites).
   - `tests/test_hetzner_package.py` (`1`), `tests/test_login_api_compatibility.py` (`9`), `tests/test_sync_api.py` (`17`), `tests/test_openai_gpt6_luna_migration.py` (`20`), `tests/test_ai_service.py` (`1`), `tests/test_openai_reading_meaning.py` (`2`), `tests/test_listening_ai.py` (`13`), `tests/test_vocabulary_ai_enrichment.py` (`13`), `tests/test_reading_lemmatization.py` (`175`), `tests/test_c_app_ai_001_consumer_conformance.py` (`52`).

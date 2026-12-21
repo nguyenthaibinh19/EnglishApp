@@ -15,11 +15,11 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 2. Active task and scope
 
-- **Active feature branch / PR:** None open (**FEATURE FREEZE** — PR #46, PR #47, PR #48, PR #49, and PR #50 are all merged on canonical `main`).
-- **Merged PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50) (`APP_PUBLIC_BETA_CODE_REVIEW_ACCEPTED` — `TECH LEAD CODE ACCEPTED`):** Merged into canonical `main` at `e4e59162ea4e83551c68f677f05375c93cc8ba27` (approved impl `e4d9ec26d222edaa1f042a75d09947a0a91318ea`, approved review HEAD `d7d8200560aee3fe8ee8fbe06d8027b1f647d35e`; byte-for-byte parity of all non-`.ai/` files verified; `337/337` tests passed + independent Tech Lead probes passed). Accepted website dependency unchanged: `langstudyguard-web @ f6dea3081333f9e07fa3c6698217687a6ce1a5c8`. Desktop `v1.6.1` rebuild NOT required.
-  - **Deployment state:** **Production deployment: NOT STARTED. Live verification: PENDING. Public registration: NOT OPEN.** Live VPS, `.env`, Caddyfile, DBs, Brevo ops alerts, website, and EXE remain untouched. Brain sync deferred until after live deployment & verification checkpoint.
-- **Merged PR [#49](https://github.com/nguyenthaibinh19/EnglishApp/pull/49):** Merged at `912c62bf1e27` (`315/315` tests, live API smoke `7/7`); production already runs `gpt-6-luna`.
-- **Public release (`v1.6.1`):** Reading Hybrid Lemmatization (`385292eb441f`, merged `d1ab6b026a0b`) installed locally (preserving `langstudyguard.v1.5.0.exe.bak`) and published on GitHub Releases as `v1.6.1`.
+- **Active feature / review branch:** `feat/public-beta-privacy-and-age-closure` (off canonical `main` `1bab9a279188065e33fb214b66cf3f9296d47e64`, impl `b6219380f9f31fe6275dda877b1fe6be8e3165ef`) — **`DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`** (`APP_PUBLIC_BETA_FINAL_PRIVACY_AND_AGE_CLOSURE`).
+  - Changes: strict server-side **18+** boolean attestation (`age_confirmed_18_plus: true` on `/api/register` + store + `verify_registration()`, rejecting unsolicited DOB/ID fields `400`, additive `users.age_confirmed_18_plus` & `age_confirmed_at`); explicit `store=False` on official OpenAI endpoints in `OpenAIProvider._build_chat_kwargs()` (omitted on custom `OPENAI_BASE_URL` for compatibility); verified zero account PII/passwords/OTPs/tokens in all 5 AI operations; verified analytics disabled & Cloud Sync unaffected; documented 2026-12-21 Owner DPA completion (Hetzner, Resend, OpenAI; OpenAI data sharing disabled across all 3 categories), retention rules, manual GDPR procedure, and launch blockers.
+  - Test evidence (`b6219380f9f3`): 14-file focused suite **`342 passed / 0 skipped / 0 failed`** (`0 warnings`). Desktop `v1.6.1` compatible (no rebuild). Coordinated `langstudyguard-web` update required to send `age_confirmed_18_plus: true` and show `18+`.
+  - **Deployment state:** **NOT merged. Production deployment: NOT STARTED. Live verification: PENDING. Public registration: CLOSED.** Live VPS, `.env`, Caddyfile, DBs, Brevo ops alerts, website, and EXE remain untouched. Brain sync deferred.
+- **Merged on canonical `main` (`1bab9a279188`):** PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50) (`TECH LEAD CODE ACCEPTED`, merged `e4e59162ea4e`) & PR [#49](https://github.com/nguyenthaibinh19/EnglishApp/pull/49) (`gpt-6-luna` active on production). Public release: **`v1.6.1`**.
 
 ## 3. Latest Leader / Owner decisions
 
@@ -39,10 +39,10 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 ## 5. Local worktrees
 
 - `D:\EnglishApp`: unrelated `phase18b8/health-monitoring` (untouched).
-- `D:\EnglishApp-worktrees\release-v1.6.0`: canonical `main` (`6a16d6e79993`, clean release worktree).
-- `D:\EnglishApp-web-auth-pr`: PR #50 (`feature/web-account-registration-permissions`, active backend takeover worktree).
+- `D:\EnglishApp-worktrees\release-v1.6.0`: canonical `main` (`1bab9a279188`, clean release worktree).
+- `D:\EnglishApp-web-auth-pr`: `feat/public-beta-privacy-and-age-closure` (active review branch off `1bab9a279188`).
 - Original v1.5.0 backup: `C:\Users\mrbin\AppData\Local\langstudyguard\langstudyguard.v1.5.0.exe.bak` (`36,250,260` B, SHA-256 `6954DBDA…`, untouched).
 
 ## 6. Next permitted action
 
-**STOP (FEATURE FREEZE)** — Owner-controlled SSH session on Hetzner VPS executes [PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md](../procedures/PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md) from pinned canonical `main` (`e4e59162ea4e` / docs closeout HEAD): Stage 1 dark deploy (`PUBLIC_REGISTRATION_ENABLED=0`, `sudo bash deploy/hetzner/deploy_lemmatize_update.sh --public-beta`; production runs `gpt-6-luna`) → verify Caddy `X-Real-IP` → Stage 2 `--record-public-beta-activation --reason private-live-smoke` + temporary Caddy `@public_beta_signup_smoke_gate` (separate `header` directives) + 6-step private smoke with `langstudyguard-web@f6dea3081333f9e07fa3c6698217687a6ce1a5c8` + Desktop `v1.6.1` → Stage 3 public opening only after smoke passes & Owner approves → record live checkpoint in `.ai/` and sync Personal AI Brain.
+**STOP** — await ChatGPT Tech Lead review of `feat/public-beta-privacy-and-age-closure` (`b6219380f9f3` / docs HEAD). Do not merge, deploy to VPS, open public registration, rebuild Desktop EXE, modify `langstudyguard-web`, or run Brain sync until Tech Lead approves and Owner authorizes. After approval & coordinated `langstudyguard-web` 18+ update, Owner executes [PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md](../procedures/PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md).
