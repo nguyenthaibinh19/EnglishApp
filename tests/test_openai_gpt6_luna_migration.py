@@ -26,7 +26,12 @@ from ai.base import (
 )
 from ai.openai_provider import (
     DEFAULT_OPENAI_MODEL,
+    ENRICH_MAX_COMPLETION_TOKENS,
+    GRADE_MAX_COMPLETION_TOKENS,
+    LEMMATIZE_MAX_COMPLETION_TOKENS,
+    LISTENING_MAX_COMPLETION_TOKENS,
     OpenAIProvider,
+    READING_MAX_COMPLETION_TOKENS,
     is_gpt6_luna_model,
     is_reasoning_model,
 )
@@ -239,7 +244,15 @@ def test_gpt6_luna_request_payload_across_all_five_use_cases(monkeypatch):
         assert "max_tokens" not in call
         assert call["response_format"] == {"type": "json_object"}
 
-    # Lemmatize specifically enforces max_completion_tokens=160 when reasoning_effort="none"
+    # All five AI operations enforce task-specific max_completion_tokens bounds
+    assert [c["max_completion_tokens"] for c in client.calls] == [
+        GRADE_MAX_COMPLETION_TOKENS,
+        READING_MAX_COMPLETION_TOKENS,
+        LISTENING_MAX_COMPLETION_TOKENS,
+        ENRICH_MAX_COMPLETION_TOKENS,
+        LEMMATIZE_MAX_COMPLETION_TOKENS,
+    ]
+    assert client.calls[1]["max_completion_tokens"] == 4096
     assert client.calls[-1]["max_completion_tokens"] == 160
     assert provider.last_call_metrics is not None
     assert provider.last_call_metrics["requested_model"] == "gpt-6-luna"
@@ -370,8 +383,18 @@ def test_backward_compatibility_with_gpt4o_mini_and_custom_base_url(monkeypatch)
             "từ chối",
         ),
         (
+            "refusal_with_parseable_json",
+            _make_fake_response('{"lemma": "gaan", "meaning": "đi"}', refusal="Safety policy refusal"),
+            "từ chối",
+        ),
+        (
             "content_filter",
             _make_fake_response("", finish_reason="content_filter"),
+            "bộ lọc nội dung",
+        ),
+        (
+            "content_filter_with_parseable_json",
+            _make_fake_response('{"lemma": "gaan", "meaning": "đi"}', finish_reason="content_filter"),
             "bộ lọc nội dung",
         ),
         ("invalid_json", _make_fake_response("not json at all"), "không phải JSON"),
@@ -402,6 +425,136 @@ def test_chat_json_accepts_multipart_text_content():
     )
     data = provider._chat_json("sys", "usr")
     assert data == {"lemma": "het huis", "meaning": "ngôi nhà"}
+
+
+def test_long_reading_response_and_concurrent_task_limits(monkeypatch):
+    """Longer multi-paragraph Reading tests remain supported under READING_MAX_COMPLETION_TOKENS,
+    and concurrent task token limits stay isolated per thread."""
+    monkeypatch.setattr(config, "OPENAI_MODEL", "gpt-6-luna")
+    monkeypatch.setattr(config, "OPENAI_REASONING_EFFORT", "")
+    monkeypatch.setattr(config, "OPENAI_BASE_URL", None)
+
+    long_passage = "\n\n".join(
+        [
+            " ".join(["In Amsterdam reizen veel mensen elke dag met de fiets en de trein."] * 8)
+            for _ in range(4)
+        ]
+    )
+    long_reading_payload = {
+        "title": "Reizen in Nederland",
+        "level": "B2",
+        "passage": long_passage,
+        "translation_vi": "Ở Amsterdam nhiều người đi lại hàng ngày bằng xe đạp và tàu hỏa. " * 15,
+        "glossary": [{"word": f"woord_{i}", "vi": f"nghĩa {i}"} for i in range(1, 13)],
+        "question_groups": [
+            {
+                "type": "multiple_choice_single",
+                "instructions": "Chọn đáp án đúng.",
+                "questions": [
+                    {
+                        "number": n,
+                        "prompt": f"Vraag {n} over het openbaar vervoer?",
+                        "options": [
+                            {"key": "A", "text": "Optie A"},
+                            {"key": "B", "text": "Optie B"},
+                            {"key": "C", "text": "Optie C"},
+                            {"key": "D", "text": "Optie D"},
+                        ],
+                        "answer": "A",
+                        "explanation_vi": "Giải thích chi tiết cho câu hỏi.",
+                    }
+                    for n in range(1, 5)
+                ],
+            },
+            {
+                "type": "true_false_notgiven",
+                "instructions": "Chọn đúng/sai/không đề cập.",
+                "questions": [
+                    {
+                        "number": n,
+                        "prompt": f"Stelling {n}.",
+                        "answer": "TRUE",
+                        "explanation_vi": "Có nêu trong bài.",
+                    }
+                    for n in range(5, 8)
+                ],
+            },
+            {
+                "type": "vocab_matching",
+                "instructions": "Nối từ với nghĩa.",
+                "prompts": [{"number": 7 + i, "text": f"woord_{i}"} for i in range(1, 6)],
+                "options": [{"code": chr(64 + i), "text": f"nghĩa {i}"} for i in range(1, 6)],
+                "answers": ["A", "B", "C", "D", "E"],
+            },
+        ],
+    }
+
+    provider = OpenAIProvider(api_key="sk-test-valid-placeholder-key-123456", model="gpt-6-luna")
+    dutch = languages.resolve_language("nl")
+    seen_limits: dict[str, int] = {}
+    barrier = threading.Barrier(2)
+
+    def _concurrent_handler(kwargs):
+        sys_p = kwargs["messages"][0]["content"]
+        if "question_groups" in sys_p:
+            seen_limits["reading"] = kwargs["max_completion_tokens"]
+            barrier.wait(timeout=5)
+            return _make_fake_response(
+                json.dumps(long_reading_payload, ensure_ascii=False),
+                completion_tokens=2650,
+            )
+        seen_limits["lemmatize"] = kwargs["max_completion_tokens"]
+        barrier.wait(timeout=5)
+        return _make_fake_response(
+            json.dumps({"lemma": "opbellen", "meaning": "gọi điện", "part_of_speech": "verb", "note": ""}),
+            completion_tokens=40,
+        )
+
+    _attach_fake_client(provider, _concurrent_handler)
+    results = {}
+    errors = []
+
+    def _run_reading():
+        try:
+            results["reading"] = provider.generate_reading(
+                ReadingRequest(
+                    entries=[{"word": "de fiets", "meaning": "xe đạp"}],
+                    study_language=dutch,
+                    native_label="Tiếng Việt",
+                    level="B2",
+                    passage_words=350,
+                )
+            )
+        except Exception as exc:
+            errors.append(exc)
+
+    def _run_lemmatize():
+        try:
+            results["lemmatize"] = provider.lemmatize_word(
+                LemmatizeWordRequest(
+                    word="bel",
+                    sentence="Ik bel je op.",
+                    study_language=dutch,
+                    native_label="Tiếng Việt",
+                )
+            )
+        except Exception as exc:
+            errors.append(exc)
+
+    t1 = threading.Thread(target=_run_reading)
+    t2 = threading.Thread(target=_run_lemmatize)
+    t1.start()
+    t2.start()
+    t1.join(timeout=10)
+    t2.join(timeout=10)
+
+    assert not errors
+    assert seen_limits == {
+        "reading": READING_MAX_COMPLETION_TOKENS,
+        "lemmatize": LEMMATIZE_MAX_COMPLETION_TOKENS,
+    }
+    assert len(results["reading"]["groups"]) == 3
+    assert results["lemmatize"].lemma == "opbellen"
 
 
 def test_all_five_account_server_ai_routes_with_gpt6_luna_provider(monkeypatch, tmp_path):

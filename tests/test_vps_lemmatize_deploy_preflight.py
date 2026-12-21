@@ -80,7 +80,7 @@ def _to_posix(path: Path) -> str:
 
 def _parse_bash_array(script_path: Path, name: str) -> list[str]:
     text = script_path.read_text(encoding="utf-8")
-    match = re.search(rf"{name}=\((.*?)\)", text, re.S)
+    match = re.search(rf"(?m)^{re.escape(name)}=\((.*?)\)", text, re.S)
     assert match, f"{name}=(...) missing in {script_path}"
     return re.findall(r"[A-Za-z0-9_./-]+\.py", match.group(1))
 
@@ -783,6 +783,33 @@ def test_production_branch_test_mode_0_errexit_suppressed_failures_propagate(tmp
     _assert_legacy_tree_intact(paths)
 
 
+def _install_runnable_legacy_ai_stubs(paths: dict[str, Path]) -> None:
+    """Make legacy config.py and ai/openai_provider.py runnable so rollback can verify
+    the real legacy python-dotenv + OpenAIProvider._model_name() resolution."""
+    app_live = paths["app_live"]
+    (app_live / "config.py").write_text(
+        "import os\n"
+        "from dotenv import load_dotenv\n"
+        "load_dotenv()\n"
+        "OPENAI_MODEL = 'gpt-4o-mini'\n"
+        "def reload():\n"
+        "    global OPENAI_MODEL\n"
+        "    load_dotenv()\n"
+        "    OPENAI_MODEL = (os.getenv('OPENAI_MODEL') or 'gpt-4o-mini').strip()\n"
+        "reload()\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (app_live / "ai" / "openai_provider.py").write_text(
+        "import config\n"
+        "class OpenAIProvider:\n"
+        "    def _model_name(self):\n"
+        "        return config.OPENAI_MODEL or 'gpt-4o-mini'\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
 def test_deploy_set_model_and_config_rollback_preserves_secrets(tmp_path):
     """Verify --set-model updates OPENAI_MODEL with .env backup and rolls back cleanly."""
     bash = _find_bash()
@@ -813,6 +840,7 @@ def test_deploy_set_model_and_config_rollback_preserves_secrets(tmp_path):
 
     # 2. Failed deploy with --set-model gpt-6-luna -> automatic rollback restores OPENAI_MODEL=gpt-4o-mini
     paths_auto = _build_synthetic_legacy_vps(tmp_path / "auto_env_rb")
+    _install_runnable_legacy_ai_stubs(paths_auto)
     (paths_auto["app_live"] / ".env").write_text(
         "OPENAI_API_KEY=sk-sentinel-keep-me-unchanged\nOPENAI_MODEL=gpt-4o-mini\nSTUDY_SYNC_ENABLED=0\n",
         encoding="utf-8",
@@ -846,6 +874,7 @@ def test_deploy_set_model_and_config_rollback_preserves_secrets(tmp_path):
     # 3. Successful deploy with --set-model gpt-6-luna -> updates only OPENAI_MODEL, preserves key,
     #    records REPLACED_ENV .env, rejects missing .env backup on rollback, and manual --rollback restores .env
     paths_ok = _build_synthetic_legacy_vps(tmp_path / "ok_env_rb")
+    _install_runnable_legacy_ai_stubs(paths_ok)
     (paths_ok["app_live"] / ".env").write_text(
         "OPENAI_API_KEY=sk-sentinel-keep-me-unchanged\nOPENAI_MODEL=gpt-4o-mini\nSTUDY_SYNC_ENABLED=0\n",
         encoding="utf-8",
@@ -924,4 +953,325 @@ def test_deploy_set_model_and_config_rollback_preserves_secrets(tmp_path):
     assert "RESTORED .env" in r_rb.stdout
     assert "ROLLBACK_COMPLETE" in r_rb.stdout
     assert (paths_ok["app_live"] / ".env").read_bytes() == orig_ok_env
+
+
+def test_f1_ai_only_mode_isolates_caddy_and_website_and_scopes_rollback(tmp_path):
+    """F1: --ai-only updates ONLY the minimal provider/config closure and OPENAI_MODEL,
+    preserving Caddyfile (website routing), account_server.py, and peer modules byte-for-byte."""
+    bash = _find_bash()
+    env = os.environ.copy()
+    env["TEST_PYTHON"] = _to_posix(Path(sys.executable))
+
+    paths = _build_synthetic_legacy_vps(tmp_path / "ai_only")
+    _install_runnable_legacy_ai_stubs(paths)
+    custom_website_caddy = (
+        "langstudyguard.com {\n"
+        "  root * /var/www/langstudyguard-site\n"
+        "  handle /api/* { reverse_proxy 127.0.0.1:8765 }\n"
+        "  handle { file_server }\n"
+        "}\n"
+    )
+    paths["caddy"].write_text(custom_website_caddy, encoding="utf-8", newline="\n")
+    (paths["app_live"] / ".env").write_text(
+        "OPENAI_API_KEY=sk-sentinel-keep-me-unchanged\nexport OPENAI_MODEL=gpt-4o-mini\nSTUDY_SYNC_ENABLED=0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    orig_caddy_bytes = paths["caddy"].read_bytes()
+    orig_account_server_bytes = (paths["app_live"] / "account_server.py").read_bytes()
+    orig_ai_teacher_bytes = (paths["app_live"] / "ai_teacher.py").read_bytes()
+    orig_service_bytes = (paths["app_live"] / "ai" / "service.py").read_bytes()
+    orig_env_bytes = (paths["app_live"] / ".env").read_bytes()
+
+    # Run --ai-only --set-model gpt-6-luna (no domain arg required when Caddy is skipped)
+    r_ok = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "--ai-only",
+            "--set-model",
+            "gpt-6-luna",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_ok.returncode == 0, r_ok.stdout + r_ok.stderr
+    assert "PREFLIGHT_CADDY_SKIPPED" in r_ok.stdout
+    assert "STAGED_IMPORT_OK" in r_ok.stdout
+    assert "LIVE_IMPORT_OK" in r_ok.stdout
+    assert "UPDATED_ENV_MODEL gpt-6-luna" in r_ok.stdout
+    assert "EFFECTIVE_MODEL_OK model=gpt-6-luna reasoning_effort=none" in r_ok.stdout
+    assert "POST_DEPLOY_OK: mode=ai-only skip_caddy=1" in r_ok.stdout
+    assert "sk-sentinel-keep-me-unchanged" not in r_ok.stdout + r_ok.stderr
+
+    # Caddyfile, website routing, account_server.py, ai_teacher.py, ai/service.py untouched byte-for-byte
+    assert paths["caddy"].read_bytes() == orig_caddy_bytes
+    assert (paths["app_live"] / "account_server.py").read_bytes() == orig_account_server_bytes
+    assert (paths["app_live"] / "ai_teacher.py").read_bytes() == orig_ai_teacher_bytes
+    assert (paths["app_live"] / "ai" / "service.py").read_bytes() == orig_service_bytes
+    assert not (paths["app_live"] / "lemmatize_quota.py").exists()
+    assert (paths["app_live"] / "app_environment.py").is_file()
+
+    # Manifest is scoped ONLY to the 5 AI-only files + .env (ZERO REPLACED_CADDY)
+    backup_dirs = list(paths["backups"].iterdir())
+    assert len(backup_dirs) == 1
+    manifest = (backup_dirs[0] / "manifest.txt").read_text(encoding="utf-8")
+    assert "REPLACED_CADDY" not in manifest
+    assert "account_server.py" not in manifest
+    assert "REPLACED ai/openai_provider.py" in manifest
+    assert "ADDED app_environment.py" in manifest
+    assert "REPLACED_ENV .env" in manifest
+
+    # Second run in the same second creates a distinct unique backup dir (mktemp -d)
+    r_second = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "--ai-only",
+            "--set-model",
+            "gpt-6-luna",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_second.returncode == 0, r_second.stdout + r_second.stderr
+    assert len(list(paths["backups"].iterdir())) == 2
+
+    # Rollback to first backup restores original 5 AI files + .env (export OPENAI_MODEL=gpt-4o-mini)
+    # and verifies effective runtime model returns to gpt-4o-mini without touching Caddyfile
+    r_rb = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "--rollback",
+            _to_posix(backup_dirs[0]),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_rb.returncode == 0, r_rb.stdout + r_rb.stderr
+    assert "RESTORED Caddyfile" not in r_rb.stdout
+    assert "RESTORED .env" in r_rb.stdout
+    assert "EFFECTIVE_MODEL_OK model=gpt-4o-mini" in r_rb.stdout
+    assert "ROLLBACK_COMPLETE" in r_rb.stdout
+    assert paths["caddy"].read_bytes() == orig_caddy_bytes
+    assert (paths["app_live"] / ".env").read_bytes() == orig_env_bytes
+    assert not (paths["app_live"] / "app_environment.py").exists()
+
+
+def test_f2_ambiguous_env_settings_precedence_and_test_mode_0_runtime_model_checks(tmp_path):
+    """F2: reject ambiguous/conflicting .env OPENAI_MODEL declarations before mutation,
+    catch settings.json and systemd Environment= precedence overrides, and verify TEST_MODE=0
+    production paths with mocked systemctl/su/curl/chown/chmod/caddy."""
+    bash = _find_bash()
+    env = os.environ.copy()
+    env["TEST_PYTHON"] = _to_posix(Path(sys.executable))
+
+    # 1. Reproduced F2 bug: duplicate/conflicting OPENAI_MODEL + export OPENAI_MODEL in .env
+    #    MUST fail closed BEFORE mutating .env or any live file.
+    paths_dup = _build_synthetic_legacy_vps(tmp_path / "dup_env")
+    (paths_dup["app_live"] / ".env").write_text(
+        "OPENAI_API_KEY=sk-sentinel-keep\nOPENAI_MODEL=gpt-4o-mini\nexport OPENAI_MODEL=gpt-4o-mini\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    orig_dup_env = (paths_dup["app_live"] / ".env").read_bytes()
+    orig_dup_provider = (paths_dup["app_live"] / "ai" / "openai_provider.py").read_bytes()
+    r_dup = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_dup["root"]),
+            "--ai-only",
+            "--set-model",
+            "gpt-6-luna",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_dup.returncode != 0
+    assert "ENV_VALIDATION_FAILED" in r_dup.stdout + r_dup.stderr
+    assert (paths_dup["app_live"] / ".env").read_bytes() == orig_dup_env
+    assert (paths_dup["app_live"] / "ai" / "openai_provider.py").read_bytes() == orig_dup_provider
+    assert not paths_dup["backups"].exists() or list(paths_dup["backups"].iterdir()) == []
+
+    # 2. settings.json precedence override (settings.json forces gpt-4o-mini while .env has gpt-6-luna):
+    #    verify_effective_runtime_model MUST detect the mismatch and trigger automatic rollback.
+    paths_set = _build_synthetic_legacy_vps(tmp_path / "settings_override")
+    _install_runnable_legacy_ai_stubs(paths_set)
+    (paths_set["app_live"] / ".env").write_text(
+        "OPENAI_API_KEY=sk-sentinel-keep\nOPENAI_MODEL=gpt-4o-mini\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    orig_set_env = (paths_set["app_live"] / ".env").read_bytes()
+    data_dir = tmp_path / "override_data_dir"
+    data_dir.mkdir()
+    (data_dir / "settings.json").write_text(
+        json.dumps({"openai_model": "gpt-4o-mini"}), encoding="utf-8"
+    )
+    env_override = env.copy()
+    env_override["LG_DATA_DIR"] = str(data_dir)
+    r_set = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_set["root"]),
+            "--ai-only",
+            "--set-model",
+            "gpt-6-luna",
+        ],
+        env=env_override,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_set.returncode != 0
+    assert "EFFECTIVE_MODEL_FAILED" in r_set.stdout + r_set.stderr
+    assert "ROLLBACK_COMPLETE" in r_set.stdout
+    assert (paths_set["app_live"] / ".env").read_bytes() == orig_set_env
+
+    # 3. TEST_MODE=0 production-path command stubs for systemd Environment= precedence,
+    #    scoped --ai-only rollback (NEVER touches caddy), and .env chown failure propagation.
+    stub_bin = tmp_path / "stub_bin_f2"
+    stub_bin.mkdir()
+    caddy_log = tmp_path / "caddy_calls.log"
+
+    def _write_stub(name: str, body: str) -> None:
+        p = stub_bin / name
+        p.write_text("#!/bin/bash\n" + body + "\n", encoding="utf-8", newline="\n")
+        p.chmod(0o755)
+
+    caddy_log_posix = _to_posix(caddy_log)
+    _write_stub(
+        "systemctl",
+        (
+            'if [[ "$*" == *"caddy"* ]]; then echo "$*" >> "' + caddy_log_posix + '"; fi\n'
+            'if [[ "$1" == "show" ]]; then\n'
+            '  if [[ "${STUB_SHOW_RC:-0}" -ne 0 ]]; then exit "${STUB_SHOW_RC}"; fi\n'
+            '  echo "${STUB_SYSTEMD_ENV:-ACCOUNT_BIND=127.0.0.1 ACCOUNT_PORT=8765}"\n'
+            '  exit 0\n'
+            'fi\n'
+            'if [[ "$1" == "restart" && "$2" == "language-guard.service" ]]; then exit "${STUB_LG_RESTART_RC:-0}"; fi\n'
+            'if [[ "$1" == "is-active" ]]; then exit "${STUB_ACTIVE_RC:-0}"; fi\n'
+            'exit 0'
+        ),
+    )
+    _write_stub("curl", 'exit "${STUB_CURL_RC:-0}"')
+    _write_stub("caddy", f'echo "caddy $*" >> "{caddy_log_posix}"; exit 0')
+    _write_stub("chown", 'exit "${STUB_CHOWN_RC:-0}"')
+    _write_stub("chmod", "exit 0")
+    _write_stub("sleep", "exit 0")
+    _write_stub(
+        "su",
+        # su -s /bin/bash guard -c "<cmd>" -> execute <cmd> locally to exercise TEST_MODE=0 su branch
+        'while [[ $# -gt 0 && "$1" != "-c" ]]; do shift; done\n'
+        'shift\n'
+        'exec /bin/bash -c "$1"',
+    )
+
+    # Prepare a real --ai-only upgraded tree + backup first
+    paths_p0 = _build_synthetic_legacy_vps(tmp_path / "prod0_f2")
+    _install_runnable_legacy_ai_stubs(paths_p0)
+    (paths_p0["app_live"] / ".env").write_text(
+        "OPENAI_API_KEY=sk-sentinel-keep\nOPENAI_MODEL=gpt-4o-mini\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    prep = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_p0["root"]),
+            "--ai-only",
+            "--set-model",
+            "gpt-6-luna",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert prep.returncode == 0, prep.stdout + prep.stderr
+    bdir = next(paths_p0["backups"].iterdir())
+
+    script_posix = _to_posix(DEPLOY_SCRIPT)
+    stub_posix = _to_posix(stub_bin)
+    py_posix = _to_posix(Path(sys.executable))
+    app_posix = _to_posix(paths_p0["app_live"])
+    caddy_posix = _to_posix(paths_p0["caddy"])
+    bdir_posix = _to_posix(bdir)
+
+    def _run_t0(snippet: str, extra_env: dict[str, str]) -> subprocess.CompletedProcess:
+        e = os.environ.copy()
+        e.update(extra_env)
+        cmd = (
+            f'set -euo pipefail\n'
+            f'export PATH="{stub_posix}:$PATH"\n'
+            f'source "{script_posix}"\n'
+            f'TEST_MODE=0\n'
+            f'PY_BIN="{py_posix}"\n'
+            f'APP_DIR="{app_posix}"\n'
+            f'CADDYFILE_PATH="{caddy_posix}"\n'
+            f'{snippet}\n'
+        )
+        return subprocess.run(
+            [bash, "-c", cmd], env=e, capture_output=True, text=True, timeout=30, check=False
+        )
+
+    # 3a. systemd Environment= overrides OPENAI_MODEL=gpt-4o-mini -> verify_effective_runtime_model FAILS CLOSED
+    r3a = _run_t0(
+        'if ! verify_effective_runtime_model "gpt-6-luna"; then echo "SYSTEMD_OVERRIDE_CAUGHT"; else echo "FALSE_OK"; fi',
+        {"STUB_SYSTEMD_ENV": "ACCOUNT_BIND=127.0.0.1 OPENAI_MODEL=gpt-4o-mini"},
+    )
+    assert "SYSTEMD_OVERRIDE_CAUGHT" in r3a.stdout, r3a.stdout + r3a.stderr
+    assert "systemd Environment overrides" in r3a.stdout
+    assert "FALSE_OK" not in r3a.stdout
+
+    # 3b. Clean systemd Environment -> TEST_MODE=0 verify_effective_runtime_model resolves gpt-6-luna via su + python
+    r3b = _run_t0('verify_effective_runtime_model "gpt-6-luna"', {})
+    assert r3b.returncode == 0, r3b.stdout + r3b.stderr
+    assert "EFFECTIVE_MODEL_OK model=gpt-6-luna reasoning_effort=none" in r3b.stdout
+
+    # 3c. TEST_MODE=0 rollback with failing chown on .env in OR-list context -> MUST fail closed
+    r3c = _run_t0(
+        f'restore_from_backup "{bdir_posix}" || echo "OR_LIST_CAUGHT"',
+        {"STUB_CHOWN_RC": "1"},
+    )
+    assert "OR_LIST_CAUGHT" in r3c.stdout
+    assert "ROLLBACK_COMPLETE" not in r3c.stdout
+
+    # 3d. TEST_MODE=0 clean --ai-only rollback -> restores .env + 5 AI files, verifies gpt-4o-mini,
+    #     and NEVER invokes caddy or systemctl *caddy*
+    if caddy_log.exists():
+        caddy_log.unlink()
+    r3d = _run_t0(f'restore_from_backup "{bdir_posix}"', {})
+    assert r3d.returncode == 0, r3d.stdout + r3d.stderr
+    assert "ROLLBACK_COMPLETE" in r3d.stdout
+    assert "EFFECTIVE_MODEL_OK model=gpt-4o-mini" in r3d.stdout
+    assert not caddy_log.exists(), f"Caddy must not be touched by --ai-only rollback: {caddy_log.read_text()}"
+
 

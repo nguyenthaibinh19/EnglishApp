@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
+import threading
 import time
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -201,6 +203,15 @@ _VALID_REASONING_EFFORTS = frozenset(
 _REASONING_MODEL_PREFIXES = ("gpt-6", "gpt-5", "o1", "o3", "o4")
 _ACTIVE_REASONING_MIN_COMPLETION_TOKENS = 512
 
+# Task-specific completion token bounds (measured at reasoning_effort="none" on gpt-6-luna:
+# grade ~95t, reading ~1536t for A2 / headroom up to 4096t for longer B2/C1 passages,
+# listening ~68t, enrich ~114t, lemmatize ~35-41t).
+GRADE_MAX_COMPLETION_TOKENS = 700
+READING_MAX_COMPLETION_TOKENS = 4096
+LISTENING_MAX_COMPLETION_TOKENS = 600
+ENRICH_MAX_COMPLETION_TOKENS = 512
+LEMMATIZE_MAX_COMPLETION_TOKENS = 160
+
 
 def _normalized_model_id(model_name: str) -> str:
     raw = str(model_name or "").strip().lower()
@@ -286,7 +297,17 @@ class OpenAIProvider(AIProvider):
         self._timeout = timeout
         self._reasoning_effort = reasoning_effort
         self._client = None
+        self._task_local = threading.local()
         self.last_call_metrics: Optional[dict[str, Any]] = None
+
+    @contextmanager
+    def _task_token_limit(self, limit: int):
+        prev = getattr(self._task_local, "max_completion_tokens", None)
+        self._task_local.max_completion_tokens = int(limit)
+        try:
+            yield
+        finally:
+            self._task_local.max_completion_tokens = prev
 
     def _resolve_key(self) -> str:
         key = self._api_key if self._api_key is not None else config.OPENAI_API_KEY
@@ -372,7 +393,15 @@ class OpenAIProvider(AIProvider):
         elif temperature is not None:
             create_kwargs["temperature"] = float(temperature)
 
-        raw_limit = max_completion_tokens if max_completion_tokens is not None else max_tokens
+        raw_limit = (
+            max_completion_tokens
+            if max_completion_tokens is not None
+            else (
+                max_tokens
+                if max_tokens is not None
+                else getattr(self._task_local, "max_completion_tokens", None)
+            )
+        )
         if raw_limit is not None:
             limit = int(raw_limit)
             if limit < 1:
@@ -438,9 +467,11 @@ class OpenAIProvider(AIProvider):
             **_extract_usage_metrics(response),
         }
 
-        if refusal and not content:
+        # Fail closed unconditionally on refusal or content filtering, even if
+        # parseable JSON text is also present in message.content.
+        if refusal:
             raise AIError("AI từ chối tạo phản hồi cho yêu cầu này.")
-        if finish_reason == "content_filter" and not content:
+        if finish_reason == "content_filter":
             raise AIError("Phản hồi của AI bị bộ lọc nội dung chặn.")
         if finish_reason == "length" and not content:
             raise AIError("AI chạm giới hạn token trước khi tạo nội dung JSON.")
@@ -473,17 +504,18 @@ class OpenAIProvider(AIProvider):
             f"Nghĩa ({native}): {request.meaning or '(không có)'}\n"
             f"Câu của học viên: {request.user_sentence.strip()}"
         )
-        data = self._chat_json(
-            _SENTENCE_SYSTEM.format(
-                level=level,
-                name_en=lang.name_en,
-                name_vi=lang.name_vi,
-                native=native,
-                articles=", ".join(lang.articles) or "(không có)",
-            ),
-            user_prompt,
-            temperature=0.2,
-        )
+        with self._task_token_limit(GRADE_MAX_COMPLETION_TOKENS):
+            data = self._chat_json(
+                _SENTENCE_SYSTEM.format(
+                    level=level,
+                    name_en=lang.name_en,
+                    name_vi=lang.name_vi,
+                    native=native,
+                    articles=", ".join(lang.articles) or "(không có)",
+                ),
+                user_prompt,
+                temperature=0.2,
+            )
         return GradeResult(
             is_correct_usage=bool(data.get("is_correct_usage")),
             score=float(data.get("score") or 0.0),
@@ -522,9 +554,10 @@ class OpenAIProvider(AIProvider):
         last_error = None
         for attempt in range(2):
             try:
-                data = self._chat_json(
-                    system_prompt, user_prompt, temperature=0.7 if attempt else 0.5
-                )
+                with self._task_token_limit(READING_MAX_COMPLETION_TOKENS):
+                    data = self._chat_json(
+                        system_prompt, user_prompt, temperature=0.7 if attempt else 0.5
+                    )
                 test = normalize_test(data)
                 test["source"] = "ai"
                 test["target_words"] = [strip_tags(entry_word(entry)) for entry in words]
@@ -574,11 +607,12 @@ class OpenAIProvider(AIProvider):
         last_error = None
         for attempt in range(2):
             try:
-                data = self._chat_json(
-                    system_prompt,
-                    user_prompt,
-                    temperature=0.35 if attempt else 0.25,
-                )
+                with self._task_token_limit(LISTENING_MAX_COMPLETION_TOKENS):
+                    data = self._chat_json(
+                        system_prompt,
+                        user_prompt,
+                        temperature=0.35 if attempt else 0.25,
+                    )
                 return normalize_listening_item(data)
             except (AIError, ListeningContentError, ValueError, TypeError) as error:
                 last_error = error
@@ -604,14 +638,15 @@ class OpenAIProvider(AIProvider):
             f"meaning={meaning}\n"
             f"part_of_speech={pos_hint or '(unknown)'}\n"
         )
-        data = self._chat_json(
-            _ENRICHMENT_SYSTEM.format(
-                name_en=lang.name_en,
-                native=native,
-            ),
-            user_prompt,
-            temperature=0.2,
-        )
+        with self._task_token_limit(ENRICH_MAX_COMPLETION_TOKENS):
+            data = self._chat_json(
+                _ENRICHMENT_SYSTEM.format(
+                    name_en=lang.name_en,
+                    native=native,
+                ),
+                user_prompt,
+                temperature=0.2,
+            )
         return sanitize_enrichment_ai_payload(data)
 
     def lemmatize_word(self, request: LemmatizeWordRequest) -> LemmatizeWordResult:
@@ -643,6 +678,6 @@ class OpenAIProvider(AIProvider):
             ),
             user_prompt,
             temperature=0.1,
-            max_tokens=160,
+            max_tokens=LEMMATIZE_MAX_COMPLETION_TOKENS,
         )
         return sanitize_lemmatize_ai_payload(data)
