@@ -1,6 +1,6 @@
 # Free Public Beta — Account Registration, AI Quotas, Cost Proposal & Learning-Statistics Contract
 
-> Status: **Base PR #50 merged on canonical `main` (`1bab9a279188`); 18+ & OpenAI `store=False` privacy closure on review branch `feat/public-beta-privacy-and-age-closure` — PENDING TECH LEAD REVIEW. NOT DEPLOYED TO PRODUCTION. PUBLIC REGISTRATION CLOSED.**
+> Status: **Live Production VPS runs deployed PR #50 (`1bab9a279188`, `PUBLIC_REGISTRATION_ENABLED=0`, `gpt-6-luna`, durable activation marker present); PR #51 (`feat/public-beta-privacy-and-age-closure`, impl `5a5e8742eca8`) adds 18+ enforcement, OpenAI `store=False`, monotonic non-reusable `user_id` & GDPR erasure safety — PENDING TECH LEAD REVIEW. PR #51 NOT MERGED / NOT DEPLOYED. PUBLIC REGISTRATION CLOSED.**
 
 ## 1. Product Model & Identity Architecture (F1)
 
@@ -36,7 +36,7 @@ The previously proposed 10,500 global AI calls/day is **retired**. The implement
 - Under the **600 combined calls/day** hard server cap:
   - Typical mixed usage (~650 avg tokens/call): ~390k tokens/day (~11.7M tokens/month).
   - Worst-case adversarial mix (maxing out 80 reading + 80 listening + 250 grade + 150 enrich + 40 lemmatize = 600 calls/day): ~550k tokens/day (~16.5M tokens/month).
-  - Paired with an Owner-set **OpenAI monthly hard spending cap** (recommended initial cap: **\$15–\$25 USD/month**), spend is strictly bounded both at the application layer (`ai_quota.db` + `AI_EMERGENCY_DISABLE=1`) and at the billing layer.
+  - Paired with Owner-verified billing controls in the OpenAI Dashboard (do **not** assume an unverified dollar cap is enforced), spend is bounded at the application layer by verified `AI_GLOBAL_DAILY_LIMIT=600` (`ai_quota.db`) and the `AI_EMERGENCY_DISABLE=1` kill switch.
 - **Auth & Transactional Email Protection (`app/auth_limits.py` → `auth_limits.db`):**
   - Stores only SHA-256 digests of rate-limit bucket keys.
   - Uses trusted-proxy IP extraction (`TRUSTED_PROXY_IPS=127.0.0.1,::1` + Caddy `header_up X-Real-IP {remote_host}`); ignores client-spoofed forwarding headers from untrusted peers.
@@ -54,7 +54,7 @@ The previously proposed 10,500 global AI calls/day is **retired**. The implement
 - **Data Controller:** Independent individual developer in the Netherlands; public support & privacy contact: `mrbin12192003@gmail.com`. No KvK/company registration is claimed.
 - **Pseudonymous data accuracy:** `user_id`, `ai_quota.db` usage counters, and `auth_limits.db` hashed buckets are **pseudonymous personal data** under GDPR when linkable to an account — never represented as "anonymous data".
 - **Age eligibility (Owner-approved 2026-12-21):** Minimum age **18 years** (replacing the prior 16+ proposal). Enforced server-side via strict boolean `"age_confirmed_18_plus": true` on `POST /api/register` (and `verify_registration()`). No date of birth or identity documents are collected or accepted.
-- **Processor DPAs & OpenAI data sharing (Owner-verified 2026-12-21):** Hetzner, Resend, and OpenAI DPAs have been executed and reviewed by the Owner; OpenAI API data sharing is disabled across all three categories, and `OpenAIProvider` explicitly sends `store=False` on official OpenAI endpoints across all five AI operations (zero account PII/passwords/OTPs/tokens sent to OpenAI). Signed DPAs and private controller details are kept offline and never committed to Git.
+- **Processor DPAs, OpenAI handling & retention accuracy (Owner-verified 2026-12-21):** Hetzner, Resend, and OpenAI DPAs have been executed and reviewed by the Owner (kept offline; never committed to Git). OpenAI API data sharing is disabled across all three categories, and `OpenAIProvider` explicitly sends `store=False` on official OpenAI endpoints across all five AI operations (zero account PII/passwords/OTPs/tokens sent to OpenAI); standard OpenAI API abuse-monitoring retention under the OpenAI DPA/policy remains distinct. Rolling local backups use **count-based** retention (`KEEP = 14` newest snapshots, not guaranteed 14-day wall-clock expiry); offsite backups (Phase 18B.9) are paused/not configured; root-owned pre-migration archives require manual scheduled deletion. GDPR Art. 12 data-request deadline is **one month** (with statutory exceptions). Account IDs are strictly monotonic and non-reusable (`schema_meta['last_allocated_user_id']` + SQLite triggers + `erased_user_ids` ledger + `account_store.erase_account_records()`), preventing cross-account data exposure and disaster-restore resurrection.
 - **No analytics pipeline in this launch:** Only the voluntary boolean preference `users.research_opt_in` (default `0`, toggleable anytime via `POST /api/preferences/consent`, with zero impact on Free Public Beta access) is implemented now.
 
 ### Documented Future Minimal Learning-Statistics Contract (Schema v1 — Not Yet Collecting)
