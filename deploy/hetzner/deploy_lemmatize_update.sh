@@ -1,7 +1,17 @@
 #!/bin/bash
 # Safe, bounded production updater for LangStudyGuard Hetzner backend.
-# Preserves accounts.db, study_sync.db, STUDY_SYNC_ENABLED, all systemd
-# backup/health timers, and /opt/language-guard-offbox untouched.
+# Preserves accounts.db, study_sync.db, STUDY_SYNC_ENABLED, historical backups
+# under /var/backups/language-guard, all systemd backup/health timers, and
+# /opt/language-guard-offbox untouched.
+#
+# Trust-boundary invariants:
+# - Never executes guard-writable APP_DIR/venv Python code as root; all root-side
+#   operations use root-owned system Python (/usr/bin/python3 -I, stdlib-only).
+# - Stores migration backups under a separately trusted root-owned 0700 hierarchy
+#   (/var/backups/language-guard-admin/updates), validating every parent ancestor.
+# - Verifies the effective runtime provider model against the actual running
+#   systemd service process context (/proc/<MainPID>/environ + settings.json + .env)
+#   without printing secrets or dumping the process environment.
 #
 # Production usage on the Hetzner VPS (from a clean checkout of canonical main):
 #   # 1. Isolated AI/model migration ONLY (preserves /etc/caddy/Caddyfile & website routing byte-for-byte):
@@ -14,15 +24,18 @@
 #   sudo bash deploy/hetzner/deploy_lemmatize_update.sh langstudyguard.com
 #
 # Manual rollback to a previously recorded backup directory (scoped strictly to changed files):
-#   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard/server-updates/<backup-id>
+#   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard-admin/updates/<backup-id>
 set -euo pipefail
 
 SRC="$(cd "$(dirname "$0")/../.." && pwd)"
 APP_DIR="/opt/language-guard"
-BACKUP_ROOT="/var/backups/language-guard/server-updates"
+BACKUP_ROOT="/var/backups/language-guard-admin/updates"
+LEGACY_GUARD_BACKUP_DIR="/var/backups/language-guard"
 CADDYFILE_PATH="/etc/caddy/Caddyfile"
 APP_USER="guard"
 PY_BIN="${APP_DIR}/venv/bin/python"
+SYSTEM_PY_BIN="${SYSTEM_PY_BIN:-/usr/bin/python3}"
+PROC_ROOT="${PROC_ROOT:-/proc}"
 TEST_MODE=0
 FAIL_STAGE=""
 MODE="deploy"
@@ -69,32 +82,191 @@ REQUIRED_EXISTING_PEERS=(
   vocabulary_model.py
 )
 
+to_py_path() {
+  local p="$1"
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -m "${p}"
+  else
+    printf '%s\n' "${p}"
+  fi
+}
+
+verify_trusted_system_python() {
+  if [[ "${TEST_MODE}" -eq 1 ]]; then
+    [[ -n "${SYSTEM_PY_BIN}" ]] || return 1
+    return 0
+  fi
+  if [[ -z "${SYSTEM_PY_BIN}" || ! -x "${SYSTEM_PY_BIN}" ]]; then
+    echo "TRUST_BOUNDARY_FAILED: trusted system python not executable at ${SYSTEM_PY_BIN}"
+    return 1
+  fi
+  local real_py
+  real_py="$(readlink -f "${SYSTEM_PY_BIN}")" || {
+    echo "TRUST_BOUNDARY_FAILED: cannot resolve system python ${SYSTEM_PY_BIN}"
+    return 1
+  }
+  if [[ "${real_py}" == "${APP_DIR}" || "${real_py}" == "${APP_DIR}/"* ]]; then
+    echo "TRUST_BOUNDARY_FAILED: refusing guard-owned python as root (${real_py})"
+    return 1
+  fi
+  if [[ "$(uname -s)" == "Linux" ]]; then
+    local py_uid py_perm
+    py_uid="$(stat -c '%u' "${real_py}")" || return 1
+    py_perm="$(stat -c '%a' "${real_py}")" || return 1
+    if [[ "${py_uid}" != "0" ]]; then
+      echo "TRUST_BOUNDARY_FAILED: system python ${real_py} is not root-owned (uid=${py_uid})"
+      return 1
+    fi
+    # Reject group-writable or world-writable system python binary (octal 022).
+    if (( (8#${py_perm} & 8#022) != 0 )); then
+      echo "TRUST_BOUNDARY_FAILED: system python ${real_py} is group/world writable (mode=${py_perm})"
+      return 1
+    fi
+  fi
+  return 0
+}
+
+run_root_python() {
+  # Execute stdlib-only Python as root using -I (isolated mode: ignores PYTHONPATH,
+  # PYTHON*, user site-packages, and CWD). Never uses guard-owned PY_BIN.
+  verify_trusted_system_python || return 1
+  "${SYSTEM_PY_BIN}" -I "$@" || return 1
+  return 0
+}
+
 run_as_app_user() {
+  # The ONLY function permitted to invoke guard-owned PY_BIN.
+  # In TEST_MODE=0, ALWAYS drops privileges to APP_USER via su before invoking PY_BIN.
   local workdir="$1"
   local py_code="$2"
-  local extra_model_env="${3:-}"
+  shift 2
+  local -a extra_env=("$@")
+
   if [[ "${TEST_MODE}" -eq 1 ]]; then
     (
       cd "${workdir}" || exit 1
-      if [[ -n "${extra_model_env}" ]]; then
-        env -u STUDY_SYNC_ENABLED -u STUDY_SYNC_DIR -u OPENAI_REASONING_EFFORT \
-          OPENAI_MODEL="${extra_model_env}" PYTHONPATH="${workdir}" PYTHONDONTWRITEBYTECODE=1 \
-          "${PY_BIN}" -c "${py_code}"
-      else
-        env -u STUDY_SYNC_ENABLED -u STUDY_SYNC_DIR -u OPENAI_MODEL -u OPENAI_REASONING_EFFORT \
-          PYTHONPATH="${workdir}" PYTHONDONTWRITEBYTECODE=1 \
-          "${PY_BIN}" -c "${py_code}"
-      fi
+      env -u STUDY_SYNC_ENABLED -u STUDY_SYNC_DIR -u OPENAI_MODEL -u OPENAI_REASONING_EFFORT -u OPENAI_BASE_URL \
+        ${extra_env[@]+"${extra_env[@]}"} PYTHONPATH="${workdir}" PYTHONDONTWRITEBYTECODE=1 \
+        "${PY_BIN}" -c "${py_code}"
     ) || return 1
   else
-    if [[ -n "${extra_model_env}" ]]; then
-      su -s /bin/bash "${APP_USER}" -c \
-        "cd '${workdir}' && env -u STUDY_SYNC_ENABLED -u STUDY_SYNC_DIR -u OPENAI_REASONING_EFFORT OPENAI_MODEL='${extra_model_env}' PYTHONPATH='${workdir}' PYTHONDONTWRITEBYTECODE=1 '${PY_BIN}' -c \"${py_code}\"" || return 1
-    else
-      su -s /bin/bash "${APP_USER}" -c \
-        "cd '${workdir}' && env -u STUDY_SYNC_ENABLED -u STUDY_SYNC_DIR -u OPENAI_MODEL -u OPENAI_REASONING_EFFORT PYTHONPATH='${workdir}' PYTHONDONTWRITEBYTECODE=1 '${PY_BIN}' -c \"${py_code}\"" || return 1
-    fi
+    local env_assigns=""
+    local kv
+    for kv in ${extra_env[@]+"${extra_env[@]}"}; do
+      [[ -z "${kv}" ]] && continue
+      # Only allowlisted safe env vars (no single quotes) are passed here.
+      if [[ "${kv}" == *"'"* ]]; then
+        echo "TRUST_BOUNDARY_FAILED: unsafe character in app-user env assignment"
+        return 1
+      fi
+      env_assigns+=" '${kv}'"
+    done
+    su -s /bin/bash "${APP_USER}" -c \
+      "cd '${workdir}' && env -u STUDY_SYNC_ENABLED -u STUDY_SYNC_DIR -u OPENAI_MODEL -u OPENAI_REASONING_EFFORT -u OPENAI_BASE_URL${env_assigns} PYTHONPATH='${workdir}' PYTHONDONTWRITEBYTECODE=1 '${PY_BIN}' -c \"${py_code}\"" || return 1
   fi
+  return 0
+}
+
+validate_root_backup_hierarchy() {
+  local target_dir="$1"
+  local require_target_exists="${2:-1}"
+  local enforce_root_uid="0"
+  if [[ "${TEST_MODE}" -eq 0 && "$(uname -s)" == "Linux" ]]; then
+    enforce_root_uid="1"
+  fi
+  local py_target py_app py_legacy py_broot
+  py_target="$(to_py_path "${target_dir}")"
+  py_app="$(to_py_path "${APP_DIR}")"
+  py_legacy="$(to_py_path "${LEGACY_GUARD_BACKUP_DIR}")"
+  py_broot="$(to_py_path "${BACKUP_ROOT}")"
+
+  run_root_python - "${py_target}" "${require_target_exists}" "${enforce_root_uid}" "${py_app}" "${py_legacy}" "${py_broot}" <<'PY' || return 1
+import os
+import stat
+import sys
+
+target_raw = sys.argv[1]
+require_exists = sys.argv[2] == "1"
+enforce_root_uid = sys.argv[3] == "1"
+app_dir = os.path.normpath(sys.argv[4])
+legacy_guard_dir = os.path.normpath(sys.argv[5])
+backup_root = os.path.normpath(sys.argv[6])
+
+if not target_raw or not os.path.isabs(target_raw):
+    print(f"BACKUP_TRUST_FAILED: backup path must be absolute: {target_raw}")
+    sys.exit(1)
+
+norm = os.path.normpath(target_raw)
+for forbidden in (app_dir, legacy_guard_dir):
+    if norm == forbidden or norm.startswith(forbidden + os.sep):
+        print(f"BACKUP_TRUST_FAILED: refusing guard-owned path {norm} (under {forbidden})")
+        sys.exit(1)
+
+# Walk every ancestor component from root down to target without following symlinks.
+parts = []
+cur = norm
+while True:
+    parts.append(cur)
+    parent = os.path.dirname(cur)
+    if parent == cur:
+        break
+    cur = parent
+parts.reverse()
+
+backup_admin_parent = os.path.dirname(backup_root)
+
+for idx, comp in enumerate(parts):
+    try:
+        st = os.lstat(comp)
+    except FileNotFoundError:
+        if require_exists:
+            print(f"BACKUP_TRUST_FAILED: path component missing: {comp}")
+            sys.exit(1)
+        # Allow missing leaf components only during pre-creation check of BACKUP_ROOT
+        # (their existing ancestors must still be verified above).
+        if idx == 0:
+            print(f"BACKUP_TRUST_FAILED: root missing: {comp}")
+            sys.exit(1)
+        break
+    if stat.S_ISLNK(st.st_mode):
+        print(f"BACKUP_TRUST_FAILED: refusing symlink in backup hierarchy: {comp}")
+        sys.exit(1)
+    if not stat.S_ISDIR(st.st_mode):
+        print(f"BACKUP_TRUST_FAILED: non-directory in backup hierarchy: {comp}")
+        sys.exit(1)
+    if enforce_root_uid:
+        if st.st_uid != 0:
+            print(f"BACKUP_TRUST_FAILED: component not root-owned (uid={st.st_uid}): {comp}")
+            sys.exit(1)
+        mode = stat.S_IMODE(st.st_mode)
+        if mode & 0o022:
+            print(f"BACKUP_TRUST_FAILED: component is group/world writable (mode={oct(mode)}): {comp}")
+            sys.exit(1)
+        # Admin backup parent, BACKUP_ROOT, and backup-id dir must be strictly 0700 (no group/other access).
+        is_private_dir = (
+            comp == backup_admin_parent
+            or comp == backup_root
+            or comp.startswith(backup_root + os.sep)
+            or (require_exists and comp == norm)
+        )
+        if is_private_dir and (mode & 0o077):
+            print(f"BACKUP_TRUST_FAILED: backup dir must be mode 0700 (got {oct(mode)}): {comp}")
+            sys.exit(1)
+
+if require_exists and enforce_root_uid:
+    env_bak = os.path.join(norm, ".env")
+    if os.path.lexists(env_bak):
+        st_env = os.lstat(env_bak)
+        if stat.S_ISLNK(st_env.st_mode) or not stat.S_ISREG(st_env.st_mode):
+            print(f"BACKUP_TRUST_FAILED: backup .env is not a regular file: {env_bak}")
+            sys.exit(1)
+        if st_env.st_uid != 0:
+            print(f"BACKUP_TRUST_FAILED: backup .env not root-owned (uid={st_env.st_uid})")
+            sys.exit(1)
+        if stat.S_IMODE(st_env.st_mode) & 0o077:
+            print(f"BACKUP_TRUST_FAILED: backup .env must be mode 0600 (got {oct(stat.S_IMODE(st_env.st_mode))})")
+            sys.exit(1)
+PY
   return 0
 }
 
@@ -206,51 +378,113 @@ validate_env_model_file() {
     echo "Refusing .env validation: regular file not found at ${env_dir}/.env"
     return 1
   fi
+  # Root-side stdlib-only validation (never runs guard-writable Python as root).
   (
     cd "${env_dir}" || exit 1
-    "${PY_BIN}" - <<'PY'
+    run_root_python - <<'PY'
 import re
 import sys
 from pathlib import Path
-from dotenv import dotenv_values
 
 env_path = Path(".env")
-text = env_path.read_text(encoding="utf-8")
-decl_pat = re.compile(r"^\s*(?:export\s+)?OPENAI_MODEL\s*=")
-matches = [
-    idx + 1
-    for idx, line in enumerate(text.splitlines())
-    if decl_pat.match(line)
-]
-if len(matches) > 1:
-    print(
-        f"ENV_VALIDATION_FAILED: ambiguous/conflicting OPENAI_MODEL declarations on lines {matches}"
-    )
+if env_path.is_symlink() or not env_path.is_file():
+    print("ENV_VALIDATION_FAILED: .env must be a regular file")
     sys.exit(1)
 
-parsed = dotenv_values(env_path)
-if parsed is None:
-    print("ENV_VALIDATION_FAILED: unable to parse .env")
+text = env_path.read_text(encoding="utf-8")
+kv_pat = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+model_lines = []
+for idx, raw_line in enumerate(text.splitlines(), start=1):
+    stripped = raw_line.strip()
+    if not stripped or stripped.startswith("#"):
+        continue
+    m = kv_pat.match(raw_line)
+    if not m:
+        print(f"ENV_VALIDATION_FAILED: malformed .env entry on line {idx}")
+        sys.exit(1)
+    key, raw_val = m.group(1), m.group(2).strip()
+    if raw_val.startswith("'") and (len(raw_val) < 2 or not raw_val.endswith("'")):
+        print(f"ENV_VALIDATION_FAILED: unclosed single quote on line {idx}")
+        sys.exit(1)
+    if raw_val.startswith('"') and (len(raw_val) < 2 or not raw_val.endswith('"')):
+        print(f"ENV_VALIDATION_FAILED: unclosed double quote on line {idx}")
+        sys.exit(1)
+    if key == "OPENAI_MODEL":
+        model_lines.append(idx)
+
+if len(model_lines) > 1:
+    print(
+        f"ENV_VALIDATION_FAILED: ambiguous/conflicting OPENAI_MODEL declarations on lines {model_lines}"
+    )
     sys.exit(1)
-print(f"ENV_PREFLIGHT_OK declarations={len(matches)}")
+print(f"ENV_PREFLIGHT_OK declarations={len(model_lines)}")
 PY
   ) || return 1
   return 0
 }
 
 read_dotenv_model() {
+  # Root-side stdlib-only parser reading backup or live .env without invoking guard venv.
+  # Prints "SET:<model>" or "UNSET:"; exits non-zero on missing/malformed/ambiguous .env.
   local env_dir="$1"
   if [[ ! -f "${env_dir}/.env" || -L "${env_dir}/.env" ]]; then
+    echo "ENV_READ_FAILED: regular .env not found in ${env_dir}" >&2
     return 1
   fi
   (
     cd "${env_dir}" || exit 1
-    "${PY_BIN}" - <<'PY'
+    run_root_python - <<'PY'
+import re
+import sys
 from pathlib import Path
-from dotenv import dotenv_values
 
-val = str(dotenv_values(Path(".env")).get("OPENAI_MODEL") or "").strip()
-print(val)
+env_path = Path(".env")
+if env_path.is_symlink() or not env_path.is_file():
+    print("ENV_READ_FAILED: .env must be a regular file", file=sys.stderr)
+    sys.exit(1)
+
+text = env_path.read_text(encoding="utf-8")
+kv_pat = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+found = []
+
+def _unquote(val: str) -> str:
+    val = val.strip()
+    if not val:
+        return ""
+    if val[0] == "'":
+        if len(val) < 2 or val[-1] != "'":
+            raise ValueError("unclosed single quote")
+        return val[1:-1]
+    if val[0] == '"':
+        if len(val) < 2 or val[-1] != '"':
+            raise ValueError("unclosed double quote")
+        return val[1:-1]
+    # Unquoted: strip inline comment preceded by whitespace.
+    val = re.sub(r"\s+#.*$", "", val).strip()
+    return val
+
+for idx, raw_line in enumerate(text.splitlines(), start=1):
+    stripped = raw_line.strip()
+    if not stripped or stripped.startswith("#"):
+        continue
+    m = kv_pat.match(raw_line)
+    if not m:
+        print(f"ENV_READ_FAILED: malformed line {idx}", file=sys.stderr)
+        sys.exit(1)
+    if m.group(1) == "OPENAI_MODEL":
+        try:
+            found.append(_unquote(m.group(2)).strip())
+        except ValueError as err:
+            print(f"ENV_READ_FAILED: {err} on line {idx}", file=sys.stderr)
+            sys.exit(1)
+
+if len(found) > 1:
+    print("ENV_READ_FAILED: ambiguous OPENAI_MODEL declarations", file=sys.stderr)
+    sys.exit(1)
+if len(found) == 1 and found[0]:
+    print("SET:" + found[0])
+else:
+    print("UNSET:")
 PY
   ) || return 1
   return 0
@@ -265,34 +499,49 @@ update_env_model() {
   fi
   validate_env_model_file "${env_dir}" || return 1
 
+  # Perform deterministic .env mutation with root-owned system python -I (stdlib-only).
   local tmp_name
   tmp_name="$(
     cd "${env_dir}" || exit 1
-    TARGET_MODEL_VALUE="${new_model}" "${PY_BIN}" - <<'PY'
+    run_root_python - "${new_model}" <<'PY'
 import os
 import re
 import sys
 import tempfile
 from pathlib import Path
-from dotenv import dotenv_values
 
-target_model = os.environ["TARGET_MODEL_VALUE"].strip()
+target_model = sys.argv[1].strip()
 env_path = Path(".env")
 orig_text = env_path.read_text(encoding="utf-8")
-orig_parsed = dict(dotenv_values(env_path))
 
-decl_pat = re.compile(r"^\s*(?:export\s+)?OPENAI_MODEL\s*=")
-lines = orig_text.splitlines(keepends=True)
-matched_indices = [i for i, line in enumerate(lines) if decl_pat.match(line)]
+kv_pat = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+
+def _parse_map(content: str) -> tuple[dict[str, str], list[int]]:
+    parsed: dict[str, str] = {}
+    model_indices: list[int] = []
+    for idx, line in enumerate(content.splitlines()):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = kv_pat.match(line)
+        if not m:
+            raise ValueError(f"malformed line {idx + 1}")
+        k, raw_v = m.group(1), m.group(2).strip()
+        if k == "OPENAI_MODEL":
+            model_indices.append(idx)
+        parsed[k] = raw_v
+    return parsed, model_indices
+
+orig_map, matched_indices = _parse_map(orig_text)
 if len(matched_indices) > 1:
     print(f"ENV_UPDATE_FAILED: ambiguous OPENAI_MODEL lines {matched_indices}", file=sys.stderr)
     sys.exit(1)
 
+lines = orig_text.splitlines(keepends=True)
 newline = "\r\n" if "\r\n" in orig_text else "\n"
 new_line = f"OPENAI_MODEL={target_model}{newline}"
 if len(matched_indices) == 1:
-    idx = matched_indices[0]
-    lines[idx] = new_line
+    lines[matched_indices[0]] = new_line
 else:
     if lines and not lines[-1].endswith(("\n", "\r")):
         lines[-1] = lines[-1] + newline
@@ -303,14 +552,15 @@ try:
     os.chmod(tmp_path, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
         handle.write("".join(lines))
-    new_parsed = dict(dotenv_values(Path(tmp_path)))
-    if str(new_parsed.get("OPENAI_MODEL") or "").strip() != target_model:
-        print("ENV_UPDATE_FAILED: python-dotenv did not resolve updated OPENAI_MODEL", file=sys.stderr)
+    new_text = Path(tmp_path).read_text(encoding="utf-8")
+    new_map, new_indices = _parse_map(new_text)
+    if len(new_indices) != 1 or new_map.get("OPENAI_MODEL") != target_model:
+        print("ENV_UPDATE_FAILED: updated .env did not resolve target OPENAI_MODEL", file=sys.stderr)
         sys.exit(1)
-    for k, v in orig_parsed.items():
+    for k, v in orig_map.items():
         if k == "OPENAI_MODEL":
             continue
-        if new_parsed.get(k) != v:
+        if new_map.get(k) != v:
             print(f"ENV_UPDATE_FAILED: unrelated key mutated ({k})", file=sys.stderr)
             sys.exit(1)
     print(Path(tmp_path).name)
@@ -335,15 +585,25 @@ PY
     chmod 0600 "${env_dir}/${tmp_name}" || { rm -f "${env_dir}/${tmp_name}"; return 1; }
   fi
   mv -f "${env_dir}/${tmp_name}" "${env_dir}/.env" || { rm -f "${env_dir}/${tmp_name}"; return 1; }
+
+  # Cross-check updated .env using python-dotenv ONLY under APP_USER (never as root).
+  run_as_app_user "${env_dir}" \
+    "from pathlib import Path; from dotenv import dotenv_values; val = str(dotenv_values(Path('.env')).get('OPENAI_MODEL') or '').strip(); assert val == '${new_model}', val" || {
+    echo "ENV_UPDATE_FAILED: app python-dotenv did not resolve OPENAI_MODEL=${new_model}"
+    return 1
+  }
   return 0
 }
 
 verify_effective_runtime_model() {
   local expected_model="$1"
-  if [[ -z "${expected_model}" ]]; then
-    return 0
+  local allow_unset="${2:-0}"
+
+  if [[ -z "${expected_model}" && "${allow_unset}" != "allow_unset" ]]; then
+    echo "EFFECTIVE_MODEL_FAILED: expected model is empty"
+    return 1
   fi
-  if ! is_safe_model_name "${expected_model}"; then
+  if [[ -n "${expected_model}" ]] && ! is_safe_model_name "${expected_model}"; then
     echo "EFFECTIVE_MODEL_FAILED: unsafe expected model ${expected_model}"
     return 1
   fi
@@ -352,33 +612,120 @@ verify_effective_runtime_model() {
     return 1
   fi
 
-  # Check systemd service environment precedence in production mode (TEST_MODE=0):
-  # process Environment= overrides .env because python-dotenv uses override=False.
-  local systemd_model=""
+  # In production mode (TEST_MODE=0), inspect the ACTUAL running systemd service process
+  # (ActiveState, SubState, MainPID, WorkingDirectory, Environment, EnvironmentFiles,
+  # and /proc/<MainPID>/environ) using root-owned system python -I.
+  # Extracts ONLY allowlisted non-secret keys (never reads/prints OPENAI_API_KEY or dumps environ).
+  local -a proc_env_args=()
   if [[ "${TEST_MODE}" -eq 0 ]]; then
-    local env_line token
-    env_line="$(systemctl show -p Environment --value language-guard.service)" || {
-      echo "EFFECTIVE_MODEL_FAILED: unable to inspect language-guard.service Environment"
+    local svc_info
+    svc_info="$(systemctl show -p ActiveState -p SubState -p MainPID -p WorkingDirectory -p Environment -p EnvironmentFiles language-guard.service)" || {
+      echo "EFFECTIVE_MODEL_FAILED: unable to inspect language-guard.service via systemctl show"
       return 1
     }
-    for token in ${env_line}; do
-      if [[ "${token}" == OPENAI_MODEL=* ]]; then
-        systemd_model="${token#OPENAI_MODEL=}"
-        if [[ "${systemd_model}" != "${expected_model}" ]]; then
-          echo "EFFECTIVE_MODEL_FAILED: systemd Environment overrides OPENAI_MODEL=${systemd_model} (expected ${expected_model})"
-          return 1
-        fi
-      fi
-    done
+
+    local extracted_lines py_app_dir py_proc_root
+    py_app_dir="$(to_py_path "${APP_DIR}")"
+    py_proc_root="$(to_py_path "${PROC_ROOT}")"
+    extracted_lines="$(
+      run_root_python - "${py_app_dir}" "${py_proc_root}" "${svc_info}" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+expected_app_dir = os.path.normpath(sys.argv[1])
+proc_root = Path(sys.argv[2])
+svc_text = sys.argv[3]
+props: dict[str, str] = {}
+for line in svc_text.splitlines():
+    if "=" in line:
+        k, v = line.split("=", 1)
+        props[k.strip()] = v.strip()
+
+active = props.get("ActiveState", "")
+sub = props.get("SubState", "")
+if active != "active" or sub != "running":
+    print(f"EFFECTIVE_MODEL_FAILED: service not active/running (ActiveState={active} SubState={sub})", file=sys.stderr)
+    sys.exit(1)
+
+raw_pid = props.get("MainPID", "")
+if not raw_pid.isdigit() or int(raw_pid) <= 1:
+    print(f"EFFECTIVE_MODEL_FAILED: unverifiable MainPID={raw_pid}", file=sys.stderr)
+    sys.exit(1)
+pid = int(raw_pid)
+
+wd = props.get("WorkingDirectory", "")
+if wd and os.path.normpath(wd) != expected_app_dir:
+    print(f"EFFECTIVE_MODEL_FAILED: unexpected WorkingDirectory={wd}", file=sys.stderr)
+    sys.exit(1)
+
+# Inspect actual running process /proc/<MainPID>/environ in memory; retain ONLY allowlisted
+# non-secret runtime-affecting keys (captures Environment=, EnvironmentFile=, and drop-ins).
+environ_path = proc_root / str(pid) / "environ"
+try:
+    raw_environ = environ_path.read_bytes()
+except OSError as err:
+    print(f"EFFECTIVE_MODEL_FAILED: cannot read running service process environ ({err.strerror or err})", file=sys.stderr)
+    sys.exit(1)
+
+cmdline_path = proc_root / str(pid) / "cmdline"
+if cmdline_path.exists():
+    try:
+        cmdline_parts = [p.decode("utf-8", errors="replace") for p in cmdline_path.read_bytes().split(b"\x00") if p]
+        if not any("account_server.py" in part for part in cmdline_parts):
+            print("EFFECTIVE_MODEL_FAILED: running MainPID cmdline does not reference account_server.py", file=sys.stderr)
+            sys.exit(1)
+    except OSError as err:
+        print(f"EFFECTIVE_MODEL_FAILED: cannot read running service cmdline ({err.strerror or err})", file=sys.stderr)
+        sys.exit(1)
+
+ALLOWLIST = (
+    "OPENAI_MODEL",
+    "OPENAI_REASONING_EFFORT",
+    "OPENAI_BASE_URL",
+    "LG_DATA_DIR",
+    "XDG_CONFIG_HOME",
+    "HOME",
+)
+captured: dict[str, str] = {}
+for item in raw_environ.split(b"\x00"):
+    if not item or b"=" not in item:
+        continue
+    k_b, v_b = item.split(b"=", 1)
+    k = k_b.decode("utf-8", errors="replace")
+    if k in ALLOWLIST:
+        v = v_b.decode("utf-8", errors="replace")
+        if "\n" in v or "\r" in v or "'" in v:
+            print(f"EFFECTIVE_MODEL_FAILED: unsafe character in running service env key {k}", file=sys.stderr)
+            sys.exit(1)
+        captured[k] = v
+
+for k in ALLOWLIST:
+    if k in captured:
+        print(f"{k}={captured[k]}")
+PY
+    )" || {
+      echo "EFFECTIVE_MODEL_FAILED: unable to verify running service process context"
+      return 1
+    }
+
+    local kv
+    while IFS= read -r kv; do
+      [[ -z "${kv}" ]] && continue
+      proc_env_args+=("${kv}")
+    done <<< "${extracted_lines}"
   fi
 
-  # Execute under actual service user & APP_DIR to verify real config + settings.json +
-  # python-dotenv + OpenAIProvider effective resolution without printing any secrets.
-  # Uses single quotes only inside verify_py for safe quoting across su -c and bash.
+  # Execute under actual APP_USER & APP_DIR with the exact allowlisted running-service
+  # process env vars to verify real settings.json > process env > .env > default precedence.
   local verify_py
-  verify_py="import config, ai.openai_provider as mod; r = getattr(config, 'reload', None); r() if callable(r) else None; p = mod.OpenAIProvider(); eff = p._model_name(); assert eff == '${expected_model}', (eff, '${expected_model}'); fn = getattr(p, '_build_chat_kwargs', None); kw = fn('sys', 'usr', temperature=0.2, max_tokens=160) if callable(fn) else {}; assert (not eff.lower().startswith('gpt-6-luna')) or (callable(fn) and 'temperature' not in kw and 'max_completion_tokens' in kw), sorted(kw); print('EFFECTIVE_MODEL_OK model=' + eff + ' reasoning_effort=' + str(kw.get('reasoning_effort')))"
-  run_as_app_user "${APP_DIR}" "${verify_py}" "${systemd_model}" || {
-    echo "EFFECTIVE_MODEL_FAILED: runtime provider model did not resolve to ${expected_model}"
+  if [[ -n "${expected_model}" ]]; then
+    verify_py="import config, ai.openai_provider as mod; r = getattr(config, 'reload', None); r() if callable(r) else None; p = mod.OpenAIProvider(); eff = p._model_name(); assert eff == '${expected_model}', (eff, '${expected_model}'); fn = getattr(p, '_build_chat_kwargs', None); kw = fn('sys', 'usr', temperature=0.2, max_tokens=160) if callable(fn) else {}; assert (not eff.lower().startswith('gpt-6-luna')) or (callable(fn) and 'temperature' not in kw and 'max_completion_tokens' in kw), sorted(kw); print('EFFECTIVE_MODEL_OK model=' + eff + ' reasoning_effort=' + str(kw.get('reasoning_effort')))"
+  else
+    verify_py="import config, ai.openai_provider as mod; r = getattr(config, 'reload', None); r() if callable(r) else None; p = mod.OpenAIProvider(); eff = p._model_name(); assert bool(eff), 'empty effective model'; fn = getattr(p, '_build_chat_kwargs', None); kw = fn('sys', 'usr', temperature=0.2, max_tokens=160) if callable(fn) else {}; print('EFFECTIVE_MODEL_OK model=' + eff + ' reasoning_effort=' + str(kw.get('reasoning_effort')))"
+  fi
+  run_as_app_user "${APP_DIR}" "${verify_py}" ${proc_env_args[@]+"${proc_env_args[@]}"} || {
+    echo "EFFECTIVE_MODEL_FAILED: runtime provider model did not resolve to ${expected_model:-<default>}"
     return 1
   }
   return 0
@@ -469,7 +816,11 @@ restore_from_backup() {
   local bdir="$1"
   local manifest="${bdir}/manifest.txt"
 
-  # 1. Validate EVERY manifest entry and backup file BEFORE modifying anything.
+  # 1. Validate backup trust hierarchy AND every manifest entry BEFORE modifying anything.
+  if ! validate_root_backup_hierarchy "${bdir}" 1; then
+    echo "ROLLBACK_FAILED: untrusted backup directory hierarchy ${bdir}"
+    return 1
+  fi
   if ! validate_backup_manifest "${bdir}"; then
     echo "ROLLBACK_FAILED: backup validation failed for ${bdir}"
     return 1
@@ -477,7 +828,24 @@ restore_from_backup() {
 
   local has_caddy=0
   local has_env=0
+  local restored_model_spec=""
   local restored_env_model=""
+
+  # Pre-read rollback model from backup .env BEFORE mutating anything (never suppress errors!).
+  if grep -Fxq "REPLACED_ENV .env" "${manifest}"; then
+    restored_model_spec="$(read_dotenv_model "${bdir}")" || {
+      echo "ROLLBACK_FAILED: unable to read rollback model from backup .env"
+      return 1
+    }
+    if [[ "${restored_model_spec}" == SET:* ]]; then
+      restored_env_model="${restored_model_spec#SET:}"
+    elif [[ "${restored_model_spec}" == "UNSET:" ]]; then
+      restored_env_model=""
+    else
+      echo "ROLLBACK_FAILED: unexpected rollback model parse output"
+      return 1
+    fi
+  fi
 
   echo "Rolling back from ${bdir} ..."
   local line action rel
@@ -535,12 +903,11 @@ restore_from_backup() {
         echo "ROLLBACK_FAILED: checksum mismatch restoring .env"
         return 1
       fi
-      restored_env_model="$(read_dotenv_model "${bdir}" 2>/dev/null || true)"
       echo "RESTORED .env"
     fi
   done < "${manifest}"
 
-  # 2. Restart ONLY services scoped to what changed, and verify backend health.
+  # 2. Restart ONLY services scoped to what changed, and verify backend health + effective model.
   if ! restart_services "rollback" "${has_caddy}"; then
     echo "ROLLBACK_FAILED: service restart failed after restoring files"
     return 1
@@ -549,10 +916,17 @@ restore_from_backup() {
     echo "ROLLBACK_FAILED: backend health verification failed after rollback"
     return 1
   fi
-  if [[ "${has_env}" -eq 1 && -n "${restored_env_model}" ]]; then
-    if ! verify_effective_runtime_model "${restored_env_model}"; then
-      echo "ROLLBACK_FAILED: effective runtime model mismatch after restoring .env"
-      return 1
+  if [[ "${has_env}" -eq 1 ]]; then
+    if [[ -n "${restored_env_model}" ]]; then
+      if ! verify_effective_runtime_model "${restored_env_model}"; then
+        echo "ROLLBACK_FAILED: effective runtime model mismatch after restoring .env"
+        return 1
+      fi
+    else
+      if ! verify_effective_runtime_model "" "allow_unset"; then
+        echo "ROLLBACK_FAILED: unverifiable effective runtime model after restoring .env"
+        return 1
+      fi
     fi
   fi
 
@@ -580,6 +954,7 @@ while [[ $# -gt 0 ]]; do
       BACKUP_ROOT="${TEST_ROOT}/backups"
       CADDYFILE_PATH="${TEST_ROOT}/Caddyfile"
       PY_BIN="${TEST_PYTHON:-python3}"
+      SYSTEM_PY_BIN="${TEST_PYTHON:-python3}"
       shift 2
       ;;
     --inject-failure)
@@ -619,6 +994,8 @@ if [[ "${TEST_MODE}" -eq 0 && "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
+verify_trusted_system_python
+
 if [[ "${MODE}" == "rollback" ]]; then
   if [[ -z "${ROLLBACK_DIR}" || ! -d "${ROLLBACK_DIR}" ]]; then
     echo "Usage: sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback <backup_dir>"
@@ -651,7 +1028,7 @@ else
   ACTIVE_FILES=("${FILES[@]}")
 fi
 
-# 1. Verify all source files, required existing peers, and .env (if --set-model) BEFORE touching anything.
+# 1. Verify all source files, required peers, backup parent trust, and .env BEFORE touching anything.
 for rel in "${ACTIVE_FILES[@]}"; do
   if [[ ! -f "${SRC}/app/${rel}" ]]; then
     echo "Missing source file: ${SRC}/app/${rel}"
@@ -664,6 +1041,7 @@ for peer in "${REQUIRED_EXISTING_PEERS[@]}"; do
     exit 1
   fi
 done
+validate_root_backup_hierarchy "${BACKUP_ROOT}" 0
 if [[ -n "${TARGET_MODEL}" ]]; then
   validate_env_model_file "${APP_DIR}"
 fi
@@ -694,7 +1072,7 @@ else
 fi
 
 # 3. Validate staged imports on a synthetic copy of the live .py tree BEFORE modifying APP_DIR.
-# Copies .py files only (never .env or SQLite databases).
+# Copies .py files only (never .env or SQLite databases). Always executes under APP_USER.
 chmod 0755 "${STAGE_DIR}"
 (
   cd "${APP_DIR}"
@@ -719,13 +1097,21 @@ else
 fi
 run_as_app_user "${STAGE_DIR}" "${STAGED_VERIFY_PY}"
 
-# 4. Create unique, root-controlled backup directory + manifest scoped strictly to changed files.
-mkdir -p "${BACKUP_ROOT}"
+# 4. Create unique, root-controlled 0700 backup directory outside guard-owned /var/backups/language-guard.
+if [[ "${TEST_MODE}" -eq 0 ]]; then
+  install -d -o root -g root -m 0700 "$(dirname "${BACKUP_ROOT}")"
+  install -d -o root -g root -m 0700 "${BACKUP_ROOT}"
+else
+  mkdir -p "${BACKUP_ROOT}"
+  chmod 0700 "${BACKUP_ROOT}"
+fi
 BACKUP_DIR="$(mktemp -d "${BACKUP_ROOT}/$(date -u +%Y%m%d-%H%M%S)-XXXXXX")"
 chmod 0700 "${BACKUP_DIR}"
 if [[ "${TEST_MODE}" -eq 0 ]]; then
   chown root:root "${BACKUP_DIR}"
 fi
+validate_root_backup_hierarchy "${BACKUP_DIR}" 1
+
 mkdir -p "${BACKUP_DIR}/files"
 MANIFEST="${BACKUP_DIR}/manifest.txt"
 : > "${MANIFEST}"
@@ -752,7 +1138,8 @@ if [[ -n "${TARGET_MODEL}" ]]; then
   echo "REPLACED_ENV .env" >> "${MANIFEST}"
 fi
 
-# Verify backup completeness before modifying any live file.
+# Verify backup trust hierarchy & completeness before modifying any live file.
+validate_root_backup_hierarchy "${BACKUP_DIR}" 1
 validate_backup_manifest "${BACKUP_DIR}"
 
 # 5. Copy verified closure into APP_DIR (automatic rollback armed from this point).
@@ -777,7 +1164,7 @@ for rel in "${ACTIVE_FILES[@]}"; do
   fi
 done
 
-# 6. Post-copy import check on live APP_DIR before restarting services.
+# 6. Post-copy import check on live APP_DIR before restarting services (runs under APP_USER).
 if [[ "${AI_ONLY}" -eq 1 ]]; then
   run_as_app_user "${APP_DIR}" "import account_server, app_environment, config; from ai.openai_provider import OpenAIProvider; print('LIVE_IMPORT_OK')"
 else
