@@ -1304,10 +1304,10 @@ def test_f2_ambiguous_env_settings_precedence_and_test_mode_0_runtime_model_chec
     assert "EFFECTIVE_MODEL_OK model=gpt-6-luna reasoning_effort=none" in r3b.stdout
     assert "sk-proc-secret-must-never-leak-99999" not in r3b.stdout + r3b.stderr
 
-    # 3c. TEST_MODE=0 rollback with failing chown on .env in OR-list context -> MUST fail closed
+    # 3c. TEST_MODE=0 rollback with failing service restart in OR-list context -> MUST fail closed
     r3c = _run_t0(
         f'restore_from_backup "{bdir_posix}" || echo "OR_LIST_CAUGHT"',
-        {"STUB_CHOWN_RC": "1"},
+        {"STUB_LG_RESTART_RC": "1"},
     )
     assert "OR_LIST_CAUGHT" in r3c.stdout
     assert "ROLLBACK_COMPLETE" not in r3c.stdout
@@ -1333,6 +1333,18 @@ def test_privilege_boundary_root_python_backup_root_and_rollback_read_errors(tmp
     script_text = DEPLOY_SCRIPT.read_text(encoding="utf-8")
     assert 'BACKUP_ROOT="/var/backups/language-guard-admin/updates"' in script_text
     assert '2>/dev/null || true' not in script_text
+    # P2: systemctl show must NEVER query Environment or EnvironmentFiles (prevents secret exposure in argv)
+    assert "-p Environment" not in script_text
+    assert "-p EnvironmentFiles" not in script_text
+    # P1: no direct root cp/chown/chmod/rm/mv targeting ${APP_DIR} outside drop-privilege safe_app_fs
+    for lineno, line in enumerate(script_text.splitlines(), start=1):
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        if "${APP_DIR}/" in stripped:
+            assert not re.match(r"^(cp|chown|chmod|rm|mv|mkdir)\s+", stripped), (
+                f"Direct root path-based FS op on APP_DIR at line {lineno}: {line}"
+            )
 
     # Audit every reference to PY_BIN in deploy_lemmatize_update.sh:
     # must ONLY be defined, checked with -x, or executed inside run_as_app_user.
@@ -1730,6 +1742,323 @@ echo "PASS_5_LINUX_ROLLBACK_PRIVILEGE_BOUNDARY_OK"
         "PASS_5_LINUX_ROLLBACK_PRIVILEGE_BOUNDARY_OK",
     ):
         assert marker in stdout, f"Missing {marker}\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}"
+
+
+def test_linux_wsl_p1_symlink_attacks_and_p2_no_secret_in_systemctl_args():
+    """Real Linux root-versus-unprivileged-user regression tests for P1 & P2:
+    - Destination file symlink (deploy, rollback, .env update)
+    - Parent directory symlink (staging, backup, deploy, rollback)
+    - Dangling destination symlink (deploy, rollback)
+    - Root-owned external sentinel unchanged in content, ownership (root:root), and permissions (0600)
+    - Root-only backup confidentiality preserved (daemon cannot read root backup .env)
+    - P2: systemctl show receives NO -p Environment / -p EnvironmentFiles args and never exposes secrets
+    - Normal end-to-end --ai-only --set-model deploy + rollback succeeds under real Linux root vs daemon.
+    """
+    wsl = shutil.which("wsl.exe")
+    if not wsl:
+        pytest.skip("WSL not available on this host")
+    probe = subprocess.run(
+        [wsl, "-d", "Ubuntu", "-u", "root", "--", "/usr/bin/python3", "-c", "import os; print(os.geteuid())"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if probe.returncode != 0 or probe.stdout.strip() != "0":
+        pytest.skip("Ubuntu WSL root environment not available")
+
+    script_wsl = "/mnt/" + DEPLOY_SCRIPT.drive[0].lower() + DEPLOY_SCRIPT.as_posix()[2:]
+    repo_wsl = "/mnt/" + ROOT.drive[0].lower() + ROOT.as_posix()[2:]
+    linux_test = f"""set -euo pipefail
+WORK="$(mktemp -d /run/lg-p1-test-XXXXXX)"
+BG_PID=""
+cleanup() {{
+  if [[ -n "${{BG_PID}}" ]]; then kill "${{BG_PID}}" 2>/dev/null || true; wait "${{BG_PID}}" 2>/dev/null || true; fi
+  rm -rf "${{WORK}}"
+}}
+trap cleanup EXIT
+chmod 0755 "${{WORK}}"
+
+# Root-owned external sentinels (MUST remain unchanged in content, ownership, and permissions)
+EXT_ROOT="${{WORK}}/root-external"
+EXT_DIR="${{WORK}}/root-external-dir"
+install -d -o root -g root -m 0700 "${{EXT_ROOT}}" "${{EXT_DIR}}"
+SENTINEL="${{EXT_ROOT}}/sentinel.txt"
+EXT_DIR_SENTINEL="${{EXT_DIR}}/openai_provider.py"
+DANGLING_TARGET="${{EXT_ROOT}}/dangling-must-not-exist"
+printf 'ROOT_SENTINEL_UNCHANGED_CONTENT\\n' > "${{SENTINEL}}"
+printf 'ROOT_DIR_SENTINEL_UNCHANGED\\n' > "${{EXT_DIR_SENTINEL}}"
+chown root:root "${{SENTINEL}}" "${{EXT_DIR_SENTINEL}}"
+chmod 0600 "${{SENTINEL}}" "${{EXT_DIR_SENTINEL}}"
+SENTINEL_SHA="$(sha256sum "${{SENTINEL}}" | awk '{{print $1}}')"
+EXT_DIR_SHA="$(sha256sum "${{EXT_DIR_SENTINEL}}" | awk '{{print $1}}')"
+
+assert_sentinels_untouched() {{
+  [[ "$(sha256sum "${{SENTINEL}}" | awk '{{print $1}}')" == "${{SENTINEL_SHA}}" ]]
+  [[ "$(stat -c '%U:%G:%a' "${{SENTINEL}}")" == "root:root:600" ]]
+  [[ "$(sha256sum "${{EXT_DIR_SENTINEL}}" | awk '{{print $1}}')" == "${{EXT_DIR_SHA}}" ]]
+  [[ "$(stat -c '%U:%G:%a' "${{EXT_DIR_SENTINEL}}")" == "root:root:600" ]]
+  [[ ! -e "${{DANGLING_TARGET}}" && ! -L "${{DANGLING_TARGET}}" ]]
+}}
+
+# Helper to build a realistic daemon-owned APP_DIR matching live Hetzner layout
+make_app_dir() {{
+  local target="$1"
+  mkdir -p "${{target}}/venv/bin" "${{target}}/ai"
+  for peer in account_store.py sync_http.py sync_store.py listening.py listening_content.py reading_schema.py text_utils.py vocab_identity.py vocabulary_model.py; do
+    cp "{repo_wsl}/app/${{peer}}" "${{target}}/${{peer}}"
+  done
+  cat > "${{target}}/account_server.py" <<'EOF'
+def _grade(p): return p
+EOF
+  cat > "${{target}}/ai_teacher.py" <<'EOF'
+pass
+EOF
+  cat > "${{target}}/config.py" <<'EOF'
+import os
+from dotenv import load_dotenv
+load_dotenv()
+OPENAI_MODEL = "gpt-4o-mini"
+def reload():
+    global OPENAI_MODEL
+    load_dotenv()
+    OPENAI_MODEL = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip()
+reload()
+EOF
+  cp "{repo_wsl}/app/languages.py" "${{target}}/languages.py"
+  cp "{repo_wsl}/app/ai/__init__.py" "${{target}}/ai/__init__.py"
+  cp "{repo_wsl}/app/ai/base.py" "${{target}}/ai/base.py"
+  cp "{repo_wsl}/app/ai/service.py" "${{target}}/ai/service.py"
+  cat > "${{target}}/ai/openai_provider.py" <<'EOF'
+import config
+class OpenAIProvider:
+    def _model_name(self):
+        return config.OPENAI_MODEL or "gpt-4o-mini"
+EOF
+  cat > "${{target}}/dotenv.py" <<'EOF'
+import os
+def dotenv_values(path=".env"):
+    out = {{}}
+    if not os.path.isfile(path):
+        return out
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        out[k.removeprefix("export ").strip()] = v.strip()
+    return out
+def load_dotenv(path=".env", override=False):
+    for k, v in dotenv_values(path).items():
+        if override or k not in os.environ:
+            os.environ[k] = v
+    return True
+EOF
+  cat > "${{target}}/.env" <<'EOF'
+OPENAI_API_KEY=sk-p1-p2-linux-secret-never-leak-77777
+OPENAI_MODEL=gpt-4o-mini
+EOF
+  # Trojanized daemon-owned venv python: fails loudly if EVER executed as root
+  cat > "${{target}}/venv/bin/python" <<'EOF'
+#!/bin/bash
+if [[ "$(id -u)" -eq 0 ]]; then
+  echo "ROOT_EXECUTION_COMPROMISED" >&2
+  exit 99
+fi
+exec /usr/bin/python3 "$@"
+EOF
+  chmod 0755 "${{target}}/venv/bin/python"
+  chown -R daemon:daemon "${{target}}"
+  chmod 0600 "${{target}}/.env"
+}}
+
+# Stub systemctl (recording args to verify P2!) and curl
+STUB_BIN="${{WORK}}/sbin"
+SYSCTL_LOG="${{WORK}}/systemctl_args.log"
+mkdir -p "${{STUB_BIN}}"
+cat > "${{STUB_BIN}}/systemctl" <<EOF
+#!/bin/bash
+echo "\\$*" >> "${{SYSCTL_LOG}}"
+if [[ "\\$1" == "show" ]]; then
+  if [[ "\\$*" == *"Environment"* ]]; then
+    echo "P2_VIOLATION_ENVIRONMENT_REQUESTED" >&2
+    exit 98
+  fi
+  echo "ActiveState=active"
+  echo "SubState=running"
+  echo "MainPID=\\${{STUB_MAIN_PID}}"
+  echo "WorkingDirectory=\\${{STUB_WD}}"
+  exit 0
+fi
+exit 0
+EOF
+cat > "${{STUB_BIN}}/curl" <<'EOF'
+#!/bin/bash
+if [[ "$*" == *"-w"* ]]; then
+  printf '401'
+fi
+exit 0
+EOF
+chmod 0755 "${{STUB_BIN}}/systemctl" "${{STUB_BIN}}/curl"
+export PATH="${{STUB_BIN}}:$PATH"
+
+source "{script_wsl}"
+SRC="{repo_wsl}"
+TEST_MODE=0
+APP_USER="daemon"
+SYSTEM_PY_BIN="/usr/bin/python3"
+BACKUP_ROOT="${{WORK}}/admin-backups/updates"
+LEGACY_GUARD_BACKUP_DIR="${{WORK}}/legacy-guard-backups"
+
+# === P1-A: Destination file symlink during deployment ===
+APP_A="${{WORK}}/app_a"
+make_app_dir "${{APP_A}}"
+su -s /bin/bash daemon -c "rm -f '${{APP_A}}/config.py' && ln -s '${{SENTINEL}}' '${{APP_A}}/config.py'"
+APP_DIR="${{APP_A}}"
+PY_BIN="${{APP_A}}/venv/bin/python"
+if safe_app_fs write-file "{repo_wsl}/app/config.py" "${{APP_A}}" "config.py" "0644" 2>/dev/null; then
+  echo "FAIL: write-file allowed destination file symlink" >&2; exit 1
+fi
+if safe_app_fs backup-file "${{APP_A}}" "config.py" "${{WORK}}/tmp_bak_a" "0644" 2>/dev/null; then
+  echo "FAIL: backup-file followed destination file symlink" >&2; exit 1
+fi
+assert_sentinels_untouched
+echo "PASS_P1A_DEST_FILE_SYMLINK_DEPLOY"
+
+# === P1-B: Parent directory symlink during staging, backup, and deployment ===
+APP_B="${{WORK}}/app_b"
+make_app_dir "${{APP_B}}"
+su -s /bin/bash daemon -c "rm -rf '${{APP_B}}/ai' && ln -s '${{EXT_DIR}}' '${{APP_B}}/ai'"
+APP_DIR="${{APP_B}}"
+PY_BIN="${{APP_B}}/venv/bin/python"
+STAGE_B="$(mktemp -d)"
+if safe_app_fs stage-py "${{APP_B}}" "${{STAGE_B}}" 2>/dev/null; then
+  echo "FAIL: stage-py allowed parent dir symlink" >&2; exit 1
+fi
+rm -rf "${{STAGE_B}}"
+if safe_app_fs backup-file "${{APP_B}}" "ai/openai_provider.py" "${{WORK}}/tmp_bak_b" "0644" 2>/dev/null; then
+  echo "FAIL: backup-file followed parent dir symlink" >&2; exit 1
+fi
+if safe_app_fs write-file "{repo_wsl}/app/ai/openai_provider.py" "${{APP_B}}" "ai/openai_provider.py" "0644" 2>/dev/null; then
+  echo "FAIL: write-file followed parent dir symlink" >&2; exit 1
+fi
+assert_sentinels_untouched
+echo "PASS_P1B_PARENT_DIR_SYMLINK_DEPLOY"
+
+# === P1-C: Dangling destination symlink during deployment ===
+APP_C="${{WORK}}/app_c"
+make_app_dir "${{APP_C}}"
+su -s /bin/bash daemon -c "ln -s '${{DANGLING_TARGET}}' '${{APP_C}}/app_environment.py'"
+APP_DIR="${{APP_C}}"
+PY_BIN="${{APP_C}}/venv/bin/python"
+if safe_app_fs write-file "{repo_wsl}/app/app_environment.py" "${{APP_C}}" "app_environment.py" "0644" 2>/dev/null; then
+  echo "FAIL: write-file allowed dangling destination symlink" >&2; exit 1
+fi
+assert_sentinels_untouched
+echo "PASS_P1C_DANGLING_SYMLINK_DEPLOY"
+
+# === P1-D: .env destination symlink during validate_env_model_file & update_env_model ===
+APP_D="${{WORK}}/app_d"
+make_app_dir "${{APP_D}}"
+su -s /bin/bash daemon -c "rm -f '${{APP_D}}/.env' && ln -s '${{SENTINEL}}' '${{APP_D}}/.env'"
+APP_DIR="${{APP_D}}"
+PY_BIN="${{APP_D}}/venv/bin/python"
+if validate_env_model_file "${{APP_D}}" 2>/dev/null; then
+  echo "FAIL: validate_env_model_file accepted symlink .env" >&2; exit 1
+fi
+if update_env_model "${{APP_D}}" "gpt-6-luna" 2>/dev/null; then
+  echo "FAIL: update_env_model followed symlink .env" >&2; exit 1
+fi
+assert_sentinels_untouched
+echo "PASS_P1D_ENV_SYMLINK_REJECTED"
+
+# === P1-E + P2: Normal end-to-end --ai-only --set-model deploy + symlink rollback attacks + clean rollback ===
+APP_OK="${{WORK}}/app_ok"
+make_app_dir "${{APP_OK}}"
+env -i PATH=/usr/bin:/bin OPENAI_API_KEY=sk-p1-p2-linux-secret-never-leak-77777 \
+  /usr/bin/python3 -c "import time; time.sleep(60)" account_server.py serve &
+BG_PID="$!"
+sleep 0.2
+
+APP_DIR="${{APP_OK}}"
+PY_BIN="${{APP_OK}}/venv/bin/python"
+CADDYFILE_PATH="${{WORK}}/Caddyfile_unused"
+printf 'WEBSITE_ROUTING_BYTE_FOR_BYTE\\n' > "${{CADDYFILE_PATH}}"
+CADDY_SHA="$(sha256sum "${{CADDYFILE_PATH}}" | awk '{{print $1}}')"
+
+DEPLOY_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" main --ai-only --set-model gpt-6-luna 2>&1)" || {{ echo "DEPLOY_FAILED_OUT:"; echo "${{DEPLOY_OUT}}"; exit 1; }}
+echo "${{DEPLOY_OUT}}" | grep -q "POST_DEPLOY_OK: mode=ai-only skip_caddy=1"
+echo "${{DEPLOY_OUT}}" | grep -q "EFFECTIVE_MODEL_OK model=gpt-6-luna reasoning_effort=none"
+! echo "${{DEPLOY_OUT}}" | grep -q "sk-p1-p2-linux-secret-never-leak-77777"
+[[ "$(sha256sum "${{CADDYFILE_PATH}}" | awk '{{print $1}}')" == "${{CADDY_SHA}}" ]]
+[[ "$(stat -c '%U:%G:%a' "${{APP_OK}}/ai/openai_provider.py")" == "daemon:daemon:644" ]]
+[[ "$(stat -c '%U:%G:%a' "${{APP_OK}}/.env")" == "daemon:daemon:600" ]]
+! grep -q "Environment" "${{SYSCTL_LOG}}"
+
+BDIR="$(find "${{BACKUP_ROOT}}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+[[ -d "${{BDIR}}" ]]
+[[ "$(stat -c '%U:%G:%a' "${{BDIR}}")" == "root:root:700" ]]
+[[ "$(stat -c '%U:%G:%a' "${{BDIR}}/.env")" == "root:root:600" ]]
+if su -s /bin/bash daemon -c "cat '${{BDIR}}/.env'" >/dev/null 2>&1; then
+  echo "FAIL: daemon read root backup .env" >&2; exit 1
+fi
+echo "PASS_P1E_NORMAL_LINUX_DEPLOY_AND_P2_OK"
+
+# Rollback attack 1: destination file symlink on config.py -> sentinel
+su -s /bin/bash daemon -c "rm -f '${{APP_OK}}/config.py' && ln -s '${{SENTINEL}}' '${{APP_OK}}/config.py'"
+if STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR}}" >/dev/null 2>&1; then
+  echo "FAIL: rollback allowed destination file symlink" >&2; exit 1
+fi
+assert_sentinels_untouched
+
+# Rollback attack 2: dangling symlink on ADDED app_environment.py -> DANGLING_TARGET
+su -s /bin/bash daemon -c "rm -f '${{APP_OK}}/config.py' && touch '${{APP_OK}}/config.py' && rm -f '${{APP_OK}}/app_environment.py' && ln -s '${{DANGLING_TARGET}}' '${{APP_OK}}/app_environment.py'"
+if STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR}}" >/dev/null 2>&1; then
+  echo "FAIL: rollback allowed dangling ADDED symlink" >&2; exit 1
+fi
+assert_sentinels_untouched
+
+# Rollback attack 3: parent dir symlink on ai -> EXT_DIR
+su -s /bin/bash daemon -c "rm -f '${{APP_OK}}/app_environment.py' && rm -rf '${{APP_OK}}/ai' && ln -s '${{EXT_DIR}}' '${{APP_OK}}/ai'"
+if STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR}}" >/dev/null 2>&1; then
+  echo "FAIL: rollback allowed parent dir symlink" >&2; exit 1
+fi
+assert_sentinels_untouched
+echo "PASS_P1F_ROLLBACK_SYMLINK_ATTACKS_BLOCKED"
+
+# Clean normal rollback succeeds after restoring normal directory structure
+su -s /bin/bash daemon -c "rm -f '${{APP_OK}}/ai' && mkdir -p '${{APP_OK}}/ai'"
+RB_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR}}" 2>&1)"
+echo "${{RB_OUT}}" | grep -q "ROLLBACK_COMPLETE"
+echo "${{RB_OUT}}" | grep -q "EFFECTIVE_MODEL_OK model=gpt-4o-mini"
+! echo "${{RB_OUT}}" | grep -q "sk-p1-p2-linux-secret-never-leak-77777"
+[[ "$(stat -c '%U:%G:%a' "${{APP_OK}}/.env")" == "daemon:daemon:600" ]]
+[[ "$(stat -c '%U:%G:%a' "${{APP_OK}}/ai/openai_provider.py")" == "daemon:daemon:644" ]]
+[[ ! -e "${{APP_OK}}/app_environment.py" ]]
+assert_sentinels_untouched
+echo "PASS_P1G_NORMAL_LINUX_ROLLBACK_OK"
+"""
+    res = subprocess.run(
+        [wsl, "-d", "Ubuntu", "-u", "root", "--", "bash", "-s"],
+        input=linux_test.replace("\r\n", "\n").encode("utf-8"),
+        capture_output=True,
+        timeout=90,
+        check=False,
+    )
+    stdout = res.stdout.decode("utf-8", errors="replace")
+    stderr = res.stderr.decode("utf-8", errors="replace")
+    assert res.returncode == 0, stdout + "\nSTDERR:\n" + stderr
+    for marker in (
+        "PASS_P1A_DEST_FILE_SYMLINK_DEPLOY",
+        "PASS_P1B_PARENT_DIR_SYMLINK_DEPLOY",
+        "PASS_P1C_DANGLING_SYMLINK_DEPLOY",
+        "PASS_P1D_ENV_SYMLINK_REJECTED",
+        "PASS_P1E_NORMAL_LINUX_DEPLOY_AND_P2_OK",
+        "PASS_P1F_ROLLBACK_SYMLINK_ATTACKS_BLOCKED",
+        "PASS_P1G_NORMAL_LINUX_ROLLBACK_OK",
+    ):
+        assert marker in stdout, f"Missing {marker}\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}"
+
 
 
 

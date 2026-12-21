@@ -7,11 +7,16 @@
 # Trust-boundary invariants:
 # - Never executes guard-writable APP_DIR/venv Python code as root; all root-side
 #   operations use root-owned system Python (/usr/bin/python3 -I, stdlib-only).
+# - Never performs privileged path-based cp/chown/chmod/rm/mv on guard-writable
+#   APP_DIR: all APP_DIR reads/writes/unlinks drop privileges to APP_USER and use
+#   descriptor-based dir_fd + O_NOFOLLOW traversal + lstat leaf-symlink rejection
+#   + atomic O_CREAT|O_EXCL|O_NOFOLLOW temp replacement.
 # - Stores migration backups under a separately trusted root-owned 0700 hierarchy
 #   (/var/backups/language-guard-admin/updates), validating every parent ancestor.
 # - Verifies the effective runtime provider model against the actual running
-#   systemd service process context (/proc/<MainPID>/environ + settings.json + .env)
-#   without printing secrets or dumping the process environment.
+#   systemd service process (/proc/<MainPID>/environ allowlisted non-secret keys
+#   + settings.json + .env) without querying systemd Environment/EnvironmentFiles
+#   or passing/printing secrets.
 #
 # Production usage on the Hetzner VPS (from a clean checkout of canonical main):
 #   # 1. Isolated AI/model migration ONLY (preserves /etc/caddy/Caddyfile & website routing byte-for-byte):
@@ -27,7 +32,7 @@
 #   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard-admin/updates/<backup-id>
 set -euo pipefail
 
-SRC="$(cd "$(dirname "$0")/../.." && pwd)"
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 APP_DIR="/opt/language-guard"
 BACKUP_ROOT="/var/backups/language-guard-admin/updates"
 LEGACY_GUARD_BACKUP_DIR="/var/backups/language-guard"
@@ -154,7 +159,6 @@ run_as_app_user() {
     local kv
     for kv in ${extra_env[@]+"${extra_env[@]}"}; do
       [[ -z "${kv}" ]] && continue
-      # Only allowlisted safe env vars (no single quotes) are passed here.
       if [[ "${kv}" == *"'"* ]]; then
         echo "TRUST_BOUNDARY_FAILED: unsafe character in app-user env assignment"
         return 1
@@ -164,6 +168,509 @@ run_as_app_user() {
     su -s /bin/bash "${APP_USER}" -c \
       "cd '${workdir}' && env -u STUDY_SYNC_ENABLED -u STUDY_SYNC_DIR -u OPENAI_MODEL -u OPENAI_REASONING_EFFORT -u OPENAI_BASE_URL${env_assigns} PYTHONPATH='${workdir}' PYTHONDONTWRITEBYTECODE=1 '${PY_BIN}' -c \"${py_code}\"" || return 1
   fi
+  return 0
+}
+
+# Descriptor-safe, drop-privilege filesystem helper for all operations on guard-writable APP_DIR.
+# Subcommands:
+#   stage-py    <app_dir> <stage_dir> <app_user> <drop_privs>
+#   backup-file <app_dir> <rel> <dest_file> <dest_mode_oct> <app_user> <drop_privs>
+#   write-file  <src_file> <app_dir> <rel> <dest_mode_oct> <app_user> <drop_privs>
+#   remove-file <app_dir> <rel> <app_user> <drop_privs>
+safe_app_fs() {
+  local subcmd="$1"
+  shift
+  local drop_privs="0"
+  if [[ "${TEST_MODE}" -eq 0 && "$(uname -s)" == "Linux" ]]; then
+    drop_privs="1"
+  fi
+  run_root_python - "${subcmd}" "${APP_USER}" "${drop_privs}" "$@" <<'PY' || return 1
+import errno
+import hashlib
+import os
+import secrets
+import stat
+import sys
+
+subcmd = sys.argv[1]
+app_user = sys.argv[2]
+drop_privs = sys.argv[3] == "1"
+args = sys.argv[4:]
+
+IS_POSIX = os.name == "posix"
+
+
+def _fail(msg: str) -> None:
+    print(f"SAFE_FS_FAILED: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def _lookup_app_ids() -> tuple[int, int]:
+    import pwd
+
+    pw = pwd.getpwnam(app_user)
+    if pw.pw_uid == 0:
+        _fail(f"refusing root uid for APP_USER={app_user}")
+    return pw.pw_uid, pw.pw_gid
+
+
+def _drop_permanently() -> None:
+    if not (IS_POSIX and drop_privs and os.geteuid() == 0):
+        return
+    uid, gid = _lookup_app_ids()
+    os.setgroups([])
+    os.setgid(gid)
+    os.setuid(uid)
+    if os.geteuid() != uid or os.getuid() != uid:
+        _fail("failed to drop privileges permanently")
+
+
+def _split_rel(rel: str) -> tuple[list[str], str]:
+    clean = rel.replace("\\", "/")
+    if not clean or clean.startswith("/") or ".." in clean.split("/"):
+        _fail(f"unsafe relative path: {rel}")
+    parts = [p for p in clean.split("/") if p and p != "."]
+    if not parts:
+        _fail(f"empty relative path: {rel}")
+    return parts[:-1], parts[-1]
+
+
+def _open_dir_chain_posix(base_dir: str, dir_parts: list[str], *, create: bool) -> int:
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        dfd = os.open(base_dir, flags)
+    except OSError as err:
+        _fail(f"cannot open base dir {base_dir} without following symlinks: {err}")
+    try:
+        st = os.fstat(dfd)
+        if not stat.S_ISDIR(st.st_mode):
+            _fail(f"base path is not a directory: {base_dir}")
+        for part in dir_parts:
+            try:
+                next_fd = os.open(part, flags, dir_fd=dfd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                try:
+                    os.mkdir(part, 0o755, dir_fd=dfd)
+                except FileExistsError:
+                    pass
+                try:
+                    next_fd = os.open(part, flags, dir_fd=dfd)
+                except OSError as err:
+                    _fail(f"refusing non-directory/symlink parent '{part}': {err}")
+            except OSError as err:
+                _fail(f"refusing symlink/unsafe parent directory '{part}': {err}")
+            os.close(dfd)
+            dfd = next_fd
+        return dfd
+    except Exception:
+        os.close(dfd)
+        raise
+
+
+def _read_regular_file_nofollow(path: str) -> bytes:
+    if IS_POSIX:
+        flags = os.O_RDONLY | os.O_NOFOLLOW
+        try:
+            fd = os.open(path, flags)
+        except OSError as err:
+            _fail(f"cannot open source file {path}: {err}")
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                _fail(f"source is not a regular file: {path}")
+            chunks = []
+            while True:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            os.close(fd)
+    if os.path.islink(path) or not os.path.isfile(path):
+        _fail(f"source is not a regular file: {path}")
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def _read_app_file_nofollow(app_dir: str, rel: str) -> bytes | None:
+    """Read a regular file inside app_dir without following any symlinks.
+    Returns None ONLY if the file or its parent directory does not exist.
+    Fails closed on any symlink (parent or leaf) or non-regular file."""
+    dir_parts, leaf = _split_rel(rel)
+    if IS_POSIX:
+        try:
+            dfd = _open_dir_chain_posix(app_dir, dir_parts, create=False)
+        except FileNotFoundError:
+            return None
+        try:
+            try:
+                st_leaf = os.lstat(leaf, dir_fd=dfd)
+            except FileNotFoundError:
+                return None
+            if stat.S_ISLNK(st_leaf.st_mode):
+                _fail(f"refusing symlink in APP_DIR: {rel}")
+            if not stat.S_ISREG(st_leaf.st_mode):
+                _fail(f"refusing non-regular file in APP_DIR: {rel}")
+            fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode):
+                    _fail(f"refusing non-regular file in APP_DIR: {rel}")
+                chunks = []
+                while True:
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                return b"".join(chunks)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dfd)
+    # Windows synthetic-test fallback
+    cur = app_dir
+    if os.path.islink(cur):
+        _fail(f"refusing symlink APP_DIR: {cur}")
+    for part in dir_parts:
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            _fail(f"refusing symlink parent directory: {part}")
+        if not os.path.exists(cur):
+            return None
+        if not os.path.isdir(cur):
+            _fail(f"parent is not a directory: {part}")
+    target = os.path.join(cur, leaf)
+    if os.path.islink(target):
+        _fail(f"refusing symlink in APP_DIR: {rel}")
+    if not os.path.exists(target):
+        return None
+    if not os.path.isfile(target):
+        _fail(f"refusing non-regular file in APP_DIR: {rel}")
+    with open(target, "rb") as f:
+        return f.read()
+
+
+def _write_root_backup_file(dest_file: str, data: bytes, mode: int) -> None:
+    parent = os.path.dirname(dest_file)
+    if parent:
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+    if IS_POSIX:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(dest_file, flags, mode)
+        try:
+            os.fchmod(fd, mode)
+            view = memoryview(data)
+            written = 0
+            while written < len(view):
+                written += os.write(fd, view[written:])
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        if drop_privs and os.geteuid() == 0:
+            os.lchown(dest_file, 0, 0)
+            os.chmod(dest_file, mode)
+    else:
+        with open(dest_file, "wb") as f:
+            f.write(data)
+        try:
+            os.chmod(dest_file, mode)
+        except OSError:
+            pass
+
+
+def _write_app_file_atomic(app_dir: str, rel: str, data: bytes, mode: int) -> str:
+    """Write data into app_dir/rel after permanent privilege drop, rejecting any
+    parent symlink, destination symlink, or dangling destination symlink."""
+    dir_parts, leaf = _split_rel(rel)
+    expected_sha = hashlib.sha256(data).hexdigest()
+
+    if IS_POSIX:
+        dfd = _open_dir_chain_posix(app_dir, dir_parts, create=True)
+        tmp_name = f".{leaf}.tmp.{secrets.token_hex(8)}"
+        tmp_created = False
+        try:
+            # Explicitly reject pre-existing destination symlink (including dangling symlinks).
+            try:
+                st_existing = os.lstat(leaf, dir_fd=dfd)
+                if stat.S_ISLNK(st_existing.st_mode):
+                    _fail(f"refusing destination symlink: {rel}")
+                if not stat.S_ISREG(st_existing.st_mode):
+                    _fail(f"refusing non-regular destination: {rel}")
+            except FileNotFoundError:
+                pass
+
+            fd = os.open(
+                tmp_name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                mode,
+                dir_fd=dfd,
+            )
+            tmp_created = True
+            try:
+                os.fchmod(fd, mode)
+                view = memoryview(data)
+                written = 0
+                while written < len(view):
+                    written += os.write(fd, view[written:])
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+            # Re-check leaf right before renameat (and renameat itself never follows leaf symlinks).
+            try:
+                st_again = os.lstat(leaf, dir_fd=dfd)
+                if stat.S_ISLNK(st_again.st_mode):
+                    _fail(f"refusing destination symlink: {rel}")
+            except FileNotFoundError:
+                pass
+
+            os.replace(tmp_name, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
+            tmp_created = False
+
+            # Verify checksum by reopening leaf with O_NOFOLLOW via dir_fd.
+            vfd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+            try:
+                vst = os.fstat(vfd)
+                if not stat.S_ISREG(vst.st_mode):
+                    _fail(f"post-write destination is not regular file: {rel}")
+                h = hashlib.sha256()
+                while True:
+                    chunk = os.read(vfd, 65536)
+                    if not chunk:
+                        break
+                    h.update(chunk)
+                actual_sha = h.hexdigest()
+            finally:
+                os.close(vfd)
+            if actual_sha != expected_sha:
+                _fail(f"checksum mismatch writing {rel}")
+            return actual_sha
+        except BaseException:
+            if tmp_created:
+                try:
+                    os.unlink(tmp_name, dir_fd=dfd)
+                except OSError:
+                    pass
+            raise
+        finally:
+            os.close(dfd)
+
+    # Windows synthetic-test fallback
+    cur = app_dir
+    if os.path.islink(cur):
+        _fail(f"refusing symlink APP_DIR: {cur}")
+    for part in dir_parts:
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            _fail(f"refusing symlink parent directory: {part}")
+        os.makedirs(cur, exist_ok=True)
+    target = os.path.join(cur, leaf)
+    if os.path.islink(target):
+        _fail(f"refusing destination symlink: {rel}")
+    tmp_path = os.path.join(cur, f".{leaf}.tmp.{secrets.token_hex(8)}")
+    try:
+        with open(tmp_path, "wb") as f:
+            f.write(data)
+        try:
+            os.chmod(tmp_path, mode)
+        except OSError:
+            pass
+        os.replace(tmp_path, target)
+    except Exception:
+        try:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    with open(target, "rb") as f:
+        actual_sha = hashlib.sha256(f.read()).hexdigest()
+    if actual_sha != expected_sha:
+        _fail(f"checksum mismatch writing {rel}")
+    return actual_sha
+
+
+if subcmd == "backup-file":
+    app_dir, rel, dest_file, mode_oct = args
+    mode = int(mode_oct, 8)
+    # Drop effective privileges to APP_USER while reading from guard-writable APP_DIR,
+    # then restore euid=0 to write into root-owned 0700 BACKUP_DIR.
+    if IS_POSIX and drop_privs and os.geteuid() == 0:
+        uid, gid = _lookup_app_ids()
+        os.setegid(gid)
+        os.seteuid(uid)
+        try:
+            data = _read_app_file_nofollow(app_dir, rel)
+        finally:
+            os.seteuid(0)
+            os.setegid(0)
+    else:
+        data = _read_app_file_nofollow(app_dir, rel)
+    if data is None:
+        print("ABSENT")
+    else:
+        _write_root_backup_file(dest_file, data, mode)
+        print("BACKED_UP")
+
+elif subcmd == "write-file":
+    src_file, app_dir, rel, mode_oct = args
+    mode = int(mode_oct, 8)
+    # Read trusted source/backup bytes as root BEFORE permanently dropping to APP_USER
+    # so guard never gains read access to root-only BACKUP_DIR.
+    data = _read_regular_file_nofollow(src_file)
+    _drop_permanently()
+    digest = _write_app_file_atomic(app_dir, rel, data, mode)
+    print(digest)
+
+elif subcmd == "remove-file":
+    app_dir, rel = args
+    _drop_permanently()
+    dir_parts, leaf = _split_rel(rel)
+    if IS_POSIX:
+        try:
+            dfd = _open_dir_chain_posix(app_dir, dir_parts, create=False)
+        except FileNotFoundError:
+            print("ABSENT")
+            sys.exit(0)
+        try:
+            try:
+                st = os.lstat(leaf, dir_fd=dfd)
+            except FileNotFoundError:
+                print("ABSENT")
+                sys.exit(0)
+            if stat.S_ISLNK(st.st_mode):
+                _fail(f"refusing to unlink symlink during rollback: {rel}")
+            if not stat.S_ISREG(st.st_mode):
+                _fail(f"refusing to unlink non-regular file during rollback: {rel}")
+            os.unlink(leaf, dir_fd=dfd)
+            print("REMOVED")
+        finally:
+            os.close(dfd)
+    else:
+        cur = app_dir
+        for part in dir_parts:
+            cur = os.path.join(cur, part)
+            if os.path.islink(cur):
+                _fail(f"refusing symlink parent directory: {part}")
+            if not os.path.exists(cur):
+                print("ABSENT")
+                sys.exit(0)
+        target = os.path.join(cur, leaf)
+        if os.path.islink(target):
+            _fail(f"refusing to unlink symlink during rollback: {rel}")
+        if not os.path.exists(target):
+            print("ABSENT")
+            sys.exit(0)
+        os.unlink(target)
+        print("REMOVED")
+
+elif subcmd == "stage-py":
+    app_dir, stage_dir = args
+    # Collect .py files up to depth 2 from APP_DIR using APP_USER euid + O_NOFOLLOW,
+    # then write read-only copies into root-owned STAGE_DIR.
+    collected: list[tuple[str, bytes]] = []
+
+    def _collect_posix() -> None:
+        base_fd = _open_dir_chain_posix(app_dir, [], create=False)
+        try:
+            for entry in os.listdir(base_fd):
+                st = os.lstat(entry, dir_fd=base_fd)
+                if stat.S_ISLNK(st.st_mode):
+                    if entry.endswith(".py") or entry == "ai":
+                        _fail(f"refusing symlink in APP_DIR during staging: {entry}")
+                    continue
+                if stat.S_ISREG(st.st_mode) and entry.endswith(".py"):
+                    fd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=base_fd)
+                    try:
+                        if not stat.S_ISREG(os.fstat(fd).st_mode):
+                            _fail(f"non-regular file during staging: {entry}")
+                        chunks = []
+                        while True:
+                            c = os.read(fd, 65536)
+                            if not c:
+                                break
+                            chunks.append(c)
+                        collected.append((entry, b"".join(chunks)))
+                    finally:
+                        os.close(fd)
+                elif stat.S_ISDIR(st.st_mode) and entry not in ("venv", "__pycache__", ".git"):
+                    sub_fd = os.open(entry, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=base_fd)
+                    try:
+                        for sub_entry in os.listdir(sub_fd):
+                            sst = os.lstat(sub_entry, dir_fd=sub_fd)
+                            if stat.S_ISLNK(sst.st_mode):
+                                if sub_entry.endswith(".py"):
+                                    _fail(f"refusing symlink in APP_DIR during staging: {entry}/{sub_entry}")
+                                continue
+                            if stat.S_ISREG(sst.st_mode) and sub_entry.endswith(".py"):
+                                sfd = os.open(sub_entry, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=sub_fd)
+                                try:
+                                    if not stat.S_ISREG(os.fstat(sfd).st_mode):
+                                        _fail(f"non-regular file during staging: {entry}/{sub_entry}")
+                                    chunks = []
+                                    while True:
+                                        c = os.read(sfd, 65536)
+                                        if not c:
+                                            break
+                                        chunks.append(c)
+                                    collected.append((f"{entry}/{sub_entry}", b"".join(chunks)))
+                                finally:
+                                    os.close(sfd)
+                    finally:
+                        os.close(sub_fd)
+        finally:
+            os.close(base_fd)
+
+    if IS_POSIX:
+        if drop_privs and os.geteuid() == 0:
+            uid, gid = _lookup_app_ids()
+            os.setegid(gid)
+            os.seteuid(uid)
+            try:
+                _collect_posix()
+            finally:
+                os.seteuid(0)
+                os.setegid(0)
+        else:
+            _collect_posix()
+    else:
+        for entry in os.listdir(app_dir):
+            p = os.path.join(app_dir, entry)
+            if os.path.islink(p):
+                if entry.endswith(".py") or entry == "ai":
+                    _fail(f"refusing symlink in APP_DIR during staging: {entry}")
+                continue
+            if os.path.isfile(p) and entry.endswith(".py"):
+                with open(p, "rb") as f:
+                    collected.append((entry, f.read()))
+            elif os.path.isdir(p) and entry not in ("venv", "__pycache__", ".git"):
+                for sub_entry in os.listdir(p):
+                    sp = os.path.join(p, sub_entry)
+                    if os.path.islink(sp):
+                        if sub_entry.endswith(".py"):
+                            _fail(f"refusing symlink in APP_DIR during staging: {entry}/{sub_entry}")
+                        continue
+                    if os.path.isfile(sp) and sub_entry.endswith(".py"):
+                        with open(sp, "rb") as f:
+                            collected.append((f"{entry}/{sub_entry}", f.read()))
+
+    for rel, data in collected:
+        dst = os.path.join(stage_dir, *rel.split("/"))
+        os.makedirs(os.path.dirname(dst), mode=0o755, exist_ok=True)
+        with open(dst, "wb") as f:
+            f.write(data)
+        try:
+            os.chmod(dst, 0o644)
+        except OSError:
+            pass
+    print(f"STAGED_COUNT={len(collected)}")
+
+else:
+    _fail(f"unknown subcommand: {subcmd}")
+PY
   return 0
 }
 
@@ -202,7 +709,6 @@ for forbidden in (app_dir, legacy_guard_dir):
         print(f"BACKUP_TRUST_FAILED: refusing guard-owned path {norm} (under {forbidden})")
         sys.exit(1)
 
-# Walk every ancestor component from root down to target without following symlinks.
 parts = []
 cur = norm
 while True:
@@ -222,8 +728,6 @@ for idx, comp in enumerate(parts):
         if require_exists:
             print(f"BACKUP_TRUST_FAILED: path component missing: {comp}")
             sys.exit(1)
-        # Allow missing leaf components only during pre-creation check of BACKUP_ROOT
-        # (their existing ancestors must still be verified above).
         if idx == 0:
             print(f"BACKUP_TRUST_FAILED: root missing: {comp}")
             sys.exit(1)
@@ -242,7 +746,6 @@ for idx, comp in enumerate(parts):
         if mode & 0o022:
             print(f"BACKUP_TRUST_FAILED: component is group/world writable (mode={oct(mode)}): {comp}")
             sys.exit(1)
-        # Admin backup parent, BACKUP_ROOT, and backup-id dir must be strictly 0700 (no group/other access).
         is_private_dir = (
             comp == backup_admin_parent
             or comp == backup_root
@@ -373,25 +876,75 @@ is_safe_model_name() {
 }
 
 validate_env_model_file() {
+  # Drops privileges permanently to APP_USER on Linux and opens APP_DIR/.env via
+  # dir_fd + O_NOFOLLOW (never follows symlinks, never executes guard venv).
   local env_dir="$1"
-  if [[ ! -f "${env_dir}/.env" || -L "${env_dir}/.env" ]]; then
-    echo "Refusing .env validation: regular file not found at ${env_dir}/.env"
-    return 1
+  local drop_privs="0"
+  if [[ "${TEST_MODE}" -eq 0 && "$(uname -s)" == "Linux" ]]; then
+    drop_privs="1"
   fi
-  # Root-side stdlib-only validation (never runs guard-writable Python as root).
-  (
-    cd "${env_dir}" || exit 1
-    run_root_python - <<'PY'
+  local py_env_dir
+  py_env_dir="$(to_py_path "${env_dir}")"
+  run_root_python - "${py_env_dir}" "${APP_USER}" "${drop_privs}" <<'PY' || return 1
+import os
 import re
+import stat
 import sys
-from pathlib import Path
 
-env_path = Path(".env")
-if env_path.is_symlink() or not env_path.is_file():
-    print("ENV_VALIDATION_FAILED: .env must be a regular file")
-    sys.exit(1)
+env_dir = sys.argv[1]
+app_user = sys.argv[2]
+drop_privs = sys.argv[3] == "1"
 
-text = env_path.read_text(encoding="utf-8")
+if os.name == "posix" and drop_privs and os.geteuid() == 0:
+    import pwd
+
+    pw = pwd.getpwnam(app_user)
+    if pw.pw_uid == 0:
+        print("ENV_VALIDATION_FAILED: refusing root APP_USER")
+        sys.exit(1)
+    os.setgroups([])
+    os.setgid(pw.pw_gid)
+    os.setuid(pw.pw_uid)
+
+if os.name == "posix":
+    try:
+        dfd = os.open(env_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as err:
+        print(f"ENV_VALIDATION_FAILED: cannot open {env_dir}: {err}")
+        sys.exit(1)
+    try:
+        try:
+            st_l = os.lstat(".env", dir_fd=dfd)
+        except FileNotFoundError:
+            print(f"ENV_VALIDATION_FAILED: .env not found in {env_dir}")
+            sys.exit(1)
+        if stat.S_ISLNK(st_l.st_mode) or not stat.S_ISREG(st_l.st_mode):
+            print("ENV_VALIDATION_FAILED: .env must be a regular file (refusing symlink)")
+            sys.exit(1)
+        fd = os.open(".env", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                print("ENV_VALIDATION_FAILED: .env must be a regular file")
+                sys.exit(1)
+            chunks = []
+            while True:
+                c = os.read(fd, 65536)
+                if not c:
+                    break
+                chunks.append(c)
+            text = b"".join(chunks).decode("utf-8")
+        finally:
+            os.close(fd)
+    finally:
+        os.close(dfd)
+else:
+    env_path = os.path.join(env_dir, ".env")
+    if os.path.islink(env_path) or not os.path.isfile(env_path):
+        print("ENV_VALIDATION_FAILED: .env must be a regular file")
+        sys.exit(1)
+    with open(env_path, "r", encoding="utf-8") as f:
+        text = f.read()
+
 kv_pat = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 model_lines = []
 for idx, raw_line in enumerate(text.splitlines(), start=1):
@@ -419,33 +972,64 @@ if len(model_lines) > 1:
     sys.exit(1)
 print(f"ENV_PREFLIGHT_OK declarations={len(model_lines)}")
 PY
-  ) || return 1
   return 0
 }
 
 read_dotenv_model() {
-  # Root-side stdlib-only parser reading backup or live .env without invoking guard venv.
-  # Prints "SET:<model>" or "UNSET:"; exits non-zero on missing/malformed/ambiguous .env.
+  # Root-side stdlib-only parser reading root-owned backup .env via O_NOFOLLOW
+  # without invoking guard venv. Prints "SET:<model>" or "UNSET:"; exits non-zero on error.
   local env_dir="$1"
-  if [[ ! -f "${env_dir}/.env" || -L "${env_dir}/.env" ]]; then
-    echo "ENV_READ_FAILED: regular .env not found in ${env_dir}" >&2
-    return 1
-  fi
-  (
-    cd "${env_dir}" || exit 1
-    run_root_python - <<'PY'
+  local py_env_dir
+  py_env_dir="$(to_py_path "${env_dir}")"
+  run_root_python - "${py_env_dir}" <<'PY' || return 1
+import os
 import re
+import stat
 import sys
-from pathlib import Path
 
-env_path = Path(".env")
-if env_path.is_symlink() or not env_path.is_file():
-    print("ENV_READ_FAILED: .env must be a regular file", file=sys.stderr)
-    sys.exit(1)
+env_dir = sys.argv[1]
+if os.name == "posix":
+    try:
+        dfd = os.open(env_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as err:
+        print(f"ENV_READ_FAILED: cannot open {env_dir}: {err}", file=sys.stderr)
+        sys.exit(1)
+    try:
+        try:
+            st_l = os.lstat(".env", dir_fd=dfd)
+        except FileNotFoundError:
+            print(f"ENV_READ_FAILED: .env not found in {env_dir}", file=sys.stderr)
+            sys.exit(1)
+        if stat.S_ISLNK(st_l.st_mode) or not stat.S_ISREG(st_l.st_mode):
+            print("ENV_READ_FAILED: .env must be a regular file", file=sys.stderr)
+            sys.exit(1)
+        fd = os.open(".env", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                print("ENV_READ_FAILED: .env must be a regular file", file=sys.stderr)
+                sys.exit(1)
+            chunks = []
+            while True:
+                c = os.read(fd, 65536)
+                if not c:
+                    break
+                chunks.append(c)
+            text = b"".join(chunks).decode("utf-8")
+        finally:
+            os.close(fd)
+    finally:
+        os.close(dfd)
+else:
+    env_path = os.path.join(env_dir, ".env")
+    if os.path.islink(env_path) or not os.path.isfile(env_path):
+        print(f"ENV_READ_FAILED: regular .env not found in {env_dir}", file=sys.stderr)
+        sys.exit(1)
+    with open(env_path, "r", encoding="utf-8") as f:
+        text = f.read()
 
-text = env_path.read_text(encoding="utf-8")
 kv_pat = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 found = []
+
 
 def _unquote(val: str) -> str:
     val = val.strip()
@@ -459,9 +1043,8 @@ def _unquote(val: str) -> str:
         if len(val) < 2 or val[-1] != '"':
             raise ValueError("unclosed double quote")
         return val[1:-1]
-    # Unquoted: strip inline comment preceded by whitespace.
-    val = re.sub(r"\s+#.*$", "", val).strip()
-    return val
+    return re.sub(r"\s+#.*$", "", val).strip()
+
 
 for idx, raw_line in enumerate(text.splitlines(), start=1):
     stripped = raw_line.strip()
@@ -486,7 +1069,6 @@ if len(found) == 1 and found[0]:
 else:
     print("UNSET:")
 PY
-  ) || return 1
   return 0
 }
 
@@ -499,22 +1081,40 @@ update_env_model() {
   fi
   validate_env_model_file "${env_dir}" || return 1
 
-  # Perform deterministic .env mutation with root-owned system python -I (stdlib-only).
-  local tmp_name
-  tmp_name="$(
-    cd "${env_dir}" || exit 1
-    run_root_python - "${new_model}" <<'PY'
+  # Permanently drop privileges to APP_USER before reading/replacing APP_DIR/.env via
+  # dir_fd + O_NOFOLLOW + O_CREAT|O_EXCL|O_NOFOLLOW + fchmod(0600) + renameat.
+  local drop_privs="0"
+  if [[ "${TEST_MODE}" -eq 0 && "$(uname -s)" == "Linux" ]]; then
+    drop_privs="1"
+  fi
+  local py_env_dir
+  py_env_dir="$(to_py_path "${env_dir}")"
+
+  run_root_python - "${py_env_dir}" "${new_model}" "${APP_USER}" "${drop_privs}" <<'PY' || return 1
 import os
 import re
+import secrets
+import stat
 import sys
-import tempfile
-from pathlib import Path
 
-target_model = sys.argv[1].strip()
-env_path = Path(".env")
-orig_text = env_path.read_text(encoding="utf-8")
+env_dir = sys.argv[1]
+target_model = sys.argv[2].strip()
+app_user = sys.argv[3]
+drop_privs = sys.argv[4] == "1"
+
+if os.name == "posix" and drop_privs and os.geteuid() == 0:
+    import pwd
+
+    pw = pwd.getpwnam(app_user)
+    if pw.pw_uid == 0:
+        print("ENV_UPDATE_FAILED: refusing root APP_USER", file=sys.stderr)
+        sys.exit(1)
+    os.setgroups([])
+    os.setgid(pw.pw_gid)
+    os.setuid(pw.pw_uid)
 
 kv_pat = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+
 
 def _parse_map(content: str) -> tuple[dict[str, str], list[int]]:
     parsed: dict[str, str] = {}
@@ -532,59 +1132,115 @@ def _parse_map(content: str) -> tuple[dict[str, str], list[int]]:
         parsed[k] = raw_v
     return parsed, model_indices
 
-orig_map, matched_indices = _parse_map(orig_text)
-if len(matched_indices) > 1:
-    print(f"ENV_UPDATE_FAILED: ambiguous OPENAI_MODEL lines {matched_indices}", file=sys.stderr)
-    sys.exit(1)
 
-lines = orig_text.splitlines(keepends=True)
-newline = "\r\n" if "\r\n" in orig_text else "\n"
-new_line = f"OPENAI_MODEL={target_model}{newline}"
-if len(matched_indices) == 1:
-    lines[matched_indices[0]] = new_line
-else:
-    if lines and not lines[-1].endswith(("\n", "\r")):
-        lines[-1] = lines[-1] + newline
-    lines.append(new_line)
-
-fd, tmp_path = tempfile.mkstemp(prefix=".env.tmp.", dir=".")
-try:
-    os.chmod(tmp_path, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
-        handle.write("".join(lines))
-    new_text = Path(tmp_path).read_text(encoding="utf-8")
+def _build_updated(orig_text: str) -> bytes:
+    orig_map, matched_indices = _parse_map(orig_text)
+    if len(matched_indices) > 1:
+        raise ValueError(f"ambiguous OPENAI_MODEL lines {matched_indices}")
+    lines = orig_text.splitlines(keepends=True)
+    newline = "\r\n" if "\r\n" in orig_text else "\n"
+    new_line = f"OPENAI_MODEL={target_model}{newline}"
+    if len(matched_indices) == 1:
+        lines[matched_indices[0]] = new_line
+    else:
+        if lines and not lines[-1].endswith(("\n", "\r")):
+            lines[-1] = lines[-1] + newline
+        lines.append(new_line)
+    new_text = "".join(lines)
     new_map, new_indices = _parse_map(new_text)
     if len(new_indices) != 1 or new_map.get("OPENAI_MODEL") != target_model:
-        print("ENV_UPDATE_FAILED: updated .env did not resolve target OPENAI_MODEL", file=sys.stderr)
-        sys.exit(1)
+        raise ValueError("updated .env did not resolve target OPENAI_MODEL")
     for k, v in orig_map.items():
         if k == "OPENAI_MODEL":
             continue
         if new_map.get(k) != v:
-            print(f"ENV_UPDATE_FAILED: unrelated key mutated ({k})", file=sys.stderr)
-            sys.exit(1)
-    print(Path(tmp_path).name)
-except Exception:
+            raise ValueError(f"unrelated key mutated ({k})")
+    return new_text.encode("utf-8")
+
+
+if os.name == "posix":
+    dfd = os.open(env_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    tmp_name = f".env.tmp.{secrets.token_hex(8)}"
+    tmp_created = False
     try:
-        os.unlink(tmp_path)
-    except OSError:
-        pass
-    raise
+        st_l = os.lstat(".env", dir_fd=dfd)
+        if stat.S_ISLNK(st_l.st_mode) or not stat.S_ISREG(st_l.st_mode):
+            print("ENV_UPDATE_FAILED: refusing symlink .env", file=sys.stderr)
+            sys.exit(1)
+        rfd = os.open(".env", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dfd)
+        try:
+            chunks = []
+            while True:
+                c = os.read(rfd, 65536)
+                if not c:
+                    break
+                chunks.append(c)
+            orig_text = b"".join(chunks).decode("utf-8")
+        finally:
+            os.close(rfd)
+
+        new_bytes = _build_updated(orig_text)
+        wfd = os.open(
+            tmp_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=dfd,
+        )
+        tmp_created = True
+        try:
+            os.fchmod(wfd, 0o600)
+            view = memoryview(new_bytes)
+            written = 0
+            while written < len(view):
+                written += os.write(wfd, view[written:])
+            os.fsync(wfd)
+        finally:
+            os.close(wfd)
+
+        st_again = os.lstat(".env", dir_fd=dfd)
+        if stat.S_ISLNK(st_again.st_mode):
+            print("ENV_UPDATE_FAILED: refusing symlink .env", file=sys.stderr)
+            sys.exit(1)
+        os.replace(tmp_name, ".env", src_dir_fd=dfd, dst_dir_fd=dfd)
+        tmp_created = False
+    except BaseException as exc:
+        if tmp_created:
+            try:
+                os.unlink(tmp_name, dir_fd=dfd)
+            except OSError:
+                pass
+        if not isinstance(exc, SystemExit):
+            print(f"ENV_UPDATE_FAILED: {exc}", file=sys.stderr)
+            sys.exit(1)
+        raise
+    finally:
+        os.close(dfd)
+else:
+    env_path = os.path.join(env_dir, ".env")
+    if os.path.islink(env_path) or not os.path.isfile(env_path):
+        print("ENV_UPDATE_FAILED: refusing symlink .env", file=sys.stderr)
+        sys.exit(1)
+    with open(env_path, "r", encoding="utf-8") as f:
+        orig_text = f.read()
+    new_bytes = _build_updated(orig_text)
+    tmp_path = os.path.join(env_dir, f".env.tmp.{secrets.token_hex(8)}")
+    try:
+        with open(tmp_path, "wb") as f:
+            f.write(new_bytes)
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp_path, env_path)
+    except Exception as exc:
+        try:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+        except OSError:
+            pass
+        print(f"ENV_UPDATE_FAILED: {exc}", file=sys.stderr)
+        sys.exit(1)
 PY
-  )" || return 1
-
-  if [[ -z "${tmp_name}" || ! -f "${env_dir}/${tmp_name}" ]]; then
-    echo "ENV_UPDATE_FAILED: temporary .env file missing"
-    return 1
-  fi
-
-  if [[ "${TEST_MODE}" -eq 0 ]]; then
-    chown "${APP_USER}:${APP_USER}" "${env_dir}/${tmp_name}" || { rm -f "${env_dir}/${tmp_name}"; return 1; }
-    chmod 0600 "${env_dir}/${tmp_name}" || { rm -f "${env_dir}/${tmp_name}"; return 1; }
-  else
-    chmod 0600 "${env_dir}/${tmp_name}" || { rm -f "${env_dir}/${tmp_name}"; return 1; }
-  fi
-  mv -f "${env_dir}/${tmp_name}" "${env_dir}/.env" || { rm -f "${env_dir}/${tmp_name}"; return 1; }
 
   # Cross-check updated .env using python-dotenv ONLY under APP_USER (never as root).
   run_as_app_user "${env_dir}" \
@@ -612,14 +1268,14 @@ verify_effective_runtime_model() {
     return 1
   fi
 
-  # In production mode (TEST_MODE=0), inspect the ACTUAL running systemd service process
-  # (ActiveState, SubState, MainPID, WorkingDirectory, Environment, EnvironmentFiles,
-  # and /proc/<MainPID>/environ) using root-owned system python -I.
+  # In production mode (TEST_MODE=0), query ONLY non-secret process identity metadata from
+  # systemd (never Environment or EnvironmentFiles) and inspect /proc/<MainPID>/environ
+  # directly in memory using root-owned system python -I.
   # Extracts ONLY allowlisted non-secret keys (never reads/prints OPENAI_API_KEY or dumps environ).
   local -a proc_env_args=()
   if [[ "${TEST_MODE}" -eq 0 ]]; then
     local svc_info
-    svc_info="$(systemctl show -p ActiveState -p SubState -p MainPID -p WorkingDirectory -p Environment -p EnvironmentFiles language-guard.service)" || {
+    svc_info="$(systemctl show -p ActiveState -p SubState -p MainPID -p WorkingDirectory language-guard.service)" || {
       echo "EFFECTIVE_MODEL_FAILED: unable to inspect language-guard.service via systemctl show"
       return 1
     }
@@ -847,33 +1503,27 @@ restore_from_backup() {
     fi
   fi
 
+  local py_app_dir
+  py_app_dir="$(to_py_path "${APP_DIR}")"
+
   echo "Rolling back from ${bdir} ..."
-  local line action rel
+  local line action rel py_bak_file rm_status
   while IFS= read -r line || [[ -n "${line}" ]]; do
     [[ -z "${line}" ]] && continue
     read -r action rel <<< "${line}"
     if [[ "${action}" == "REPLACED" ]]; then
-      mkdir -p "${APP_DIR}/$(dirname "${rel}")" || { echo "ROLLBACK_FAILED: mkdir failed for ${rel}"; return 1; }
-      cp -p "${bdir}/files/${rel}" "${APP_DIR}/${rel}" || { echo "ROLLBACK_FAILED: cp failed for ${rel}"; return 1; }
-      if [[ "${TEST_MODE}" -eq 0 ]]; then
-        chown "${APP_USER}:${APP_USER}" "${APP_DIR}/${rel}" || { echo "ROLLBACK_FAILED: chown failed for ${rel}"; return 1; }
-        chmod 0644 "${APP_DIR}/${rel}" || { echo "ROLLBACK_FAILED: chmod failed for ${rel}"; return 1; }
-      fi
-      local bak_sum dst_sum
-      bak_sum="$(sha256sum "${bdir}/files/${rel}" | awk '{print $1}')" || { echo "ROLLBACK_FAILED: sha256sum backup failed for ${rel}"; return 1; }
-      dst_sum="$(sha256sum "${APP_DIR}/${rel}" | awk '{print $1}')" || { echo "ROLLBACK_FAILED: sha256sum target failed for ${rel}"; return 1; }
-      if [[ -z "${bak_sum}" || "${bak_sum}" != "${dst_sum}" ]]; then
-        echo "ROLLBACK_FAILED: checksum mismatch restoring ${rel}"
+      py_bak_file="$(to_py_path "${bdir}/files/${rel}")"
+      safe_app_fs write-file "${py_bak_file}" "${py_app_dir}" "${rel}" "0644" >/dev/null || {
+        echo "ROLLBACK_FAILED: safe restore failed for ${rel}"
         return 1
-      fi
+      }
       echo "RESTORED ${rel}"
     elif [[ "${action}" == "ADDED" ]]; then
-      if [[ -e "${APP_DIR}/${rel}" || -L "${APP_DIR}/${rel}" ]]; then
-        rm -f "${APP_DIR}/${rel}" || { echo "ROLLBACK_FAILED: rm failed for ${rel}"; return 1; }
-        if [[ -e "${APP_DIR}/${rel}" || -L "${APP_DIR}/${rel}" ]]; then
-          echo "ROLLBACK_FAILED: could not remove added file ${rel}"
-          return 1
-        fi
+      rm_status="$(safe_app_fs remove-file "${py_app_dir}" "${rel}")" || {
+        echo "ROLLBACK_FAILED: safe remove failed for ${rel}"
+        return 1
+      }
+      if [[ "${rm_status}" == "REMOVED" ]]; then
         echo "REMOVED_ADDED ${rel}"
       fi
     elif [[ "${action}" == "REPLACED_CADDY" ]]; then
@@ -887,22 +1537,11 @@ restore_from_backup() {
       echo "RESTORED Caddyfile"
     elif [[ "${action}" == "REPLACED_ENV" ]]; then
       has_env=1
-      local env_tmp
-      env_tmp="$(mktemp "${APP_DIR}/.env.restore.XXXXXX")" || { echo "ROLLBACK_FAILED: mktemp .env failed"; return 1; }
-      chmod 0600 "${env_tmp}" || { rm -f "${env_tmp}"; echo "ROLLBACK_FAILED: chmod tmp .env failed"; return 1; }
-      cp -p "${bdir}/.env" "${env_tmp}" || { rm -f "${env_tmp}"; echo "ROLLBACK_FAILED: cp .env failed"; return 1; }
-      if [[ "${TEST_MODE}" -eq 0 ]]; then
-        chown "${APP_USER}:${APP_USER}" "${env_tmp}" || { rm -f "${env_tmp}"; echo "ROLLBACK_FAILED: chown .env failed"; return 1; }
-      fi
-      chmod 0600 "${env_tmp}" || { rm -f "${env_tmp}"; echo "ROLLBACK_FAILED: chmod .env failed"; return 1; }
-      mv -f "${env_tmp}" "${APP_DIR}/.env" || { rm -f "${env_tmp}"; echo "ROLLBACK_FAILED: mv .env failed"; return 1; }
-      local env_bak_sum env_dst_sum
-      env_bak_sum="$(sha256sum "${bdir}/.env" | awk '{print $1}')" || { echo "ROLLBACK_FAILED: sha256sum backup .env failed"; return 1; }
-      env_dst_sum="$(sha256sum "${APP_DIR}/.env" | awk '{print $1}')" || { echo "ROLLBACK_FAILED: sha256sum target .env failed"; return 1; }
-      if [[ -z "${env_bak_sum}" || "${env_bak_sum}" != "${env_dst_sum}" ]]; then
-        echo "ROLLBACK_FAILED: checksum mismatch restoring .env"
+      py_bak_file="$(to_py_path "${bdir}/.env")"
+      safe_app_fs write-file "${py_bak_file}" "${py_app_dir}" ".env" "0600" >/dev/null || {
+        echo "ROLLBACK_FAILED: safe restore failed for .env"
         return 1
-      fi
+      }
       echo "RESTORED .env"
     fi
   done < "${manifest}"
@@ -994,7 +1633,7 @@ if [[ "${TEST_MODE}" -eq 0 && "${EUID}" -ne 0 ]]; then
   exit 1
 fi
 
-verify_trusted_system_python
+verify_trusted_system_python || exit 1
 
 if [[ "${MODE}" == "rollback" ]]; then
   if [[ -z "${ROLLBACK_DIR}" || ! -d "${ROLLBACK_DIR}" ]]; then
@@ -1012,8 +1651,8 @@ if [[ "${SKIP_CADDY}" -eq 0 ]]; then
   fi
 fi
 
-if [[ ! -d "${APP_DIR}" ]]; then
-  echo "Existing installation not found under ${APP_DIR}. Use setup.sh for fresh provisioning."
+if [[ ! -d "${APP_DIR}" || -L "${APP_DIR}" ]]; then
+  echo "Existing installation directory not found or is a symlink: ${APP_DIR}"
   exit 1
 fi
 if [[ "${TEST_MODE}" -eq 0 && ! -x "${PY_BIN}" ]]; then
@@ -1030,20 +1669,20 @@ fi
 
 # 1. Verify all source files, required peers, backup parent trust, and .env BEFORE touching anything.
 for rel in "${ACTIVE_FILES[@]}"; do
-  if [[ ! -f "${SRC}/app/${rel}" ]]; then
-    echo "Missing source file: ${SRC}/app/${rel}"
+  if [[ ! -f "${SRC}/app/${rel}" || -L "${SRC}/app/${rel}" ]]; then
+    echo "Missing or invalid source file: ${SRC}/app/${rel}"
     exit 1
   fi
 done
 for peer in "${REQUIRED_EXISTING_PEERS[@]}"; do
-  if [[ ! -f "${APP_DIR}/${peer}" ]]; then
-    echo "Missing required peer module in ${APP_DIR}: ${peer}"
+  if [[ ! -f "${APP_DIR}/${peer}" || -L "${APP_DIR}/${peer}" ]]; then
+    echo "Missing or invalid required peer module in ${APP_DIR}: ${peer}"
     exit 1
   fi
 done
-validate_root_backup_hierarchy "${BACKUP_ROOT}" 0
+validate_root_backup_hierarchy "${BACKUP_ROOT}" 0 || exit 1
 if [[ -n "${TARGET_MODEL}" ]]; then
-  validate_env_model_file "${APP_DIR}"
+  validate_env_model_file "${APP_DIR}" || exit 1
 fi
 
 STAGE_DIR="$(mktemp -d)"
@@ -1064,30 +1703,26 @@ trap cleanup_and_maybe_rollback EXIT
 
 # 2. Validate candidate Caddyfile BEFORE modifying production (skipped in --ai-only / --skip-caddy).
 if [[ "${SKIP_CADDY}" -eq 0 ]]; then
-  sed "s/TEN_MIEN/${DOMAIN}/g" "${SRC}/deploy/hetzner/Caddyfile" > "${TMP_CADDY}"
-  validate_caddyfile "${TMP_CADDY}"
+  sed "s/TEN_MIEN/${DOMAIN}/g" "${SRC}/deploy/hetzner/Caddyfile" > "${TMP_CADDY}" || exit 1
+  validate_caddyfile "${TMP_CADDY}" || exit 1
   echo "PREFLIGHT_CADDY_OK"
 else
   echo "PREFLIGHT_CADDY_SKIPPED"
 fi
 
 # 3. Validate staged imports on a synthetic copy of the live .py tree BEFORE modifying APP_DIR.
-# Copies .py files only (never .env or SQLite databases). Always executes under APP_USER.
-chmod 0755 "${STAGE_DIR}"
-(
-  cd "${APP_DIR}"
-  find . -maxdepth 2 -type f -name '*.py' | while read -r rel_py; do
-    clean_rel="${rel_py#./}"
-    mkdir -p "${STAGE_DIR}/$(dirname "${clean_rel}")"
-    cp "${APP_DIR}/${clean_rel}" "${STAGE_DIR}/${clean_rel}"
-  done
-)
+# Reads APP_DIR via APP_USER euid + O_NOFOLLOW (never follows symlinks or copies .env/DBs).
+chmod 0755 "${STAGE_DIR}" || exit 1
+local py_app_dir py_stage_dir
+py_app_dir="$(to_py_path "${APP_DIR}")"
+py_stage_dir="$(to_py_path "${STAGE_DIR}")"
+safe_app_fs stage-py "${py_app_dir}" "${py_stage_dir}" >/dev/null || exit 1
 for rel in "${ACTIVE_FILES[@]}"; do
-  mkdir -p "${STAGE_DIR}/$(dirname "${rel}")"
-  cp "${SRC}/app/${rel}" "${STAGE_DIR}/${rel}"
+  mkdir -p "${STAGE_DIR}/$(dirname "${rel}")" || exit 1
+  cp "${SRC}/app/${rel}" "${STAGE_DIR}/${rel}" || exit 1
 done
-find "${STAGE_DIR}" -type d -exec chmod 0755 {} \;
-find "${STAGE_DIR}" -type f -exec chmod 0644 {} \;
+find "${STAGE_DIR}" -type d -exec chmod 0755 {} \; || exit 1
+find "${STAGE_DIR}" -type f -exec chmod 0644 {} \; || exit 1
 
 local STAGED_VERIFY_PY
 if [[ "${AI_ONLY}" -eq 1 ]]; then
@@ -1095,68 +1730,61 @@ if [[ "${AI_ONLY}" -eq 1 ]]; then
 else
   STAGED_VERIFY_PY="import pathlib, account_server, app_environment, config, languages, lemmatize_quota, ai_teacher, sync_http, sync_store; from ai.base import LemmatizeAuthContext, sanitize_lemmatize_ai_payload; from ai.openai_provider import OpenAIProvider; assert callable(account_server._lemmatize) and callable(account_server._grade) and callable(account_server._reading) and callable(account_server._listening) and callable(account_server._enrich); assert list(pathlib.Path('.').rglob('study_sync.db')) == []; assert list(pathlib.Path('.').rglob('lemmatize_quota.db')) == []; print('STAGED_IMPORT_OK')"
 fi
-run_as_app_user "${STAGE_DIR}" "${STAGED_VERIFY_PY}"
+run_as_app_user "${STAGE_DIR}" "${STAGED_VERIFY_PY}" || exit 1
 
 # 4. Create unique, root-controlled 0700 backup directory outside guard-owned /var/backups/language-guard.
 if [[ "${TEST_MODE}" -eq 0 ]]; then
-  install -d -o root -g root -m 0700 "$(dirname "${BACKUP_ROOT}")"
-  install -d -o root -g root -m 0700 "${BACKUP_ROOT}"
+  install -d -o root -g root -m 0700 "$(dirname "${BACKUP_ROOT}")" || exit 1
+  install -d -o root -g root -m 0700 "${BACKUP_ROOT}" || exit 1
 else
-  mkdir -p "${BACKUP_ROOT}"
-  chmod 0700 "${BACKUP_ROOT}"
+  mkdir -p "${BACKUP_ROOT}" || exit 1
+  chmod 0700 "${BACKUP_ROOT}" || exit 1
 fi
-BACKUP_DIR="$(mktemp -d "${BACKUP_ROOT}/$(date -u +%Y%m%d-%H%M%S)-XXXXXX")"
-chmod 0700 "${BACKUP_DIR}"
+BACKUP_DIR="$(mktemp -d "${BACKUP_ROOT}/$(date -u +%Y%m%d-%H%M%S)-XXXXXX")" || exit 1
+chmod 0700 "${BACKUP_DIR}" || exit 1
 if [[ "${TEST_MODE}" -eq 0 ]]; then
-  chown root:root "${BACKUP_DIR}"
+  chown root:root "${BACKUP_DIR}" || exit 1
 fi
-validate_root_backup_hierarchy "${BACKUP_DIR}" 1
+validate_root_backup_hierarchy "${BACKUP_DIR}" 1 || exit 1
 
-mkdir -p "${BACKUP_DIR}/files"
+mkdir -p "${BACKUP_DIR}/files" || exit 1
 MANIFEST="${BACKUP_DIR}/manifest.txt"
-: > "${MANIFEST}"
+: > "${MANIFEST}" || exit 1
 
+local bak_status py_bak_dst
 for rel in "${ACTIVE_FILES[@]}"; do
-  if [[ -f "${APP_DIR}/${rel}" ]]; then
-    mkdir -p "${BACKUP_DIR}/files/$(dirname "${rel}")"
-    cp -p "${APP_DIR}/${rel}" "${BACKUP_DIR}/files/${rel}"
+  py_bak_dst="$(to_py_path "${BACKUP_DIR}/files/${rel}")"
+  bak_status="$(safe_app_fs backup-file "${py_app_dir}" "${rel}" "${py_bak_dst}" "0644")" || exit 1
+  if [[ "${bak_status}" == "BACKED_UP" ]]; then
     echo "REPLACED ${rel}" >> "${MANIFEST}"
   else
     echo "ADDED ${rel}" >> "${MANIFEST}"
   fi
 done
 if [[ "${SKIP_CADDY}" -eq 0 && -f "${CADDYFILE_PATH}" ]]; then
-  cp -p "${CADDYFILE_PATH}" "${BACKUP_DIR}/Caddyfile"
+  cp -p "${CADDYFILE_PATH}" "${BACKUP_DIR}/Caddyfile" || exit 1
   echo "REPLACED_CADDY Caddyfile" >> "${MANIFEST}"
 fi
 if [[ -n "${TARGET_MODEL}" ]]; then
-  cp -p "${APP_DIR}/.env" "${BACKUP_DIR}/.env"
-  chmod 0600 "${BACKUP_DIR}/.env"
-  if [[ "${TEST_MODE}" -eq 0 ]]; then
-    chown root:root "${BACKUP_DIR}/.env"
+  py_bak_dst="$(to_py_path "${BACKUP_DIR}/.env")"
+  bak_status="$(safe_app_fs backup-file "${py_app_dir}" ".env" "${py_bak_dst}" "0600")" || exit 1
+  if [[ "${bak_status}" != "BACKED_UP" ]]; then
+    echo "Failed to back up .env from ${APP_DIR}"
+    exit 1
   fi
   echo "REPLACED_ENV .env" >> "${MANIFEST}"
 fi
 
 # Verify backup trust hierarchy & completeness before modifying any live file.
-validate_root_backup_hierarchy "${BACKUP_DIR}" 1
-validate_backup_manifest "${BACKUP_DIR}"
+validate_root_backup_hierarchy "${BACKUP_DIR}" 1 || exit 1
+validate_backup_manifest "${BACKUP_DIR}" || exit 1
 
-# 5. Copy verified closure into APP_DIR (automatic rollback armed from this point).
+# 5. Deploy verified closure into APP_DIR via drop-privilege dir_fd + O_NOFOLLOW (automatic rollback armed).
 LIVE_MODIFIED=1
+local py_src_file dst_sum
 for rel in "${ACTIVE_FILES[@]}"; do
-  mkdir -p "${APP_DIR}/$(dirname "${rel}")"
-  cp "${SRC}/app/${rel}" "${APP_DIR}/${rel}"
-  if [[ "${TEST_MODE}" -eq 0 ]]; then
-    chown "${APP_USER}:${APP_USER}" "${APP_DIR}/${rel}"
-    chmod 0644 "${APP_DIR}/${rel}"
-  fi
-  src_sum="$(sha256sum "${SRC}/app/${rel}" | awk '{print $1}')"
-  dst_sum="$(sha256sum "${APP_DIR}/${rel}" | awk '{print $1}')"
-  if [[ "${src_sum}" != "${dst_sum}" ]]; then
-    echo "Checksum mismatch for ${rel}"
-    exit 1
-  fi
+  py_src_file="$(to_py_path "${SRC}/app/${rel}")"
+  dst_sum="$(safe_app_fs write-file "${py_src_file}" "${py_app_dir}" "${rel}" "0644")" || exit 1
   echo "VERIFIED ${rel} ${dst_sum}"
   if [[ "${FAIL_STAGE}" == "copy" && "${rel}" == "app_environment.py" ]]; then
     echo "Injected mid-copy failure"
@@ -1166,21 +1794,21 @@ done
 
 # 6. Post-copy import check on live APP_DIR before restarting services (runs under APP_USER).
 if [[ "${AI_ONLY}" -eq 1 ]]; then
-  run_as_app_user "${APP_DIR}" "import account_server, app_environment, config; from ai.openai_provider import OpenAIProvider; print('LIVE_IMPORT_OK')"
+  run_as_app_user "${APP_DIR}" "import account_server, app_environment, config; from ai.openai_provider import OpenAIProvider; print('LIVE_IMPORT_OK')" || exit 1
 else
-  run_as_app_user "${APP_DIR}" "import account_server, app_environment, lemmatize_quota; from ai.openai_provider import OpenAIProvider; print('LIVE_IMPORT_OK')"
+  run_as_app_user "${APP_DIR}" "import account_server, app_environment, lemmatize_quota; from ai.openai_provider import OpenAIProvider; print('LIVE_IMPORT_OK')" || exit 1
 fi
 
 # 7. Install validated Caddyfile (only if SKIP_CADDY=0) and optional OPENAI_MODEL update.
 if [[ "${SKIP_CADDY}" -eq 0 ]]; then
   if [[ "${TEST_MODE}" -eq 1 ]]; then
-    cp "${TMP_CADDY}" "${CADDYFILE_PATH}"
+    cp "${TMP_CADDY}" "${CADDYFILE_PATH}" || exit 1
   else
-    install -m 0644 "${TMP_CADDY}" "${CADDYFILE_PATH}"
+    install -m 0644 "${TMP_CADDY}" "${CADDYFILE_PATH}" || exit 1
   fi
 fi
 if [[ -n "${TARGET_MODEL}" ]]; then
-  update_env_model "${APP_DIR}" "${TARGET_MODEL}"
+  update_env_model "${APP_DIR}" "${TARGET_MODEL}" || exit 1
   echo "UPDATED_ENV_MODEL ${TARGET_MODEL}"
 fi
 
@@ -1193,10 +1821,10 @@ fi
 if [[ "${AI_ONLY}" -eq 1 ]]; then
   check_lemmatize=0
 fi
-restart_services "deploy" "${touch_caddy}"
-check_live_health "${touch_caddy}" "${check_lemmatize}"
+restart_services "deploy" "${touch_caddy}" || exit 1
+check_live_health "${touch_caddy}" "${check_lemmatize}" || exit 1
 if [[ -n "${TARGET_MODEL}" ]]; then
-  verify_effective_runtime_model "${TARGET_MODEL}"
+  verify_effective_runtime_model "${TARGET_MODEL}" || exit 1
 fi
 
 LIVE_MODIFIED=0
