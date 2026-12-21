@@ -1,13 +1,13 @@
 # Free Public Beta — Account Registration, AI Quotas, HTTP API Contract & Rollback Readiness
 
-> Canonical `.ai/` specification and Website Agent API contract for PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50) (`feature/web-account-registration-permissions`, base canonical `main` `6a16d6e799932bedb4718c48fdd1553badf151da`, final activation-gate closure implementation `e4d9ec26d222edaa1f042a75d09947a0a91318ea`; F1 Tech Lead ACCEPTED).
+> Canonical `.ai/` specification and Website Agent API contract for PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50) (**`TECH LEAD CODE ACCEPTED`**, **MERGED** into canonical `main` at `e4e59162ea4e83551c68f677f05375c93cc8ba27`; approved impl `e4d9ec26d222edaa1f042a75d09947a0a91318ea`, approved review HEAD `d7d8200560aee3fe8ee8fbe06d8027b1f647d35e`).
 > Accepted cross-repo website dependency: `langstudyguard-web` at **`f6dea3081333f9e07fa3c6698217687a6ce1a5c8`**.
 > Full background design notes also live in [docs/PUBLIC-BETA-ACCOUNT-AND-QUOTA.md](../../docs/PUBLIC-BETA-ACCOUNT-AND-QUOTA.md).
 > Operational startup, private smoke, activation, pause & recovery runbook: [PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md](../procedures/PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md).
 
 ## 1. Status & Ownership
 
-- **Status:** `DEVELOPER-TESTED / PENDING TECH LEAD REVIEW` (`APP_PUBLIC_BETA_FINAL_ACTIVATION_GATE_CLOSURE`; F1 Tech Lead ACCEPTED). **NOT merged, NOT deployed to production VPS.**
+- **Status:** **`TECH LEAD CODE ACCEPTED`** (`APP_PUBLIC_BETA_CODE_REVIEW_ACCEPTED`) — **PR #50 MERGED into canonical `main` (`e4e59162ea4e83551c68f677f05375c93cc8ba27`)**; **FEATURE FREEZE active. Production deployment: NOT STARTED. Live verification: PENDING. Public registration: NOT OPEN.**
 - **Ownership:** EnglishApp owns backend (`app/account_server.py`, `app/account_store.py`, `app/ai_quota.py`, `app/auth_limits.py`, `app/email_sender.py`, `app/sync_http.py`, `deploy/hetzner/*`) and Desktop `v1.6.1` compatibility. `langstudyguard-web` (accepted at **`f6dea3081333f9e07fa3c6698217687a6ce1a5c8`**) consumes the exact HTTP API contract in Section 3 below.
 - **Desktop `v1.6.1` rebuild required?** **NO.** Verified against actual `app/account_client.py` (`v1.6.1`):
   - `POST /api/login` returns `{"token", "user_id", "username", ...}` (preserving `user_id` + `username` + `token`).

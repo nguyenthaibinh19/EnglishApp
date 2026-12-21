@@ -1,6 +1,6 @@
 # Public Beta Backend Startup, Private Smoke, Activation, Pause & Recovery Procedure
 
-> Status: `DEVELOPER-TESTED / PENDING TECH LEAD REVIEW` (PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50), branch `feature/web-account-registration-permissions`, impl `e4d9ec26d222edaa1f042a75d09947a0a91318ea`; F1 Tech Lead ACCEPTED).
+> Status: **`TECH LEAD CODE ACCEPTED`** (`APP_PUBLIC_BETA_CODE_REVIEW_ACCEPTED`; PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50) **MERGED** into canonical `main` at `e4e59162ea4e83551c68f677f05375c93cc8ba27`; approved impl `e4d9ec26d222edaa1f042a75d09947a0a91318ea`, approved review HEAD `d7d8200560aee3fe8ee8fbe06d8027b1f647d35e`). **FEATURE FREEZE active. Production deployment: NOT STARTED. Live verification: PENDING. Public registration: NOT OPEN.**
 > Accepted cross-repo website dependency: `langstudyguard-web` at **`f6dea3081333f9e07fa3c6698217687a6ce1a5c8`**.
 > Live production note: Hetzner production **already runs `OPENAI_MODEL=gpt-6-luna`** (OpenAI SDK `3.20.0`). Do **not** assume rollback reverts to `gpt-4o-mini`; always verify the actual backed-up `OPENAI_MODEL`.
 > **A documented procedure does not authorize execution.** Production deployment requires Tech Lead approval, merge into canonical `main`, and explicit Owner SSH execution.
@@ -21,10 +21,14 @@ Deploying `--public-beta` updates **only** the bounded 15-file backend Python cl
 
 ## 2. Stage 1 — Pre-Deploy Startup Preparation & Dark Deploy (Signup DISABLED)
 
-1. **Pull clean canonical `main`** (only after PR #50 is Tech Lead approved and merged):
+1. **Pull clean canonical `main` and verify pinned SHA** (all non-doc files match approved review HEAD `d7d8200560aee3fe8ee8fbe06d8027b1f647d35e` byte-for-byte):
    ```bash
    git fetch origin && git checkout main && git pull --ff-only origin main
+   git rev-parse HEAD
+   # Verify non-doc parity against approved PR #50 review HEAD before deploying:
+   git diff --stat d7d8200560aee3fe8ee8fbe06d8027b1f647d35e..HEAD -- . ':!.ai/'
    ```
+   *(The `git diff --stat` output MUST be empty.)*
 2. **Verify and configure Caddy `X-Real-IP` forwarding at the actual Caddy boundary (BEFORE enabling signup):**
    - Inspect live `/etc/caddy/Caddyfile` read-only (`sudo grep -n -C 8 '127.0.0.1:8765' /etc/caddy/Caddyfile`).
    - Confirm the live `/api/*` `reverse_proxy 127.0.0.1:8765` block includes `header_up X-Real-IP {remote_host}` (unconditionally overwriting any client-supplied `X-Real-IP`).
@@ -63,15 +67,15 @@ Temporarily setting `PUBLIC_REGISTRATION_ENABLED=1` alone does **not** make a li
      ```bash
      sudo install -o root -g root -m 0600 /etc/caddy/Caddyfile /var/backups/language-guard-admin/Caddyfile.pre-smoke.bak
      ```
-   - Inside the existing `langstudyguard.com` site block in `/etc/caddy/Caddyfile` (placed **before** `reverse_proxy /api/* 127.0.0.1:8765`, without touching website routes, `/api/login`, `/api/session`, `/api/password-reset/*`, `/api/sync/*`, AI routes, `header_up X-Real-IP {remote_host}`, or Brevo operational alerts), add ONLY this temporary matcher using the Owner's verified public IP (`<OWNER_PUBLIC_IP>/32`):
+   - Inside the existing `langstudyguard.com` site block in `/etc/caddy/Caddyfile` (placed **before** `reverse_proxy /api/* 127.0.0.1:8765`, without touching website routes, `/api/login`, `/api/session`, `/api/password-reset/*`, `/api/sync/*`, AI routes, `header_up X-Real-IP {remote_host}`, or Brevo operational alerts), add ONLY this temporary matcher using the Owner's verified public IP (`<OWNER_PUBLIC_IP>/32`). Note that in Caddyfile v2 syntax, `header` is a separate matched directive (not a subdirective inside `respond`):
      ```caddy
      @public_beta_signup_smoke_gate {
          path /api/register /api/verify-email /api/resend-verification
          not remote_ip <OWNER_PUBLIC_IP>/32
      }
+     header @public_beta_signup_smoke_gate Content-Type "application/json; charset=utf-8"
+     header @public_beta_signup_smoke_gate Cache-Control "no-store"
      respond @public_beta_signup_smoke_gate `{"error":"Public registration is currently closed."}` 503 {
-         header Content-Type "application/json; charset=utf-8"
-         header Cache-Control "no-store"
          close
      }
      ```
