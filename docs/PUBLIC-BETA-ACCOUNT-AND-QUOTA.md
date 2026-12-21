@@ -1,0 +1,76 @@
+# Free Public Beta — Account Registration, AI Quotas, Cost Proposal & Learning-Statistics Contract
+
+> Status: **IMPLEMENTED ON REVIEW BRANCH (`feature/web-account-registration-permissions`) — PENDING TECH LEAD & OWNER APPROVAL. NOT DEPLOYED TO PRODUCTION.**
+
+## 1. Product Model & Identity Architecture (F1)
+
+- **Free Public Beta:** Every email-verified account receives equal Pilot Beta access (`plan_tier = 'beta_pilot'`, `ai_enabled = 1`, `sync_enabled = 1`). No invitation codes, no manual approval gate, no payments/subscriptions/Premium tiers.
+- **Commercial-ready separation:** Authentication (`users`, `sessions`, `pending_registrations`, `password_reset_codes`), entitlements (`plan_tier`, `ai_enabled`, `sync_enabled`), voluntary consent (`research_opt_in`), GDPR request tracking (`data_requests`), AI usage accounting (`ai_quota.db`), auth/email rate limits (`auth_limits.db`), and synced learning data (`study_sync.db`) remain cleanly separated so future plans or billing can be added without rewriting core identity or learning tables.
+- **Anti-pre-hijacking pending registrations:** Unverified signups are stored in `pending_registrations` keyed by `tx_id` with their own `scrypt` password hash and server-secret-keyed (`HMAC-SHA256` with `OTP_HMAC_SECRET`) 6-digit OTP hash. Multiple pending attempts for the same email cannot overwrite each other. Verification atomically activates ONLY the verified `tx_id` + its registrant's password, creates the account (`username = normalized_email`, `email = normalized_email`, `email_verified = 1`), and invalidates all other competing pending transactions for that email.
+- **OTP & password controls:**
+  - Server-secret-keyed HMAC-SHA256 OTP hashing (`OTP_HMAC_SECRET` >= 32 bytes; fails closed with HTTP 503 if missing). Plaintext OTPs are never persisted or logged.
+  - 15-minute expiry, maximum 5 attempts, single-use consumption, 60-second resend cooldown.
+  - New accounts, password changes, and password resets use `hashlib.scrypt` (`n=16384, r=8, p=1`, 10–128 character password policy).
+  - Legacy accounts retain exact `id`, `username`, PBKDF2-HMAC-SHA256 verification (no forced password reset), and existing `sessions`. Legacy email-less accounts keep `email = ''` and `email_verified = 0` (never falsely marked verified).
+  - Collision guard prevents registering an email matching any existing `users.email` or legacy `users.username`.
+  - Desktop `v1.6.1` compatibility: `POST /api/login` accepts `{"username", "password"}` for both legacy usernames and verified email addresses and returns `{"token", "user_id", "username", ...}`.
+- **Transactional email provider (Owner infrastructure verified):** Abstracted via `app/email_sender.py` (`ResendEmailSender`, with `DisabledEmailSender` fail-closed default until configured on VPS). Owner has completed Resend Free-plan setup on verified domain `notify.langstudyguard.com` in **Ireland (`eu-west-1`)** (`DKIM: PASS`, `SPF: PASS`, Sending enabled, Receiving disabled, Click/open tracking disabled), sender `LangStudyGuard <noreply@notify.langstudyguard.com>`, reply-to `mrbin12192003@gmail.com`. Production `RESEND_API_KEY` is stored securely by the Owner for direct VPS configuration post-approval. Existing Brevo ops-notification infrastructure remains completely untouched.
+
+## 2. Bounded AI Spending & Abuse Proposal (F2 — For Owner Approval)
+
+The previously proposed 10,500 global AI calls/day is **retired**. The implemented shared persistent quota guard (`app/ai_quota.py` → `ai_quota.db`) covers **all five AI routes** (`/api/grade`, `/api/reading`, `/api/listening`, `/api/enrich`, `/api/lemmatize`), persists across service restarts, fails closed (`503`) on DB errors, and provides an instant **emergency kill switch** (`AI_EMERGENCY_DISABLE=1` → HTTP `503`).
+
+### Conservative Default Caps (All Env-Overridable)
+
+| Scope / Route | Rate / User | Daily / User | Route Global / Day | Concurrent (User / Global) | Est. Avg Tokens / Call |
+|---|---:|---:|---:|---:|---:|
+| `/api/grade` | 10 / min | 40 / day | 250 / day | 2 / 6 | ~700 |
+| `/api/reading` | 3 / min | 6 / day | 80 / day | 1 / 4 | ~1,800 |
+| `/api/listening` | 3 / min | 6 / day | 80 / day | 1 / 4 | ~1,400 |
+| `/api/enrich` | 10 / min | 25 / day | 150 / day | 2 / 6 | ~700 |
+| `/api/lemmatize` | 30 / min | 80 / day | 300 / day | 2 / 8 | ~350 |
+| **Combined Hard Cap (All 5 Routes)** | — | — | **600 / day** (`AI_GLOBAL_DAILY_LIMIT`) | **8 combined** | — |
+
+### Bounded Monthly Cost Envelope (Proposal for Owner Approval)
+
+- Under the **600 combined calls/day** hard server cap:
+  - Typical mixed usage (~650 avg tokens/call): ~390k tokens/day (~11.7M tokens/month).
+  - Worst-case adversarial mix (maxing out 80 reading + 80 listening + 250 grade + 150 enrich + 40 lemmatize = 600 calls/day): ~550k tokens/day (~16.5M tokens/month).
+  - Paired with an Owner-set **OpenAI monthly hard spending cap** (recommended initial cap: **\$15–\$25 USD/month**), spend is strictly bounded both at the application layer (`ai_quota.db` + `AI_EMERGENCY_DISABLE=1`) and at the billing layer.
+- **Auth & Transactional Email Protection (`app/auth_limits.py` → `auth_limits.db`):**
+  - Stores only SHA-256 digests of rate-limit bucket keys.
+  - Uses trusted-proxy IP extraction (`TRUSTED_PROXY_IPS=127.0.0.1,::1` + Caddy `header_up X-Real-IP {remote_host}`); ignores client-spoofed forwarding headers from untrusted peers.
+  - Segregated daily email capacity: `EMAIL_DAILY_LIMIT_REGISTER=60` and `EMAIL_DAILY_LIMIT_RECOVERY=30` (within Resend's 100 emails/day free tier with headroom) so registration bursts can **never** starve legitimate password recovery.
+
+## 3. Migration & Non-Destructive Rollback Safety (F3)
+
+- `app/account_store.py` performs additive, transactional, idempotent migrations (`BEGIN IMMEDIATE`, `busy_timeout=5000`, `WAL` compatible) guarded by an in-process lock for safe concurrent startup.
+- Pre-deployment backups MUST use SQLite online backup (`backup_accounts.py` / `sqlite3.Connection.backup()`, WAL-safe, mode `0600`), never raw `cp` of a live WAL database.
+- **Non-destructive code rollback rule:** Because schema changes are strictly additive (old code still reads `id, username, password_hash, salt, active, created_at`), rolling back application code **MUST NOT** automatically overwrite `accounts.db` with a pre-migration snapshot once any new user has registered or synced learning data in `study_sync.db`. Restore `accounts.db` only in a confirmed corruption disaster.
+- Root/guard privilege boundaries remain unchanged: `guard` runs `account_server.py` and health probes; root owns systemd drop-ins and backup archives (`0700`/`0600`).
+
+## 4. Privacy, Legal Accuracy & Future Learning-Statistics Contract (F4)
+
+- **Data Controller:** Independent individual developer in the Netherlands; public support & privacy contact: `mrbin12192003@gmail.com`. No KvK/company registration is claimed.
+- **Pseudonymous data accuracy:** `user_id`, `ai_quota.db` usage counters, and `auth_limits.db` hashed buckets are **pseudonymous personal data** under GDPR when linkable to an account — never represented as "anonymous data".
+- **Age eligibility proposal (for Owner approval):** Minimum age **16 years** (matching Dutch UAVG Art. 5 / GDPR Art. 8 digital consent age in the Netherlands). No automated parental-consent workflow is implemented or claimed.
+- **Processor DPAs & transfers (Owner launch gate):** Before enabling live public registration, Owner must verify/accept Data Processing Agreements (GDPR Art. 28) and international transfer safeguards (EU–US DPF / SCCs) for **Hetzner** (EU hosting), **OpenAI** (AI inference), and **Resend** (transactional email).
+- **No analytics pipeline in this launch:** Only the voluntary boolean preference `users.research_opt_in` (default `0`, toggleable anytime via `POST /api/preferences/consent`, with zero impact on Free Public Beta access) is implemented now.
+
+### Documented Future Minimal Learning-Statistics Contract (Schema v1 — Not Yet Collecting)
+
+If and only if a future milestone enables optional learning-statistics collection for users with `research_opt_in = 1`:
+
+| Field | Type | Purpose / Minimization Rule |
+|---|---|---|
+| `schema_version` | `string` (`"lsg.stats.v1"`) | Contract version |
+| `pseudonymous_subject_id` | `string` (salted rotating hash) | Separates study trends from email/username; still treated as pseudonymous personal data |
+| `language_code` | `string` (`nl\|en\|fr\|de\|es\|it\|pt`) | Target study language |
+| `cefr_level` | `string` (`A1..C2`) | Difficulty calibration |
+| `exercise_type` | `string` (`vocab\|sentence\|reading\|listening`) | Exercise category |
+| `outcome` | `string` (`correct\|partial\|incorrect`) | Learning outcome for SRS/adaptive modeling |
+| `response_latency_bucket` | `string` (`<3s\|3-10s\|10-30s\|>30s`) | Coarsened timing bucket (no raw keystroke telemetry) |
+| `interval_days_before` / `after` | `integer` | Spaced-repetition interval progression |
+| `day_bucket_utc` | `string` (`YYYY-MM-DD`) | Day-level granularity (no exact wall-clock timestamp) |
+
+Explicitly **excluded** from future learning statistics: raw student sentences, personal notes, Mistake Book free text, IP addresses, device fingerprints, email addresses, and third-party tracking IDs.

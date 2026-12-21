@@ -1,25 +1,30 @@
-"""Server tài khoản. API key chỉ đọc từ .env trên máy dev, không gửi cho người học.
+"""Server tài khoản. API key chỉ đọc từ .env trên máy dev/VPS, không gửi cho người học.
 
 Chạy server:
     python account_server.py
 
-Tạo tài khoản (tạm thời chỉ dev tạo, chưa có đăng ký):
+Quản trị tài khoản CLI:
     python account_server.py add ten_tai_khoan
     python account_server.py password ten_tai_khoan
     python account_server.py list
     python account_server.py disable ten_tai_khoan
 """
 
-import json
+from __future__ import annotations
+
 import getpass
+import json
 import os
 import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import account_store
+import ai_quota
 import ai_teacher
+import auth_limits
 import config
+import email_sender
 import languages
 import lemmatize_quota
 import sync_http
@@ -30,15 +35,76 @@ HOST = (os.getenv("ACCOUNT_BIND") or "0.0.0.0").strip() or "0.0.0.0"
 PORT = int(os.getenv("ACCOUNT_PORT") or "8765")
 _MAX_BODY = 80_000
 _LEMMATIZE_MAX_BODY = 8_192
+_AUTH_MAX_BODY = 4_096
+_PUBLIC_CONTACT_EMAIL = "mrbin12192003@gmail.com"
 
-# Backward-compatible alias for tests that instantiate a custom guard.
+# Backward-compatible aliases for tests that instantiate a custom lemmatize guard.
 _LemmatizeUsageGuard = lemmatize_quota.PersistentLemmatizeGuard
 _LEMMATIZE_GUARD = lemmatize_quota.build_default_guard()
 
+# Shared persistent AI quota guard across ALL 5 AI endpoints + emergency kill switch.
+_AI_QUOTA_GUARD = ai_quota.build_default_guard()
+
+# Persistent auth abuse + segregated daily email capacity guard.
+_AUTH_ABUSE_GUARD = auth_limits.build_default_guard()
+
+# Optional overrideable transactional email sender (None => build_sender_from_env()).
+_EMAIL_SENDER_OVERRIDE = None
+
+
+def _get_email_sender() -> email_sender.EmailSender:
+    if _EMAIL_SENDER_OVERRIDE is not None:
+        return _EMAIL_SENDER_OVERRIDE
+    return email_sender.build_sender_from_env()
+
+
+def _public_registration_enabled() -> bool:
+    """Fail closed: public registration is disabled unless explicitly set to '1' or 'true'."""
+    raw = (os.getenv("PUBLIC_REGISTRATION_ENABLED") or "").strip().lower()
+    return raw in ("1", "true")
+
 
 def _reset_lemmatize_guard(*, clear_db: bool = True) -> None:
-    """Test helper to clear /api/lemmatize rate/quota/concurrency state."""
+    """Test helper to clear /api/lemmatize and shared AI quota state."""
     _LEMMATIZE_GUARD.reset(clear_db=clear_db)
+    _AI_QUOTA_GUARD.reset(clear_db=clear_db)
+
+
+def _reset_all_guards(*, clear_db: bool = True) -> None:
+    """Test helper to clear all quota and auth rate-limit guards."""
+    _LEMMATIZE_GUARD.reset(clear_db=clear_db)
+    _AI_QUOTA_GUARD.reset(clear_db=clear_db)
+    _AUTH_ABUSE_GUARD.reset(clear_db=clear_db)
+
+
+def _trusted_proxy_ips() -> frozenset[str]:
+    raw = (os.getenv("TRUSTED_PROXY_IPS") or "127.0.0.1,::1").strip()
+    return frozenset(part.strip() for part in raw.split(",") if part.strip())
+
+
+def _extract_client_ip(peer_ip: str, headers) -> str:
+    """Extract client IP using trusted proxy rules only.
+
+    Never trusts client-supplied forwarding headers unless the direct peer socket
+    is in ``TRUSTED_PROXY_IPS`` (default ``127.0.0.1,::1`` for Caddy loopback).
+    When behind Caddy, prefers ``X-Real-IP`` (set unconditionally via Caddy
+    ``header_up X-Real-IP {remote_host}``); otherwise takes the rightmost
+    non-trusted hop in ``X-Forwarded-For``.
+    """
+    peer = (peer_ip or "").strip() or "unknown"
+    trusted = _trusted_proxy_ips()
+    if peer not in trusted:
+        return peer
+    real_ip = (headers.get("X-Real-IP") or "").strip()
+    if real_ip and len(real_ip) <= 64 and "\n" not in real_ip and "\r" not in real_ip:
+        return real_ip
+    xff = (headers.get("X-Forwarded-For") or "").strip()
+    if xff:
+        hops = [part.strip() for part in xff.split(",") if part.strip()]
+        for candidate in reversed(hops):
+            if candidate not in trusted and len(candidate) <= 64:
+                return candidate
+    return peer
 
 
 def _bearer(header: str) -> str:
@@ -48,14 +114,67 @@ def _bearer(header: str) -> str:
     return ""
 
 
+def _public_session_payload(user: dict) -> dict:
+    return {
+        "user_id": int(user["id"]),
+        "username": user["username"],
+        "email": user.get("email") or "",
+        "email_verified": bool(user.get("email_verified", False)),
+        "plan_tier": user.get("plan_tier") or "beta_pilot",
+        "ai_enabled": bool(user.get("ai_enabled", True)),
+        "sync_enabled": bool(user.get("sync_enabled", True)),
+        "research_opt_in": bool(user.get("research_opt_in", False)),
+        "research_opt_in_updated_at": user.get("research_opt_in_updated_at") or "",
+        "created_at": user.get("created_at") or "",
+    }
+
+
+_AUTH_PUBLIC_PATHS = frozenset(
+    {
+        "/api/login",
+        "/api/register",
+        "/api/verify-email",
+        "/api/resend-verification",
+        "/api/password-reset/request",
+        "/api/password-reset/confirm",
+    }
+)
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        self._send(200, {"ok": True, "message": "Language Guard account server is running."})
+        self._send(
+            200,
+            {"ok": True, "message": "Language Guard account server is running."},
+        )
+
+    def _client_ip(self) -> str:
+        peer = self.client_address[0] if self.client_address else "unknown"
+        return _extract_client_ip(peer, self.headers)
+
+    def _enforce_auth_limits(
+        self, checks: list[tuple[str, str, int, float]]
+    ) -> bool:
+        for namespace, subject, max_hits, window_seconds in checks:
+            if not subject:
+                continue
+            allowed, status, msg = _AUTH_ABUSE_GUARD.check_and_record(
+                namespace=namespace,
+                subject=subject,
+                max_hits=max_hits,
+                window_seconds=window_seconds,
+            )
+            if not allowed:
+                self._send(status, {"error": msg})
+                return False
+        return True
 
     def do_POST(self):
         if self.path in sync_http.SYNC_PATHS:
             try:
-                status, body = sync_http.handle_request(self.path, self.headers, self.rfile)
+                status, body = sync_http.handle_request(
+                    self.path, self.headers, self.rfile
+                )
             except Exception as error:
                 sys.stderr.write("[sync] request failed: %s\n" % type(error).__name__)
                 status, body = 500, {"error": "Sync store unavailable."}
@@ -63,7 +182,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
             self._send(status, body)
             return
-        max_body = _LEMMATIZE_MAX_BODY if self.path == "/api/lemmatize" else _MAX_BODY
+
+        if self.path == "/api/lemmatize":
+            max_body = _LEMMATIZE_MAX_BODY
+        elif self.path in _AUTH_PUBLIC_PATHS or self.path in (
+            "/api/password",
+            "/api/logout",
+            "/api/preferences/consent",
+            "/api/account/data-request",
+        ):
+            max_body = _AUTH_MAX_BODY
+        else:
+            max_body = _MAX_BODY
+
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -73,14 +204,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": "Yêu cầu không hợp lệ."})
             return
         try:
-            if self.path == "/api/lemmatize":
-                raw_bytes = sync_http._read_bounded(self.rfile, length)
-                if len(raw_bytes) != length:
-                    self._send(400, {"error": "Yêu cầu không hợp lệ."})
-                    return
-                payload = json.loads(raw_bytes.decode("utf-8"))
-            else:
-                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            raw_bytes = sync_http._read_bounded(self.rfile, length)
+            if len(raw_bytes) != length:
+                self._send(400, {"error": "Yêu cầu không hợp lệ."})
+                return
+            payload = json.loads(raw_bytes.decode("utf-8"))
         except sync_http._BodyTimeout:
             self.close_connection = True
             self._send(408, {"error": "Hết thời gian đọc yêu cầu."})
@@ -91,90 +219,469 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(payload, dict):
             self._send(400, {"error": "Yêu cầu không hợp lệ."})
             return
+
+        client_ip = self._client_ip()
         try:
             if self.path == "/api/login":
-                # Contract for Account UX / RC clients: token + stable server user_id.
-                # Older clients that only read ``token`` remain compatible. Never omit
-                # user_id for a successful login — that surfaces as a desktop error.
-                token = account_store.login(
-                    str(payload.get("username") or ""),
-                    str(payload.get("password") or ""),
-                )
-                user = account_store.user_for_token(token)
-                if user is None:
-                    self._send(
-                        500,
-                        {"error": "Không xác định được tài khoản sau đăng nhập."},
-                    )
-                    return
-                self._send(
-                    200,
-                    {
-                        "token": token,
-                        "user_id": int(user["id"]),
-                        "username": user["username"],
-                    },
-                )
+                self._handle_login(payload, client_ip)
                 return
-            token = _bearer(self.headers.get("Authorization") or "") or str(payload.get("token") or "").strip()
+            if self.path == "/api/register":
+                self._handle_register(payload, client_ip)
+                return
+            if self.path == "/api/verify-email":
+                self._handle_verify_email(payload, client_ip)
+                return
+            if self.path == "/api/resend-verification":
+                self._handle_resend_verification(payload, client_ip)
+                return
+            if self.path == "/api/password-reset/request":
+                self._handle_password_reset_request(payload, client_ip)
+                return
+            if self.path == "/api/password-reset/confirm":
+                self._handle_password_reset_confirm(payload, client_ip)
+                return
+
+            token = _bearer(self.headers.get("Authorization") or "") or str(
+                payload.get("token") or ""
+            ).strip()
             user = account_store.user_for_token(token)
             if user is None:
                 self._send(401, {"error": "Hãy đăng nhập lại."})
                 return
+
             if self.path == "/api/session":
+                self._send(200, _public_session_payload(user))
+                return
+            if self.path == "/api/logout":
+                account_store.logout_token(token)
+                self._send(200, {"ok": True})
+                return
+            if self.path == "/api/password":
+                if not self._enforce_auth_limits(
+                    [("change_pw_uid", str(user["id"]), 10, 15 * 60)]
+                ):
+                    return
+                new_token = account_store.change_password(
+                    int(user["id"]),
+                    str(payload.get("current_password") or ""),
+                    str(payload.get("new_password") or ""),
+                )
+                self._send(200, {"ok": True, "token": new_token})
+                return
+            if self.path == "/api/preferences/consent":
+                raw_opt = payload.get("research_opt_in")
+                if not isinstance(raw_opt, bool):
+                    self._send(400, {"error": "research_opt_in must be a boolean."})
+                    return
+                updated = account_store.set_research_opt_in(int(user["id"]), raw_opt)
+                self._send(200, {"ok": True, **updated})
+                return
+            if self.path == "/api/account/data-request":
+                if not self._enforce_auth_limits(
+                    [("data_req_uid", str(user["id"]), 5, 24 * 60 * 60)]
+                ):
+                    return
+                req_type = str(payload.get("request_type") or "").strip().lower()
+                record = account_store.create_data_request(int(user["id"]), req_type)
                 self._send(
                     200,
-                    {"user_id": int(user["id"]), "username": user["username"]},
+                    {"ok": True, **record, "contact": _PUBLIC_CONTACT_EMAIL},
                 )
                 return
+
             if self.path == "/api/grade":
-                self._send(200, _grade(payload))
+                # Desktop v1.6.1 session_still_valid() probes POST /api/grade with an empty
+                # payload {} to distinguish 401 (expired) from 400 (valid session). Reject
+                # empty probes before acquiring AI quota so session checks never burn quota.
+                if (
+                    not str(payload.get("word") or "").strip()
+                    and not str(payload.get("sentence") or "").strip()
+                ):
+                    self._send(400, {"error": "Cần có từ mục tiêu và câu cần chấm."})
+                    return
+                self._handle_ai_route(user, "grade", lambda: _grade(payload))
                 return
             if self.path == "/api/reading":
-                self._send(200, _reading(payload))
+                self._handle_ai_route(user, "reading", lambda: _reading(payload))
                 return
             if self.path == "/api/listening":
-                try:
-                    self._send(200, _listening(payload))
-                except ValueError as error:
-                    # Validation messages are safe (our own Vietnamese strings).
-                    self._send(400, {"error": str(error)})
-                except Exception as error:
-                    # Never forward provider/SDK/prompt details to the desktop.
-                    sys.stderr.write(
-                        "[listening] generation failed: %s\n" % type(error).__name__
-                    )
-                    self._send(
-                        400,
-                        {"error": "Không tạo được bài nghe lúc này."},
-                    )
+                self._handle_ai_route(
+                    user,
+                    "listening",
+                    lambda: _listening(payload),
+                    generic_failure_msg="Không tạo được bài nghe lúc này.",
+                )
                 return
             if self.path == "/api/enrich":
-                self._send(200, _enrich(payload))
+                self._handle_ai_route(user, "enrich", lambda: _enrich(payload))
                 return
             if self.path == "/api/lemmatize":
-                uid = int(user["id"])
-                allowed, deny_status, reason = _LEMMATIZE_GUARD.try_acquire(uid)
-                if not allowed:
-                    self._send(deny_status, {"error": reason})
-                    return
-                try:
-                    self._send(200, _lemmatize(payload))
-                except ValueError as error:
-                    self._send(400, {"error": str(error)})
-                except Exception as error:
-                    sys.stderr.write(
-                        "[lemmatize] contextual lookup failed: %s\n" % type(error).__name__
-                    )
-                    self._send(400, {"error": "Không chuẩn hóa được từ lúc này."})
-                finally:
-                    _LEMMATIZE_GUARD.release(uid)
+                self._handle_lemmatize(user, payload)
                 return
+
             self._send(404, {"error": "Không có chức năng này."})
+        except account_store.CooldownError as error:
+            self._send(
+                429,
+                {"error": str(error), "retry_after": error.retry_after},
+            )
+        except account_store.ConfigurationError:
+            self._send(
+                503,
+                {"error": "Account verification service is temporarily unavailable."},
+            )
         except (ValueError, ai_teacher.AITeacherError) as error:
             self._send(400, {"error": str(error)})
         except Exception as error:
-            self._send(500, {"error": f"Lỗi máy chủ: {error}"})
+            sys.stderr.write("[server] request failed: %s\n" % type(error).__name__)
+            self._send(500, {"error": "Lỗi máy chủ tạm thời."})
+
+    def _handle_login(self, payload: dict, client_ip: str) -> None:
+        ident = str(payload.get("username") or payload.get("email") or "").strip().lower()
+        if not self._enforce_auth_limits(
+            [
+                ("login_ip", client_ip, 40, 15 * 60),
+                ("login_id", ident, 25, 15 * 60),
+            ]
+        ):
+            return
+        if ident:
+            limited, status, msg = _AUTH_ABUSE_GUARD.is_limited(
+                namespace="login_fail_id",
+                subject=ident,
+                max_hits=10,
+                window_seconds=15 * 60,
+            )
+            if limited:
+                self._send(status, {"error": msg})
+                return
+        try:
+            token = account_store.login(ident, str(payload.get("password") or ""))
+        except ValueError:
+            if ident:
+                _AUTH_ABUSE_GUARD.check_and_record(
+                    namespace="login_fail_id",
+                    subject=ident,
+                    max_hits=10,
+                    window_seconds=15 * 60,
+                )
+            raise
+        user = account_store.user_for_token(token)
+        if user is None:
+            self._send(500, {"error": "Không xác định được tài khoản sau đăng nhập."})
+            return
+        # Contract for Desktop v1.6.1 + Web clients: always includes token, user_id, username.
+        self._send(200, {"token": token, **_public_session_payload(user)})
+
+    def _handle_register(self, payload: dict, client_ip: str) -> None:
+        if not _public_registration_enabled():
+            self._send(
+                503,
+                {"error": "Public registration is currently disabled."},
+            )
+            return
+        raw_email = str(payload.get("email") or "")
+        password = str(payload.get("password") or "")
+        lang = str(payload.get("lang") or "en").strip().lower()
+        raw_opt_in = payload.get("research_opt_in", False)
+        if not isinstance(raw_opt_in, bool):
+            self._send(400, {"error": "research_opt_in must be a boolean."})
+            return
+
+        # Validate email/password format before consuming rate-limit or email budget.
+        norm_email = account_store.normalize_email(raw_email)
+        account_store.validate_new_password(password)
+
+        if not self._enforce_auth_limits(
+            [
+                ("register_ip", client_ip, 5, 60 * 60),
+                ("register_email", norm_email, 3, 60 * 60),
+            ]
+        ):
+            return
+
+        sender = _get_email_sender()
+        if isinstance(sender, email_sender.DisabledEmailSender):
+            self._send(
+                503,
+                {"error": "Account registration email delivery is not configured yet."},
+            )
+            return
+
+        # Check email quota BEFORE account lookup so exhausted budget fails uniformly
+        # for existing and non-existing emails (no account-existence oracle).
+        ok_cap, cap_status, cap_msg = _AUTH_ABUSE_GUARD.check_email_quota("register")
+        if not ok_cap:
+            self._send(cap_status, {"error": cap_msg})
+            return
+
+        tx = account_store.stage_registration(
+            norm_email, password, research_opt_in=raw_opt_in
+        )
+        if tx["status"] == "pending":
+            ok_quota, _q_status, _q_msg = _AUTH_ABUSE_GUARD.try_consume_email_quota(
+                "register"
+            )
+            if not ok_quota:
+                account_store.abort_registration(tx["tx_id"])
+                sys.stderr.write("[email] registration quota exhausted mid-flight\n")
+            else:
+                msg = email_sender.build_verification_email(
+                    norm_email,
+                    tx["code"],
+                    expires_minutes=account_store.OTP_TTL_SECONDS // 60,
+                    lang=lang,
+                )
+                try:
+                    sender.send(msg)
+                except email_sender.EmailDeliveryError:
+                    account_store.abort_registration(tx["tx_id"])
+                    sys.stderr.write("[email] registration delivery failed\n")
+                else:
+                    account_store.activate_registration(tx["tx_id"])
+
+        # Privacy-preserving response: identical shape whether email was new, already
+        # taken, or delivery transiently failed (never exposes account existence).
+        self._send(
+            200,
+            {
+                "ok": True,
+                "tx_id": tx["tx_id"],
+                "expires_in": tx["expires_in"],
+                "resend_after": tx["resend_after"],
+                "message": "If this email can be registered, a 6-digit verification code has been sent.",
+            },
+        )
+
+    def _handle_verify_email(self, payload: dict, client_ip: str) -> None:
+        if not _public_registration_enabled():
+            self._send(
+                503,
+                {"error": "Public registration is currently disabled."},
+            )
+            return
+        norm_email = account_store.normalize_email(str(payload.get("email") or ""))
+        tx_id = str(payload.get("tx_id") or "").strip()
+        code = str(payload.get("code") or "").strip()
+        if not self._enforce_auth_limits(
+            [
+                ("verify_ip", client_ip, 15, 15 * 60),
+                ("verify_email", norm_email, 10, 15 * 60),
+            ]
+        ):
+            return
+        token, user = account_store.verify_registration(norm_email, tx_id, code)
+        self._send(200, {"token": token, **_public_session_payload(user)})
+
+    def _handle_resend_verification(self, payload: dict, client_ip: str) -> None:
+        if not _public_registration_enabled():
+            self._send(
+                503,
+                {"error": "Public registration is currently disabled."},
+            )
+            return
+        norm_email = account_store.normalize_email(str(payload.get("email") or ""))
+        tx_id = str(payload.get("tx_id") or "").strip()
+        lang = str(payload.get("lang") or "en").strip().lower()
+        if not self._enforce_auth_limits(
+            [
+                ("resend_ip", client_ip, 5, 60 * 60),
+                ("resend_email", norm_email, 3, 60 * 60),
+            ]
+        ):
+            return
+        sender = _get_email_sender()
+        if isinstance(sender, email_sender.DisabledEmailSender):
+            self._send(
+                503,
+                {"error": "Account registration email delivery is not configured yet."},
+            )
+            return
+        ok_cap, cap_status, cap_msg = _AUTH_ABUSE_GUARD.check_email_quota("register")
+        if not ok_cap:
+            self._send(cap_status, {"error": cap_msg})
+            return
+        try:
+            res = account_store.prepare_resend_registration_code(norm_email, tx_id)
+        except account_store.CooldownError:
+            # Enforce actual server-side 60s email cooldown silently (0 emails sent,
+            # 0 email quota consumed, prior valid OTP preserved) while returning the
+            # exact same privacy-preserving 200 response as dummy, expired, unknown,
+            # or consumed transactions so resend never discloses account existence.
+            res = {"status": "cooldown_suppressed"}
+        if res["status"] == "resent":
+            ok_quota, _q_status, _q_msg = _AUTH_ABUSE_GUARD.try_consume_email_quota(
+                "register"
+            )
+            if not ok_quota:
+                sys.stderr.write("[email] resend quota exhausted mid-flight\n")
+            else:
+                msg = email_sender.build_verification_email(
+                    norm_email,
+                    res["code"],
+                    expires_minutes=account_store.OTP_TTL_SECONDS // 60,
+                    lang=lang,
+                )
+                try:
+                    sender.send(msg)
+                except email_sender.EmailDeliveryError:
+                    # Do NOT commit the rotated code: keep the previously delivered OTP usable.
+                    sys.stderr.write("[email] resend delivery failed\n")
+                else:
+                    account_store.commit_resend_registration_code(
+                        res["email"],
+                        res["tx_id"],
+                        res["code_hash"],
+                        res["code_salt"],
+                        ts=res["ts"],
+                    )
+        self._send(
+            200,
+            {
+                "ok": True,
+                "resend_after": account_store.RESEND_COOLDOWN_SECONDS,
+                "message": "If a pending verification exists, a new 6-digit code has been sent.",
+            },
+        )
+
+    def _handle_password_reset_request(self, payload: dict, client_ip: str) -> None:
+        norm_email = account_store.normalize_email(str(payload.get("email") or ""))
+        lang = str(payload.get("lang") or "en").strip().lower()
+        if not self._enforce_auth_limits(
+            [
+                ("reset_req_ip", client_ip, 5, 60 * 60),
+                ("reset_req_email", norm_email, 3, 60 * 60),
+            ]
+        ):
+            return
+        sender = _get_email_sender()
+        if isinstance(sender, email_sender.DisabledEmailSender):
+            self._send(
+                503,
+                {"error": "Password reset email delivery is not configured yet."},
+            )
+            return
+        # Check dedicated recovery email quota BEFORE account lookup so exhausted budget
+        # fails uniformly for existing and non-existing accounts AND never invalidates
+        # a previously usable recovery code.
+        ok_cap, cap_status, cap_msg = _AUTH_ABUSE_GUARD.check_email_quota(
+            "password_reset"
+        )
+        if not ok_cap:
+            self._send(cap_status, {"error": cap_msg})
+            return
+
+        reset_tx = account_store.stage_password_reset(norm_email)
+        if reset_tx is not None:
+            # Uses dedicated recovery email quota isolated from registration traffic!
+            ok_quota, _q_status, _q_msg = _AUTH_ABUSE_GUARD.try_consume_email_quota(
+                "password_reset"
+            )
+            if not ok_quota:
+                account_store.abort_password_reset(reset_tx["reset_id"])
+                sys.stderr.write("[email] password reset quota exhausted mid-flight\n")
+            else:
+                msg = email_sender.build_password_reset_email(
+                    norm_email,
+                    reset_tx["code"],
+                    expires_minutes=account_store.OTP_TTL_SECONDS // 60,
+                    lang=lang,
+                )
+                try:
+                    sender.send(msg)
+                except email_sender.EmailDeliveryError:
+                    # Abort staged reset row so any previously delivered recovery code stays valid.
+                    account_store.abort_password_reset(reset_tx["reset_id"])
+                    sys.stderr.write("[email] password reset delivery failed\n")
+                else:
+                    account_store.activate_password_reset(
+                        reset_tx["reset_id"], now=reset_tx["ts"]
+                    )
+        self._send(
+            200,
+            {
+                "ok": True,
+                "expires_in": account_store.OTP_TTL_SECONDS,
+                "message": "If an eligible verified account exists, a 6-digit reset code has been sent.",
+            },
+        )
+
+    def _handle_password_reset_confirm(self, payload: dict, client_ip: str) -> None:
+        norm_email = account_store.normalize_email(str(payload.get("email") or ""))
+        code = str(payload.get("code") or "").strip()
+        new_password = str(payload.get("new_password") or "")
+        if not self._enforce_auth_limits(
+            [
+                ("reset_confirm_ip", client_ip, 15, 15 * 60),
+                ("reset_confirm_email", norm_email, 10, 15 * 60),
+            ]
+        ):
+            return
+        account_store.confirm_password_reset(norm_email, code, new_password)
+        self._send(200, {"ok": True})
+
+    def _handle_ai_route(
+        self,
+        user: dict,
+        route_name: str,
+        fn,
+        *,
+        generic_failure_msg: str = "",
+    ) -> None:
+        if not user.get("ai_enabled", True):
+            self._send(403, {"error": "Tính năng AI chưa được bật cho tài khoản này."})
+            return
+        uid = int(user["id"])
+        allowed, deny_status, reason = _AI_QUOTA_GUARD.try_acquire(uid, route_name)
+        if not allowed:
+            self._send(deny_status, {"error": reason})
+            return
+        try:
+            self._send(200, fn())
+        except (ValueError, ai_teacher.AITeacherError) as error:
+            self._send(400, {"error": str(error)})
+        except Exception as error:
+            sys.stderr.write(
+                "[%s] generation failed: %s\n" % (route_name, type(error).__name__)
+            )
+            self._send(
+                400 if generic_failure_msg else 500,
+                {"error": generic_failure_msg or "Không xử lý được yêu cầu AI lúc này."},
+            )
+        finally:
+            _AI_QUOTA_GUARD.release(uid, route_name)
+
+    def _handle_lemmatize(self, user: dict, payload: dict) -> None:
+        if not user.get("ai_enabled", True):
+            self._send(403, {"error": "Tính năng AI chưa được bật cho tài khoản này."})
+            return
+        uid = int(user["id"])
+        # Check shared AI guard (kill switch + combined global cap + route limits)
+        # AND legacy _LEMMATIZE_GUARD (preserves existing test monkeypatching).
+        ai_ok, ai_status, ai_reason = _AI_QUOTA_GUARD.try_acquire(uid, "lemmatize")
+        if not ai_ok:
+            self._send(ai_status, {"error": ai_reason})
+            return
+        lem_ok = False
+        try:
+            lem_ok, deny_status, reason = _LEMMATIZE_GUARD.try_acquire(uid)
+            if not lem_ok:
+                self._send(deny_status, {"error": reason})
+                return
+            try:
+                self._send(200, _lemmatize(payload))
+            except ValueError as error:
+                self._send(400, {"error": str(error)})
+            except Exception as error:
+                sys.stderr.write(
+                    "[lemmatize] contextual lookup failed: %s\n"
+                    % type(error).__name__
+                )
+                self._send(400, {"error": "Không chuẩn hóa được từ lúc này."})
+        finally:
+            if lem_ok:
+                _LEMMATIZE_GUARD.release(uid)
+            _AI_QUOTA_GUARD.release(uid, "lemmatize")
 
     def log_message(self, fmt, *args):
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
@@ -183,6 +690,7 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -220,7 +728,9 @@ def _reading(payload: dict) -> dict:
     entries = []
     for item in words:
         if isinstance(item, dict):
-            entries.append({"word": str(item.get("word") or ""), "vi": str(item.get("vi") or "")})
+            entries.append(
+                {"word": str(item.get("word") or ""), "vi": str(item.get("vi") or "")}
+            )
     return ai_teacher.generate_reading(
         entries,
         level=str(payload.get("level") or config.READING_LEVEL),
@@ -249,7 +759,6 @@ def _listening(payload: dict) -> dict:
     words = payload.get("words")
     if not isinstance(words, list):
         raise ValueError("Danh sách từ không hợp lệ.")
-    # Authoritative Phase 17C maximum — not env-overridable past LISTENING_MAX_TARGETS.
     if len(words) > int(config.LISTENING_MAX_TARGETS):
         raise ValueError("Quá nhiều từ mục tiêu cho Listening.")
     if len(words) < 1:
@@ -328,7 +837,6 @@ def _lemmatize(payload: dict) -> dict:
         raise ValueError("Câu ngữ cảnh quá dài.")
     sentence = " ".join(raw_sentence.strip().split())[:600]
 
-    # Strict study-language check — NEVER use _profile()/languages.get() fallback here.
     raw_lang = payload.get("language")
     if not isinstance(raw_lang, str):
         raise ValueError("Ngôn ngữ không được hỗ trợ.")
@@ -340,7 +848,6 @@ def _lemmatize(payload: dict) -> dict:
         raise ValueError("Ngôn ngữ không được hỗ trợ.")
     profile = study.as_profile(include_code=True)
 
-    # Strict native-language check (only vi | en supported).
     raw_native = payload.get("native")
     if not isinstance(raw_native, str):
         raise ValueError("Ngôn ngữ gốc không hợp lệ.")
@@ -355,7 +862,6 @@ def _lemmatize(payload: dict) -> dict:
         profile=profile,
         native_label=native_label,
     )
-    # Re-validate provider payload so malformed AI output never reaches the client.
     validated = sanitize_lemmatize_ai_payload(raw_result)
     return validated.as_dict()
 

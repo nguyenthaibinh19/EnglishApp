@@ -53,6 +53,9 @@ LEGACY_REPLACED_FILES = (
 NEWLY_ADDED_FILES = (
     "app_environment.py",
     "lemmatize_quota.py",
+    "ai_quota.py",
+    "auth_limits.py",
+    "email_sender.py",
 )
 
 
@@ -721,8 +724,22 @@ def test_production_branch_test_mode_0_errexit_suppressed_failures_propagate(tmp
         assert "FALSE_HEALTH_OK" not in r3.stdout
 
     # 4. Full restore_from_backup under TEST_MODE=0 in OR-list context (same as EXIT trap):
-    #    prepare a valid backup + upgraded tree in tmp_path
+    #    prepare a valid backup + upgraded tree in tmp_path with a real pre-Public-Beta SQLite accounts.db
+    import sqlite3
+
     paths = _build_synthetic_legacy_vps(tmp_path / "prod_rb")
+    paths["accounts_db"].unlink()
+    conn = sqlite3.connect(str(paths["accounts_db"]))
+    try:
+        conn.execute(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, "
+            "password_hash TEXT NOT NULL, salt TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, "
+            "created_at TEXT NOT NULL)"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    accounts_db_before = paths["accounts_db"].read_bytes()
     env_prep = os.environ.copy()
     env_prep["TEST_PYTHON"] = _to_posix(Path(sys.executable))
     prep = subprocess.run(
@@ -783,7 +800,14 @@ def test_production_branch_test_mode_0_errexit_suppressed_failures_propagate(tmp
     )
     assert r4d.returncode == 0, r4d.stdout + r4d.stderr
     assert "ROLLBACK_COMPLETE" in r4d.stdout
-    _assert_legacy_tree_intact(paths)
+    for rel in LEGACY_REPLACED_FILES:
+        assert (paths["app_live"] / rel).read_text(encoding="utf-8") == f"# LEGACY_SENTINEL {rel}\n"
+    for added in NEWLY_ADDED_FILES:
+        assert not (paths["app_live"] / added).exists()
+    assert paths["caddy"].read_text(encoding="utf-8") == "langstudyguard.com {\n\treverse_proxy 127.0.0.1:8765\n}\n"
+    assert paths["env"].read_text(encoding="utf-8") == "OPENAI_API_KEY=sk-synthetic-never-touched\nSTUDY_SYNC_ENABLED=1\n"
+    assert paths["sync_db"].read_bytes() == b"LEGACY_SYNC_DB_SENTINEL"
+    assert paths["accounts_db"].read_bytes() == accounts_db_before
 
 
 def _install_runnable_legacy_ai_stubs(paths: dict[str, Path]) -> None:
