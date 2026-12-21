@@ -43,6 +43,7 @@ import ai_quota
 import auth_limits
 import config
 import email_sender
+import lemmatize_quota
 from ai.openai_provider import OpenAIProvider
 from ai.service import AIService, set_service
 
@@ -113,6 +114,13 @@ def privacy_server(tmp_path, monkeypatch):
             db_path=str(tmp_path / "auth_limits.db"),
             email_daily_limit_register=20,
             email_daily_limit_recovery=10,
+        ),
+    )
+    monkeypatch.setattr(
+        account_server,
+        "_LEMMATIZE_GUARD",
+        lemmatize_quota.PersistentLemmatizeGuard(
+            db_path=str(tmp_path / "lemmatize_quota.db"),
         ),
     )
     account_server._reset_all_guards(clear_db=True)
@@ -624,3 +632,497 @@ def test_optional_analytics_disabled_and_cloud_sync_unaffected(privacy_server, m
     monkeypatch.setattr(config, "SETTINGS_FILE", str(privacy_server["tmp_path"] / "settings.json"))
     monkeypatch.setattr(config, "account_token", lambda: token)
     assert account_client.session_still_valid() is True
+
+
+# ============================================================================
+# F1: Account identity non-reuse, full GDPR erasure, and backup non-resurrection
+# ============================================================================
+
+
+def test_f1_account_id_never_reused_full_erasure_and_cross_account_isolation(
+    privacy_server, monkeypatch
+):
+    import shutil
+    import sync_store
+
+    base = privacy_server["base"]
+    mailer = privacy_server["mailer"]
+    accounts_dir = privacy_server["accounts_dir"]
+    tmp_path = privacy_server["tmp_path"]
+    monkeypatch.setenv("STUDY_SYNC_ENABLED", "1")
+    monkeypatch.setenv("STUDY_SYNC_DIR", str(tmp_path))
+
+    # --- Scenario 1: Raw SQL deletion of highest user_id NEVER allows ID reuse or cross-account leakage ---
+    st, reg_a = _post(
+        f"{base}/api/register",
+        {
+            "email": "user-a@example.com",
+            "password": "ValidPassword123",
+            "age_confirmed_18_plus": True,
+        },
+        headers={"X-Real-IP": "198.51.100.101"},
+    )
+    assert st == 200
+    st, ver_a = _post(
+        f"{base}/api/verify-email",
+        {
+            "email": "user-a@example.com",
+            "tx_id": reg_a["tx_id"],
+            "code": _extract_otp(mailer.messages[-1]),
+        },
+        headers={"X-Real-IP": "198.51.100.101"},
+    )
+    assert st == 200
+    uid_a = int(ver_a["user_id"])
+    tok_a = ver_a["token"]
+
+    # User A stores synced vocabulary + preferences in study_sync.db
+    st_put, _ = _post(
+        f"{base}/api/sync/vocabulary/put",
+        {
+            "language_code": "nl",
+            "vocab_id": "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa",
+            "expected_revision": 0,
+            "operation_id": "op-user-a-1",
+            "payload": {
+                "id": "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa",
+                "word": "het geheim",
+                "meaning": "user A private word",
+            },
+        },
+        token=tok_a,
+    )
+    assert st_put == 200
+    st_pref, _ = _post(
+        f"{base}/api/sync/preferences/put",
+        {"expected_revision": 0, "values": {"native": "vi"}},
+        token=tok_a,
+    )
+    assert st_pref == 200
+
+    # Simulate an incomplete raw SQL DELETE FROM users (leaving residual study_sync.db rows for uid_a)
+    conn = sqlite3.connect(str(accounts_dir / account_store.DB_FILE))
+    try:
+        conn.execute("DELETE FROM users WHERE id = ?", (uid_a,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Next registrant (User B) MUST get a strictly higher user_id (> uid_a) and see ZERO of User A's sync data!
+    st, reg_b = _post(
+        f"{base}/api/register",
+        {
+            "email": "user-b@example.com",
+            "password": "ValidPassword456",
+            "age_confirmed_18_plus": True,
+        },
+        headers={"X-Real-IP": "198.51.100.102"},
+    )
+    assert st == 200
+    st, ver_b = _post(
+        f"{base}/api/verify-email",
+        {
+            "email": "user-b@example.com",
+            "tx_id": reg_b["tx_id"],
+            "code": _extract_otp(mailer.messages[-1]),
+        },
+        headers={"X-Real-IP": "198.51.100.102"},
+    )
+    assert st == 200
+    uid_b = int(ver_b["user_id"])
+    tok_b = ver_b["token"]
+    assert uid_b > uid_a, f"Deleted highest user_id {uid_a} was reused as {uid_b}!"
+
+    st_chg_b, chg_b = _post(
+        f"{base}/api/sync/vocabulary/changes", {"after_cursor": 0, "limit": 50}, token=tok_b
+    )
+    assert st_chg_b == 200 and chg_b["changes"] == []
+    st_pref_b, pref_b = _post(f"{base}/api/sync/preferences/get", {}, token=tok_b)
+    assert st_pref_b == 200 and pref_b["values"] == {}
+
+    # --- Scenario 2: Full erase_account_records() across all DBs + backup non-resurrection ---
+    st, reg_c = _post(
+        f"{base}/api/register",
+        {
+            "email": "user-c@example.com",
+            "password": "ValidPassword789",
+            "age_confirmed_18_plus": True,
+        },
+        headers={"X-Real-IP": "198.51.100.103"},
+    )
+    assert st == 200
+    st, ver_c = _post(
+        f"{base}/api/verify-email",
+        {
+            "email": "user-c@example.com",
+            "tx_id": reg_c["tx_id"],
+            "code": _extract_otp(mailer.messages[-1]),
+        },
+        headers={"X-Real-IP": "198.51.100.103"},
+    )
+    assert st == 200
+    uid_c = int(ver_c["user_id"])
+    tok_c = ver_c["token"]
+    assert uid_c > uid_b
+
+    # Populate User C records across accounts.db, study_sync.db, ai_quota.db, lemmatize_quota.db, auth_limits.db
+    assert _post(f"{base}/api/account/data-request", {"request_type": "deletion"}, token=tok_c)[0] == 200
+    assert _post(
+        f"{base}/api/password-reset/request",
+        {"email": "user-c@example.com"},
+        headers={"X-Real-IP": "198.51.100.103"},
+    )[0] == 200
+    assert _post(
+        f"{base}/api/sync/vocabulary/put",
+        {
+            "language_code": "nl",
+            "vocab_id": "cccccccc-3333-4333-8333-cccccccccccc",
+            "expected_revision": 0,
+            "operation_id": "op-user-c-1",
+            "payload": {
+                "id": "cccccccc-3333-4333-8333-cccccccccccc",
+                "word": "de boom",
+                "meaning": "tree",
+            },
+        },
+        token=tok_c,
+    )[0] == 200
+    assert _post(
+        f"{base}/api/sync/preferences/put",
+        {"expected_revision": 0, "values": {"native": "en"}},
+        token=tok_c,
+    )[0] == 200
+    monkeypatch.setattr(account_server, "_grade", lambda _p: {"ok": True})
+    monkeypatch.setattr(account_server, "_lemmatize", lambda _p: {"lemma": "boom", "meaning": "tree", "part_of_speech": "noun", "note": ""})
+    assert _post(f"{base}/api/grade", {"word": "boom", "sentence": "Een boom."}, token=tok_c)[0] == 200
+    assert _post(
+        f"{base}/api/lemmatize",
+        {"word": "bomen", "sentence": "Twee bomen.", "language": "nl", "native": "en"},
+        token=tok_c,
+    )[0] == 200
+
+    sync_db = tmp_path / "study_sync.db"
+    ai_db = tmp_path / "ai_quota.db"
+    lem_db = tmp_path / "lemmatize_quota.db"
+    auth_db = tmp_path / "auth_limits.db"
+
+    # Snapshot DBs BEFORE erasure (simulating an older rolling backup)
+    pre_erasure_dir = tmp_path / "pre_erasure_backup"
+    pre_erasure_dir.mkdir()
+    shutil.copyfile(accounts_dir / account_store.DB_FILE, pre_erasure_dir / account_store.DB_FILE)
+    shutil.copyfile(sync_db, pre_erasure_dir / "study_sync.db")
+
+    summary = account_store.erase_account_records(
+        uid_c,
+        folder=str(accounts_dir),
+        sync_db_path=str(sync_db),
+        ai_quota_db_path=str(ai_db),
+        lemmatize_quota_db_path=str(lem_db),
+        auth_limits_db_path=str(auth_db),
+    )
+    assert summary["users"] == 1
+    assert summary["sessions"] >= 1
+    assert summary["password_reset_codes"] >= 1
+    assert summary["data_requests"] >= 1
+    assert summary["study_sync_rows"] >= 3
+    assert summary["ai_quota_rows"] >= 1
+    assert summary["lemmatize_quota_rows"] >= 1
+    assert summary["auth_limits_rows"] >= 1
+    assert uid_c in account_store.list_erased_user_ids(folder=str(accounts_dir))
+    assert _post(f"{base}/api/session", {}, token=tok_c)[0] == 401
+
+    # Confirm zero residual rows for uid_c across all databases
+    for db_path, queries in (
+        (
+            accounts_dir / account_store.DB_FILE,
+            (
+                ("SELECT COUNT(*) FROM users WHERE id = ?", (uid_c,)),
+                ("SELECT COUNT(*) FROM sessions WHERE user_id = ?", (uid_c,)),
+                ("SELECT COUNT(*) FROM password_reset_codes WHERE user_id = ?", (uid_c,)),
+                ("SELECT COUNT(*) FROM data_requests WHERE user_id = ?", (uid_c,)),
+            ),
+        ),
+        (
+            sync_db,
+            (
+                ("SELECT COUNT(*) FROM vocabulary_entities WHERE user_id = ?", (uid_c,)),
+                ("SELECT COUNT(*) FROM vocabulary_changes WHERE user_id = ?", (uid_c,)),
+                ("SELECT COUNT(*) FROM sync_meta WHERE key = ?", (f"user_preferences_v1:{uid_c}",)),
+            ),
+        ),
+        (
+            ai_db,
+            (
+                ("SELECT COUNT(*) FROM ai_window_hits WHERE user_id = ?", (uid_c,)),
+                ("SELECT COUNT(*) FROM ai_daily_user_usage WHERE user_id = ?", (uid_c,)),
+            ),
+        ),
+        (
+            lem_db,
+            (
+                ("SELECT COUNT(*) FROM window_hits WHERE user_id = ?", (uid_c,)),
+                ("SELECT COUNT(*) FROM daily_user_usage WHERE user_id = ?", (uid_c,)),
+            ),
+        ),
+    ):
+        c = sqlite3.connect(str(db_path))
+        try:
+            for sql, params in queries:
+                assert c.execute(sql, params).fetchone()[0] == 0, f"Residual row in {db_path}: {sql}"
+        finally:
+            c.close()
+
+    # Next registrant (User D) receives strictly higher ID > uid_c (NEVER uid_c!)
+    st, reg_d = _post(
+        f"{base}/api/register",
+        {
+            "email": "user-d@example.com",
+            "password": "ValidPassword000",
+            "age_confirmed_18_plus": True,
+        },
+        headers={"X-Real-IP": "198.51.100.104"},
+    )
+    assert st == 200
+    st, ver_d = _post(
+        f"{base}/api/verify-email",
+        {
+            "email": "user-d@example.com",
+            "tx_id": reg_d["tx_id"],
+            "code": _extract_otp(mailer.messages[-1]),
+        },
+        headers={"X-Real-IP": "198.51.100.104"},
+    )
+    assert st == 200
+    assert int(ver_d["user_id"]) > uid_c
+
+    # Backup recovery non-resurrection check: re-applying saved erasure ledger to restored backup
+    # removes User C cleanly while preserving surviving User B!
+    erased_ledger = account_store.list_erased_user_ids(folder=str(accounts_dir))
+    restored_dir = tmp_path / "disaster_restored"
+    restored_dir.mkdir()
+    shutil.copyfile(pre_erasure_dir / account_store.DB_FILE, restored_dir / account_store.DB_FILE)
+    restored_sync = restored_dir / "study_sync.db"
+    shutil.copyfile(pre_erasure_dir / "study_sync.db", restored_sync)
+    for erased_uid in erased_ledger:
+        account_store.erase_account_records(
+            erased_uid, folder=str(restored_dir), sync_db_path=str(restored_sync)
+        )
+    # User C is NOT resurrected; User B survives!
+    rc = sqlite3.connect(str(restored_dir / account_store.DB_FILE))
+    try:
+        assert rc.execute("SELECT COUNT(*) FROM users WHERE id = ?", (uid_c,)).fetchone()[0] == 0
+        assert rc.execute("SELECT COUNT(*) FROM users WHERE id = ?", (uid_b,)).fetchone()[0] == 1
+    finally:
+        rc.close()
+    sc = sync_store.connect(str(restored_sync))
+    try:
+        assert sc.execute("SELECT COUNT(*) FROM vocabulary_entities WHERE user_id = ?", (uid_c,)).fetchone()[0] == 0
+    finally:
+        sc.close()
+
+
+# ============================================================================
+# F2: Beta-to-Beta upgrade and compatible rollback on already-activated PR #50 fixture
+# ============================================================================
+
+
+def test_f2_beta_to_beta_upgrade_and_compatible_rollback_from_deployed_pr50(tmp_path):
+    import shutil
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[1]
+    deploy_script = root / "deploy" / "hetzner" / "deploy_lemmatize_update.sh"
+    app_src = root / "app"
+    bash = (
+        r"C:\Program Files\Git\bin\bash.exe"
+        if Path(r"C:\Program Files\Git\bin\bash.exe").is_file()
+        else (shutil.which("bash") or "")
+    )
+    if not bash:
+        pytest.skip("bash executable not available")
+
+    def _to_posix(p: Path) -> str:
+        s = str(p.resolve())
+        if len(s) >= 2 and s[1] == ":":
+            return f"/{s[0].lower()}{s[2:].replace(chr(92), '/')}"
+        return s.replace("\\", "/")
+
+    # Build a synthetic already-activated production VPS matching deployed PR #50 (1bab9a279188)
+    pr50_ref = "1bab9a279188065e33fb214b66cf3f9296d47e64"
+    app_live = tmp_path / "app_live"
+    app_live.mkdir(parents=True, exist_ok=True)
+    for rel in (
+        "account_server.py",
+        "account_store.py",
+        "ai_quota.py",
+        "ai_teacher.py",
+        "app_environment.py",
+        "auth_limits.py",
+        "config.py",
+        "email_sender.py",
+        "languages.py",
+        "lemmatize_quota.py",
+        "sync_http.py",
+        "sync_store.py",
+        "listening.py",
+        "listening_content.py",
+        "reading_schema.py",
+        "text_utils.py",
+        "vocab_identity.py",
+        "vocabulary_model.py",
+        "ai/__init__.py",
+        "ai/base.py",
+        "ai/service.py",
+        "ai/openai_provider.py",
+    ):
+        res_blob = subprocess.run(
+            ["git", "-C", str(root), "show", f"{pr50_ref}:app/{rel}"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        dst = app_live / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if res_blob.returncode == 0 and res_blob.stdout:
+            dst.write_text(res_blob.stdout, encoding="utf-8", newline="\n")
+        else:
+            shutil.copyfile(app_src / rel, dst)
+
+    # Seed already-activated production state: verified scrypt + legacy PBKDF2 accounts,
+    # existing .env (gpt-6-luna, PUBLIC_REGISTRATION_ENABLED=0, Resend & OTP secrets),
+    # existing website Caddyfile, existing study_sync.db, and existing durable activation marker.
+    accounts_db = app_live / "accounts.db"
+    conn = sqlite3.connect(str(accounts_db))
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute(
+        """CREATE TABLE users (
+            id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL, salt TEXT NOT NULL,
+            active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+            email TEXT NOT NULL DEFAULT '', email_verified INTEGER NOT NULL DEFAULT 0,
+            plan_tier TEXT NOT NULL DEFAULT 'beta_pilot',
+            ai_enabled INTEGER NOT NULL DEFAULT 1, sync_enabled INTEGER NOT NULL DEFAULT 1,
+            research_opt_in INTEGER NOT NULL DEFAULT 0,
+            research_opt_in_updated_at TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL DEFAULT ''
+        )"""
+    )
+    conn.execute("CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL)")
+    conn.execute("CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    conn.execute("INSERT INTO schema_meta VALUES ('schema_version', '2')")
+    conn.execute(
+        "INSERT INTO users VALUES (42, 'pilot_legacy', 'deadbeef', '0123456789abcdef', 1, '2026-11-01 00:00:00', '', 0, 'beta_pilot', 1, 1, 0, '', '')"
+    )
+    conn.execute(
+        "INSERT INTO users VALUES (43, 'beta@example.com', 'scrypt$16384$8$1$aa$bb', 'aa', 1, '2026-12-21 17:00:00', 'beta@example.com', 1, 'beta_pilot', 1, 1, 0, '', '2026-12-21 17:00:00')"
+    )
+    conn.commit()
+    conn.close()
+
+    sync_db = app_live / "study_sync.db"
+    sync_db.write_bytes(b"EXISTING_LIVE_STUDY_SYNC_DATA_PRESERVED")
+
+    env_text = (
+        "OPENAI_API_KEY=sk-existing-prod-secret-never-touch\n"
+        "OPENAI_MODEL=gpt-6-luna\n"
+        "STUDY_SYNC_ENABLED=1\n"
+        "PUBLIC_REGISTRATION_ENABLED=0\n"
+        "OTP_HMAC_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef\n"
+        "EMAIL_PROVIDER=resend\n"
+        "RESEND_API_KEY=re_existing_secret_never_touch\n"
+    )
+    env_file = app_live / ".env"
+    env_file.write_text(env_text, encoding="utf-8")
+
+    caddy = tmp_path / "Caddyfile"
+    caddy_bytes = b"langstudyguard.com {\n\treverse_proxy /api/* 127.0.0.1:8765 {\n\t\theader_up X-Real-IP {remote_host}\n\t}\n}\n"
+    caddy.write_bytes(caddy_bytes)
+
+    admin_dir = tmp_path / "admin"
+    admin_dir.mkdir(parents=True, exist_ok=True)
+    marker = admin_dir / "public-beta-activated.marker"
+    marker_text = "activated_at=2026-12-21T16:40:00Z\nreason=private-live-smoke\nschema_version=2\n"
+    marker.write_text(marker_text, encoding="utf-8")
+
+    env = os.environ.copy()
+    env["TEST_PYTHON"] = _to_posix(Path(sys.executable))
+
+    # 1. Execute Beta-to-Beta upgrade (--public-beta, no --set-model since prod already runs gpt-6-luna)
+    r_up = subprocess.run(
+        [
+            bash,
+            _to_posix(deploy_script),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--public-beta",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert r_up.returncode == 0, r_up.stdout + "\nSTDERR:\n" + r_up.stderr
+    assert "POST_DEPLOY_OK: mode=public-beta skip_caddy=1" in r_up.stdout
+    assert "ARCHIVED_ACCOUNTS_DB accounts-pre-migration.db" in r_up.stdout
+    # Existing secrets, Caddyfile, activation marker, and study_sync.db preserved byte-for-byte
+    assert env_file.read_text(encoding="utf-8") == env_text
+    assert caddy.read_bytes() == caddy_bytes
+    assert marker.read_text(encoding="utf-8") == marker_text
+    assert sync_db.read_bytes() == b"EXISTING_LIVE_STUDY_SYNC_DATA_PRESERVED"
+    assert "age_confirmed_18_plus" in (app_live / "account_store.py").read_text(encoding="utf-8")
+    assert '"store"] = False' in (app_live / "ai" / "openai_provider.py").read_text(encoding="utf-8")
+
+    # Simulate a new post-upgrade verified user (id=44) written to live accounts.db
+    conn = sqlite3.connect(str(accounts_db))
+    try:
+        conn.execute(
+            "INSERT INTO users VALUES (44, 'new-after-up@example.com', 'scrypt$16384$8$1$cc$dd', 'cc', 1, '2026-12-21 19:00:00', 'new-after-up@example.com', 1, 'beta_pilot', 1, 1, 0, '', '2026-12-21 19:00:00')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # 2. Compatible Beta-to-Beta rollback back to PR #50 (1bab9a27) SUCCEEDS while preserving
+    #    user 44, live accounts.db (NEVER restores accounts-pre-migration.db!), study_sync.db,
+    #    ai_quota.py, auth_limits.py, .env, Caddyfile, and durable activation marker!
+    bdir = list((tmp_path / "backups").iterdir())[0]
+    assert "accounts-pre-migration.db" not in (bdir / "manifest.txt").read_text(encoding="utf-8")
+
+    r_rb = subprocess.run(
+        [
+            bash,
+            _to_posix(deploy_script),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--rollback",
+            _to_posix(bdir),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert r_rb.returncode == 0, r_rb.stdout + "\nSTDERR:\n" + r_rb.stderr
+    assert "ROLLBACK_COMPLETE" in r_rb.stdout
+    assert (app_live / "ai_quota.py").is_file()
+    assert (app_live / "auth_limits.py").is_file()
+    assert env_file.read_text(encoding="utf-8") == env_text
+    assert caddy.read_bytes() == caddy_bytes
+    assert marker.read_text(encoding="utf-8") == marker_text
+    assert sync_db.read_bytes() == b"EXISTING_LIVE_STUDY_SYNC_DATA_PRESERVED"
+
+    conn = sqlite3.connect(str(accounts_db))
+    try:
+        live_ids = [r[0] for r in conn.execute("SELECT id FROM users ORDER BY id").fetchall()]
+    finally:
+        conn.close()
+    assert live_ids == [42, 43, 44], f"Ordinary rollback discarded post-upgrade user! Got {live_ids}"

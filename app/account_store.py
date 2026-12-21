@@ -189,6 +189,70 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
                 )"""
             )
 
+            # Minimal non-PII erasure ledger (integer user_id + UTC timestamp only) so
+            # deleted IDs are never reused and disaster backup restores cannot resurrect erased users.
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS erased_user_ids (
+                    user_id INTEGER PRIMARY KEY,
+                    erased_at TEXT NOT NULL
+                )"""
+            )
+
+            # Monotonic high-water mark for user_id allocation (never decreases on DELETE).
+            hwm_row = connection.execute(
+                "SELECT value FROM schema_meta WHERE key = 'last_allocated_user_id'"
+            ).fetchone()
+            stored_hwm = (
+                int(hwm_row["value"])
+                if hwm_row is not None and str(hwm_row["value"]).isdigit()
+                else 0
+            )
+            observed_max = max(
+                stored_hwm,
+                int(connection.execute("SELECT COALESCE(MAX(id), 0) FROM users").fetchone()[0] or 0),
+                int(connection.execute("SELECT COALESCE(MAX(user_id), 0) FROM sessions").fetchone()[0] or 0),
+                int(connection.execute("SELECT COALESCE(MAX(user_id), 0) FROM data_requests").fetchone()[0] or 0),
+                int(connection.execute("SELECT COALESCE(MAX(user_id), 0) FROM password_reset_codes").fetchone()[0] or 0),
+                int(connection.execute("SELECT COALESCE(MAX(user_id), 0) FROM erased_user_ids").fetchone()[0] or 0),
+            )
+            connection.execute(
+                "INSERT INTO schema_meta(key, value) VALUES ('last_allocated_user_id', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(observed_max),),
+            )
+
+            # Preserve monotonic high-water mark even across raw manual SQL INSERT/DELETE on users.
+            connection.execute(
+                """CREATE TRIGGER IF NOT EXISTS trg_users_preserve_hwm_after_delete
+                   AFTER DELETE ON users
+                   BEGIN
+                       INSERT INTO schema_meta(key, value)
+                       VALUES ('last_allocated_user_id', CAST(OLD.id AS TEXT))
+                       ON CONFLICT(key) DO UPDATE SET value = CAST(
+                           CASE
+                               WHEN CAST(schema_meta.value AS INTEGER) >= OLD.id
+                               THEN CAST(schema_meta.value AS INTEGER)
+                               ELSE OLD.id
+                           END AS TEXT
+                       );
+                   END"""
+            )
+            connection.execute(
+                """CREATE TRIGGER IF NOT EXISTS trg_users_preserve_hwm_after_insert
+                   AFTER INSERT ON users
+                   BEGIN
+                       INSERT INTO schema_meta(key, value)
+                       VALUES ('last_allocated_user_id', CAST(NEW.id AS TEXT))
+                       ON CONFLICT(key) DO UPDATE SET value = CAST(
+                           CASE
+                               WHEN CAST(schema_meta.value AS INTEGER) >= NEW.id
+                               THEN CAST(schema_meta.value AS INTEGER)
+                               ELSE NEW.id
+                           END AS TEXT
+                       );
+                   END"""
+            )
+
             connection.execute(
                 "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -339,6 +403,37 @@ def _user_dict(row: sqlite3.Row) -> Dict[str, Any]:
     }
 
 
+def _allocate_next_user_id(connection: sqlite3.Connection) -> int:
+    """Allocate a strictly monotonic, non-reusable user_id inside an active BEGIN IMMEDIATE.
+
+    Prevents SQLite INTEGER PRIMARY KEY from ever reusing a deleted highest user_id
+    and exposing residual data in companion databases (study_sync.db, ai_quota.db, etc.).
+    """
+    hwm_row = connection.execute(
+        "SELECT value FROM schema_meta WHERE key = 'last_allocated_user_id'"
+    ).fetchone()
+    stored = (
+        int(hwm_row["value"])
+        if hwm_row is not None and str(hwm_row["value"]).isdigit()
+        else 0
+    )
+    highest = max(
+        stored,
+        int(connection.execute("SELECT COALESCE(MAX(id), 0) FROM users").fetchone()[0] or 0),
+        int(connection.execute("SELECT COALESCE(MAX(user_id), 0) FROM sessions").fetchone()[0] or 0),
+        int(connection.execute("SELECT COALESCE(MAX(user_id), 0) FROM data_requests").fetchone()[0] or 0),
+        int(connection.execute("SELECT COALESCE(MAX(user_id), 0) FROM password_reset_codes").fetchone()[0] or 0),
+        int(connection.execute("SELECT COALESCE(MAX(user_id), 0) FROM erased_user_ids").fetchone()[0] or 0),
+    )
+    next_id = highest + 1
+    connection.execute(
+        "INSERT INTO schema_meta(key, value) VALUES ('last_allocated_user_id', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (str(next_id),),
+    )
+    return next_id
+
+
 def add_user(username: str, password: str, folder: Optional[str] = None) -> None:
     """CLI/legacy account creation. Preserves legacy >=6 char test/CLI compatibility."""
     name = username.strip().lower()
@@ -356,13 +451,14 @@ def add_user(username: str, password: str, folder: Optional[str] = None) -> None
         if conflict is not None:
             connection.rollback()
             raise ValueError(f"Tài khoản “{name}” đã có.")
+        next_uid = _allocate_next_user_id(connection)
         connection.execute(
             """INSERT INTO users (
-                username, password_hash, salt, active, created_at,
+                id, username, password_hash, salt, active, created_at,
                 email, email_verified, plan_tier, ai_enabled, sync_enabled,
                 research_opt_in, research_opt_in_updated_at, updated_at
-            ) VALUES (?, ?, ?, 1, ?, '', 0, 'beta_pilot', 1, 1, 0, '', ?)""",
-            (name, _hash_password_legacy(password, salt), salt, now_str, now_str),
+            ) VALUES (?, ?, ?, ?, 1, ?, '', 0, 'beta_pilot', 1, 1, 0, '', ?)""",
+            (next_uid, name, _hash_password_legacy(password, salt), salt, now_str, now_str),
         )
         connection.commit()
     except sqlite3.IntegrityError as error:
@@ -866,14 +962,16 @@ def verify_registration(
 
         opt_in = 1 if int(row["research_opt_in"]) else 0
         opt_in_at = now_str if opt_in else ""
-        cursor = connection.execute(
+        user_id = _allocate_next_user_id(connection)
+        connection.execute(
             """INSERT INTO users (
-                username, password_hash, salt, active, created_at,
+                id, username, password_hash, salt, active, created_at,
                 email, email_verified, plan_tier, ai_enabled, sync_enabled,
                 research_opt_in, research_opt_in_updated_at,
                 age_confirmed_18_plus, age_confirmed_at, updated_at
-            ) VALUES (?, ?, ?, 1, ?, ?, 1, 'beta_pilot', 1, 1, ?, ?, 1, ?, ?)""",
+            ) VALUES (?, ?, ?, ?, 1, ?, ?, 1, 'beta_pilot', 1, 1, ?, ?, 1, ?, ?)""",
             (
+                user_id,
                 norm_email,
                 str(row["password_hash"]),
                 str(row["salt"]),
@@ -885,7 +983,6 @@ def verify_registration(
                 now_str,
             ),
         )
-        user_id = int(cursor.lastrowid)
 
         # Consume this transaction AND invalidate all other competing pending txs for this email.
         connection.execute(
@@ -1377,5 +1474,271 @@ def create_data_request(
             "status": "received",
             "created_at": now_str,
         }
+    finally:
+        connection.close()
+
+
+def _purge_user_from_companion_dbs(
+    user_id: int,
+    *,
+    identifiers: Tuple[str, ...] = (),
+    sync_db_path: Optional[str] = None,
+    ai_quota_db_path: Optional[str] = None,
+    lemmatize_quota_db_path: Optional[str] = None,
+    auth_limits_db_path: Optional[str] = None,
+) -> Dict[str, int]:
+    """Delete all user_id-scoped rows from companion SQLite databases when present."""
+    uid = int(user_id)
+    deleted: Dict[str, int] = {
+        "study_sync_rows": 0,
+        "ai_quota_rows": 0,
+        "lemmatize_quota_rows": 0,
+        "auth_limits_rows": 0,
+    }
+
+    def _delete_where_table_exists(conn: sqlite3.Connection, table: str, sql: str, params: tuple) -> int:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+        ).fetchone()
+        if not exists:
+            return 0
+        return int(conn.execute(sql, params).rowcount or 0)
+
+    if sync_db_path and os.path.isfile(sync_db_path):
+        sconn = sqlite3.connect(sync_db_path, timeout=5.0)
+        try:
+            sconn.execute("PRAGMA busy_timeout=5000")
+            sconn.execute("BEGIN IMMEDIATE")
+            total = 0
+            for tbl in (
+                "vocabulary_entities",
+                "vocabulary_changes",
+                "learning_attempts",
+                "user_progress",
+                "progress_changes",
+            ):
+                total += _delete_where_table_exists(
+                    sconn, tbl, f"DELETE FROM {tbl} WHERE user_id = ?", (uid,)
+                )
+            total += _delete_where_table_exists(
+                sconn,
+                "sync_meta",
+                "DELETE FROM sync_meta WHERE key = ?",
+                (f"user_preferences_v1:{uid}",),
+            )
+            sconn.commit()
+            deleted["study_sync_rows"] = total
+        except Exception:
+            try:
+                sconn.rollback()
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            sconn.close()
+
+    if ai_quota_db_path and os.path.isfile(ai_quota_db_path):
+        aconn = sqlite3.connect(ai_quota_db_path, timeout=5.0)
+        try:
+            aconn.execute("PRAGMA busy_timeout=5000")
+            aconn.execute("BEGIN IMMEDIATE")
+            total = 0
+            for tbl in ("ai_window_hits", "ai_daily_user_usage"):
+                total += _delete_where_table_exists(
+                    aconn, tbl, f"DELETE FROM {tbl} WHERE user_id = ?", (uid,)
+                )
+            aconn.commit()
+            deleted["ai_quota_rows"] = total
+        except Exception:
+            try:
+                aconn.rollback()
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            aconn.close()
+
+    if lemmatize_quota_db_path and os.path.isfile(lemmatize_quota_db_path):
+        lconn = sqlite3.connect(lemmatize_quota_db_path, timeout=5.0)
+        try:
+            lconn.execute("PRAGMA busy_timeout=5000")
+            lconn.execute("BEGIN IMMEDIATE")
+            total = 0
+            for tbl in ("window_hits", "daily_user_usage"):
+                total += _delete_where_table_exists(
+                    lconn, tbl, f"DELETE FROM {tbl} WHERE user_id = ?", (uid,)
+                )
+            lconn.commit()
+            deleted["lemmatize_quota_rows"] = total
+        except Exception:
+            try:
+                lconn.rollback()
+            except sqlite3.Error:
+                pass
+            raise
+        finally:
+            lconn.close()
+
+    if auth_limits_db_path and os.path.isfile(auth_limits_db_path):
+        buckets = []
+        uid_str = str(uid)
+        for ns in ("change_pw_uid", "data_req_uid"):
+            digest = hashlib.sha256(f"{ns}|{uid_str}".encode("utf-8")).hexdigest()
+            buckets.append(f"{ns}:{digest[:32]}")
+        for raw_ident in identifiers:
+            norm = (raw_ident or "").strip().lower()
+            if not norm:
+                continue
+            for ns in (
+                "login_id",
+                "login_fail_id",
+                "register_email",
+                "verify_email",
+                "resend_email",
+                "reset_req_email",
+                "reset_confirm_email",
+            ):
+                digest = hashlib.sha256(f"{ns}|{norm}".encode("utf-8")).hexdigest()
+                buckets.append(f"{ns}:{digest[:32]}")
+        if buckets:
+            uconn = sqlite3.connect(auth_limits_db_path, timeout=5.0)
+            try:
+                uconn.execute("PRAGMA busy_timeout=5000")
+                uconn.execute("BEGIN IMMEDIATE")
+                total = 0
+                for bkey in set(buckets):
+                    total += _delete_where_table_exists(
+                        uconn, "auth_hits", "DELETE FROM auth_hits WHERE bucket = ?", (bkey,)
+                    )
+                uconn.commit()
+                deleted["auth_limits_rows"] = total
+            except Exception:
+                try:
+                    uconn.rollback()
+                except sqlite3.Error:
+                    pass
+                raise
+            finally:
+                uconn.close()
+
+    return deleted
+
+
+def erase_account_records(
+    user_id: int,
+    *,
+    folder: Optional[str] = None,
+    sync_db_path: Optional[str] = None,
+    ai_quota_db_path: Optional[str] = None,
+    lemmatize_quota_db_path: Optional[str] = None,
+    auth_limits_db_path: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Erase all records for ``user_id`` across accounts.db and companion DBs without allowing ID reuse.
+
+    - Advances and preserves ``schema_meta['last_allocated_user_id'] >= user_id`` so no
+      future registration can ever be assigned this deleted ID.
+    - Records ``user_id`` in the non-PII ``erased_user_ids`` ledger so any disaster backup
+      recovery can re-purge erased accounts and never resurrect deleted learner data.
+    - Deletes ``users``, ``sessions``, ``password_reset_codes``, ``pending_registrations``,
+      ``data_requests``, and (when provided) companion ``study_sync.db``, ``ai_quota.db``,
+      ``lemmatize_quota.db``, and hashed ``auth_limits.db`` buckets.
+    """
+    uid = int(user_id)
+    if uid < 1:
+        raise ValueError("Invalid user_id.")
+    ts = int(time.time() if now is None else now)
+    now_str = _utc_now_str(ts)
+
+    connection = connect(folder)
+    identifiers: list[str] = []
+    counts: Dict[str, int] = {}
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT id, username, email FROM users WHERE id = ?", (uid,)
+        ).fetchone()
+        if row is not None:
+            for val in (row["username"], row["email"]):
+                clean = str(val or "").strip().lower()
+                if clean and clean not in identifiers:
+                    identifiers.append(clean)
+
+        # Ensure monotonic high-water mark never regresses and record non-PII erasure ledger.
+        hwm_row = connection.execute(
+            "SELECT value FROM schema_meta WHERE key = 'last_allocated_user_id'"
+        ).fetchone()
+        stored = (
+            int(hwm_row["value"])
+            if hwm_row is not None and str(hwm_row["value"]).isdigit()
+            else 0
+        )
+        if uid > stored:
+            connection.execute(
+                "INSERT INTO schema_meta(key, value) VALUES ('last_allocated_user_id', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(uid),),
+            )
+        connection.execute(
+            "INSERT OR IGNORE INTO erased_user_ids(user_id, erased_at) VALUES (?, ?)",
+            (uid, now_str),
+        )
+
+        counts["sessions"] = int(
+            connection.execute("DELETE FROM sessions WHERE user_id = ?", (uid,)).rowcount or 0
+        )
+        reset_del = int(
+            connection.execute("DELETE FROM password_reset_codes WHERE user_id = ?", (uid,)).rowcount or 0
+        )
+        pending_del = 0
+        for ident in identifiers:
+            reset_del += int(
+                connection.execute("DELETE FROM password_reset_codes WHERE email = ?", (ident,)).rowcount or 0
+            )
+            pending_del += int(
+                connection.execute("DELETE FROM pending_registrations WHERE email = ?", (ident,)).rowcount or 0
+            )
+        counts["password_reset_codes"] = reset_del
+        counts["pending_registrations"] = pending_del
+        counts["data_requests"] = int(
+            connection.execute("DELETE FROM data_requests WHERE user_id = ?", (uid,)).rowcount or 0
+        )
+        counts["users"] = int(
+            connection.execute("DELETE FROM users WHERE id = ?", (uid,)).rowcount or 0
+        )
+        connection.commit()
+    except Exception:
+        try:
+            connection.rollback()
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        connection.close()
+
+    companion = _purge_user_from_companion_dbs(
+        uid,
+        identifiers=tuple(identifiers),
+        sync_db_path=sync_db_path,
+        ai_quota_db_path=ai_quota_db_path,
+        lemmatize_quota_db_path=lemmatize_quota_db_path,
+        auth_limits_db_path=auth_limits_db_path,
+    )
+    return {
+        "user_id": uid,
+        "erased_at": now_str,
+        **counts,
+        **companion,
+    }
+
+
+def list_erased_user_ids(folder: Optional[str] = None) -> list[int]:
+    """Return sorted non-PII erased user_ids recorded in accounts.db."""
+    connection = connect(folder)
+    try:
+        rows = connection.execute(
+            "SELECT user_id FROM erased_user_ids ORDER BY user_id ASC"
+        ).fetchall()
+        return [int(r["user_id"]) for r in rows]
     finally:
         connection.close()
