@@ -80,7 +80,7 @@ def _to_posix(path: Path) -> str:
 
 def _parse_bash_array(script_path: Path, name: str) -> list[str]:
     text = script_path.read_text(encoding="utf-8")
-    match = re.search(rf"{name}=\((.*?)\)", text, re.S)
+    match = re.search(rf"(?m)^{re.escape(name)}=\((.*?)\)", text, re.S)
     assert match, f"{name}=(...) missing in {script_path}"
     return re.findall(r"[A-Za-z0-9_./-]+\.py", match.group(1))
 
@@ -664,6 +664,7 @@ def test_production_branch_test_mode_0_errexit_suppressed_failures_propagate(tmp
 
     script_posix = _to_posix(DEPLOY_SCRIPT)
     stub_posix = _to_posix(stub_bin)
+    py_posix = _to_posix(Path(sys.executable))
 
     def _run_prod_snippet(snippet: str, extra_env: dict[str, str]) -> subprocess.CompletedProcess:
         env = os.environ.copy()
@@ -673,6 +674,8 @@ def test_production_branch_test_mode_0_errexit_suppressed_failures_propagate(tmp
             f'export PATH="{stub_posix}:$PATH"\n'
             f'source "{script_posix}"\n'
             f'TEST_MODE=0\n'
+            f'SYSTEM_PY_BIN="{py_posix}"\n'
+            f'PY_BIN="{py_posix}"\n'
             f'{snippet}\n'
         )
         return subprocess.run(
@@ -781,3 +784,1281 @@ def test_production_branch_test_mode_0_errexit_suppressed_failures_propagate(tmp
     assert r4d.returncode == 0, r4d.stdout + r4d.stderr
     assert "ROLLBACK_COMPLETE" in r4d.stdout
     _assert_legacy_tree_intact(paths)
+
+
+def _install_runnable_legacy_ai_stubs(paths: dict[str, Path]) -> None:
+    """Make legacy config.py and ai/openai_provider.py runnable so rollback can verify
+    the real legacy python-dotenv + OpenAIProvider._model_name() resolution."""
+    app_live = paths["app_live"]
+    (app_live / "config.py").write_text(
+        "import os\n"
+        "from dotenv import load_dotenv\n"
+        "load_dotenv()\n"
+        "OPENAI_MODEL = 'gpt-4o-mini'\n"
+        "def reload():\n"
+        "    global OPENAI_MODEL\n"
+        "    load_dotenv()\n"
+        "    OPENAI_MODEL = (os.getenv('OPENAI_MODEL') or 'gpt-4o-mini').strip()\n"
+        "reload()\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (app_live / "ai" / "openai_provider.py").write_text(
+        "import config\n"
+        "class OpenAIProvider:\n"
+        "    def _model_name(self):\n"
+        "        return config.OPENAI_MODEL or 'gpt-4o-mini'\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def test_deploy_set_model_and_config_rollback_preserves_secrets(tmp_path):
+    """Verify --set-model updates OPENAI_MODEL with .env backup and rolls back cleanly."""
+    bash = _find_bash()
+    env = os.environ.copy()
+    env["TEST_PYTHON"] = _to_posix(Path(sys.executable))
+
+    # 1. Unsafe model value rejected before touching anything
+    paths_bad = _build_synthetic_legacy_vps(tmp_path / "bad_model")
+    orig_env_bytes = (paths_bad["app_live"] / ".env").read_bytes()
+    r_bad = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_bad["root"]),
+            "--set-model",
+            "gpt-6-luna; rm -rf /",
+            "langstudyguard.com",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_bad.returncode != 0
+    assert (paths_bad["app_live"] / ".env").read_bytes() == orig_env_bytes
+
+    # 2. Failed deploy with --set-model gpt-6-luna -> automatic rollback restores OPENAI_MODEL=gpt-4o-mini
+    paths_auto = _build_synthetic_legacy_vps(tmp_path / "auto_env_rb")
+    _install_runnable_legacy_ai_stubs(paths_auto)
+    (paths_auto["app_live"] / ".env").write_text(
+        "OPENAI_API_KEY=sk-sentinel-keep-me-unchanged\nOPENAI_MODEL=gpt-4o-mini\nSTUDY_SYNC_ENABLED=0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    orig_auto_env = (paths_auto["app_live"] / ".env").read_bytes()
+    r_auto = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_auto["root"]),
+            "--set-model",
+            "gpt-6-luna",
+            "--inject-failure",
+            "health",
+            "langstudyguard.com",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_auto.returncode != 0
+    assert "ROLLBACK_COMPLETE" in r_auto.stdout
+    assert "RESTORED .env" in r_auto.stdout
+    assert (paths_auto["app_live"] / ".env").read_bytes() == orig_auto_env
+    assert "sk-sentinel-keep-me-unchanged" not in r_auto.stdout + r_auto.stderr
+
+    # 3. Successful deploy with --set-model gpt-6-luna -> updates only OPENAI_MODEL, preserves key,
+    #    records REPLACED_ENV .env, rejects missing .env backup on rollback, and manual --rollback restores .env
+    paths_ok = _build_synthetic_legacy_vps(tmp_path / "ok_env_rb")
+    _install_runnable_legacy_ai_stubs(paths_ok)
+    (paths_ok["app_live"] / ".env").write_text(
+        "OPENAI_API_KEY=sk-sentinel-keep-me-unchanged\nOPENAI_MODEL=gpt-4o-mini\nSTUDY_SYNC_ENABLED=0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    orig_ok_env = (paths_ok["app_live"] / ".env").read_bytes()
+    r_ok = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_ok["root"]),
+            "--set-model",
+            "gpt-6-luna",
+            "langstudyguard.com",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_ok.returncode == 0, r_ok.stdout + r_ok.stderr
+    assert "UPDATED_ENV_MODEL gpt-6-luna" in r_ok.stdout
+    assert "sk-sentinel-keep-me-unchanged" not in r_ok.stdout + r_ok.stderr
+    updated_env = (paths_ok["app_live"] / ".env").read_text(encoding="utf-8")
+    assert "OPENAI_MODEL=gpt-6-luna\n" in updated_env
+    assert "OPENAI_MODEL=gpt-4o-mini" not in updated_env
+    assert "OPENAI_API_KEY=sk-sentinel-keep-me-unchanged\n" in updated_env
+    assert "STUDY_SYNC_ENABLED=0\n" in updated_env
+
+    bdir = next(paths_ok["backups"].iterdir())
+    assert "REPLACED_ENV .env" in (bdir / "manifest.txt").read_text(encoding="utf-8")
+    assert (bdir / ".env").read_bytes() == orig_ok_env
+
+    # Missing backup .env must fail pre-validation before restoring anything
+    broken_bdir = tmp_path / "broken_env_bak"
+    shutil.copytree(bdir, broken_bdir)
+    (broken_bdir / ".env").unlink()
+    r_missing = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_ok["root"]),
+            "--rollback",
+            _to_posix(broken_bdir),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_missing.returncode != 0
+    assert "ROLLBACK_COMPLETE" not in r_missing.stdout
+    assert "OPENAI_MODEL=gpt-6-luna" in (paths_ok["app_live"] / ".env").read_text(encoding="utf-8")
+
+    # Manual --rollback restores .env back to OPENAI_MODEL=gpt-4o-mini and restores legacy tree
+    r_rb = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_ok["root"]),
+            "--rollback",
+            _to_posix(bdir),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_rb.returncode == 0, r_rb.stdout + r_rb.stderr
+    assert "RESTORED .env" in r_rb.stdout
+    assert "ROLLBACK_COMPLETE" in r_rb.stdout
+    assert (paths_ok["app_live"] / ".env").read_bytes() == orig_ok_env
+
+
+def test_f1_ai_only_mode_isolates_caddy_and_website_and_scopes_rollback(tmp_path):
+    """F1: --ai-only updates ONLY the minimal provider/config closure and OPENAI_MODEL,
+    preserving Caddyfile (website routing), account_server.py, and peer modules byte-for-byte."""
+    bash = _find_bash()
+    env = os.environ.copy()
+    env["TEST_PYTHON"] = _to_posix(Path(sys.executable))
+
+    paths = _build_synthetic_legacy_vps(tmp_path / "ai_only")
+    _install_runnable_legacy_ai_stubs(paths)
+    custom_website_caddy = (
+        "langstudyguard.com {\n"
+        "  root * /var/www/langstudyguard-site\n"
+        "  handle /api/* { reverse_proxy 127.0.0.1:8765 }\n"
+        "  handle { file_server }\n"
+        "}\n"
+    )
+    paths["caddy"].write_text(custom_website_caddy, encoding="utf-8", newline="\n")
+    (paths["app_live"] / ".env").write_text(
+        "OPENAI_API_KEY=sk-sentinel-keep-me-unchanged\nexport OPENAI_MODEL=gpt-4o-mini\nSTUDY_SYNC_ENABLED=0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    orig_caddy_bytes = paths["caddy"].read_bytes()
+    orig_account_server_bytes = (paths["app_live"] / "account_server.py").read_bytes()
+    orig_ai_teacher_bytes = (paths["app_live"] / "ai_teacher.py").read_bytes()
+    orig_service_bytes = (paths["app_live"] / "ai" / "service.py").read_bytes()
+    orig_env_bytes = (paths["app_live"] / ".env").read_bytes()
+
+    # Run --ai-only --set-model gpt-6-luna (no domain arg required when Caddy is skipped)
+    r_ok = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "--ai-only",
+            "--set-model",
+            "gpt-6-luna",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_ok.returncode == 0, r_ok.stdout + r_ok.stderr
+    assert "PREFLIGHT_CADDY_SKIPPED" in r_ok.stdout
+    assert "STAGED_IMPORT_OK" in r_ok.stdout
+    assert "LIVE_IMPORT_OK" in r_ok.stdout
+    assert "UPDATED_ENV_MODEL gpt-6-luna" in r_ok.stdout
+    assert "EFFECTIVE_MODEL_OK model=gpt-6-luna reasoning_effort=none" in r_ok.stdout
+    assert "POST_DEPLOY_OK: mode=ai-only skip_caddy=1" in r_ok.stdout
+    assert "sk-sentinel-keep-me-unchanged" not in r_ok.stdout + r_ok.stderr
+
+    # Caddyfile, website routing, account_server.py, ai_teacher.py, ai/service.py untouched byte-for-byte
+    assert paths["caddy"].read_bytes() == orig_caddy_bytes
+    assert (paths["app_live"] / "account_server.py").read_bytes() == orig_account_server_bytes
+    assert (paths["app_live"] / "ai_teacher.py").read_bytes() == orig_ai_teacher_bytes
+    assert (paths["app_live"] / "ai" / "service.py").read_bytes() == orig_service_bytes
+    assert not (paths["app_live"] / "lemmatize_quota.py").exists()
+    assert (paths["app_live"] / "app_environment.py").is_file()
+
+    # Manifest is scoped ONLY to the 5 AI-only files + .env (ZERO REPLACED_CADDY)
+    backup_dirs = list(paths["backups"].iterdir())
+    assert len(backup_dirs) == 1
+    manifest = (backup_dirs[0] / "manifest.txt").read_text(encoding="utf-8")
+    assert "REPLACED_CADDY" not in manifest
+    assert "account_server.py" not in manifest
+    assert "REPLACED ai/openai_provider.py" in manifest
+    assert "ADDED app_environment.py" in manifest
+    assert "REPLACED_ENV .env" in manifest
+
+    # Second run in the same second creates a distinct unique backup dir (mktemp -d)
+    r_second = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "--ai-only",
+            "--set-model",
+            "gpt-6-luna",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_second.returncode == 0, r_second.stdout + r_second.stderr
+    assert len(list(paths["backups"].iterdir())) == 2
+
+    # Rollback to first backup restores original 5 AI files + .env (export OPENAI_MODEL=gpt-4o-mini)
+    # and verifies effective runtime model returns to gpt-4o-mini without touching Caddyfile
+    r_rb = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "--rollback",
+            _to_posix(backup_dirs[0]),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_rb.returncode == 0, r_rb.stdout + r_rb.stderr
+    assert "RESTORED Caddyfile" not in r_rb.stdout
+    assert "RESTORED .env" in r_rb.stdout
+    assert "EFFECTIVE_MODEL_OK model=gpt-4o-mini" in r_rb.stdout
+    assert "ROLLBACK_COMPLETE" in r_rb.stdout
+    assert paths["caddy"].read_bytes() == orig_caddy_bytes
+    assert (paths["app_live"] / ".env").read_bytes() == orig_env_bytes
+    assert not (paths["app_live"] / "app_environment.py").exists()
+
+
+def test_f2_ambiguous_env_settings_precedence_and_test_mode_0_runtime_model_checks(tmp_path):
+    """F2: reject ambiguous/conflicting .env OPENAI_MODEL declarations before mutation,
+    catch settings.json and systemd Environment= precedence overrides, and verify TEST_MODE=0
+    production paths with mocked systemctl/su/curl/chown/chmod/caddy."""
+    bash = _find_bash()
+    env = os.environ.copy()
+    env["TEST_PYTHON"] = _to_posix(Path(sys.executable))
+
+    # 1. Reproduced F2 bug: duplicate/conflicting OPENAI_MODEL + export OPENAI_MODEL in .env
+    #    MUST fail closed BEFORE mutating .env or any live file.
+    paths_dup = _build_synthetic_legacy_vps(tmp_path / "dup_env")
+    (paths_dup["app_live"] / ".env").write_text(
+        "OPENAI_API_KEY=sk-sentinel-keep\nOPENAI_MODEL=gpt-4o-mini\nexport OPENAI_MODEL=gpt-4o-mini\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    orig_dup_env = (paths_dup["app_live"] / ".env").read_bytes()
+    orig_dup_provider = (paths_dup["app_live"] / "ai" / "openai_provider.py").read_bytes()
+    r_dup = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_dup["root"]),
+            "--ai-only",
+            "--set-model",
+            "gpt-6-luna",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_dup.returncode != 0
+    assert "ENV_VALIDATION_FAILED" in r_dup.stdout + r_dup.stderr
+    assert (paths_dup["app_live"] / ".env").read_bytes() == orig_dup_env
+    assert (paths_dup["app_live"] / "ai" / "openai_provider.py").read_bytes() == orig_dup_provider
+    assert not paths_dup["backups"].exists() or list(paths_dup["backups"].iterdir()) == []
+
+    # 2. settings.json precedence override (settings.json forces gpt-4o-mini while .env has gpt-6-luna):
+    #    verify_effective_runtime_model MUST detect the mismatch and trigger automatic rollback.
+    paths_set = _build_synthetic_legacy_vps(tmp_path / "settings_override")
+    _install_runnable_legacy_ai_stubs(paths_set)
+    (paths_set["app_live"] / ".env").write_text(
+        "OPENAI_API_KEY=sk-sentinel-keep\nOPENAI_MODEL=gpt-4o-mini\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    orig_set_env = (paths_set["app_live"] / ".env").read_bytes()
+    data_dir = tmp_path / "override_data_dir"
+    data_dir.mkdir()
+    (data_dir / "settings.json").write_text(
+        json.dumps({"openai_model": "gpt-4o-mini"}), encoding="utf-8"
+    )
+    env_override = env.copy()
+    env_override["LG_DATA_DIR"] = str(data_dir)
+    r_set = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_set["root"]),
+            "--ai-only",
+            "--set-model",
+            "gpt-6-luna",
+        ],
+        env=env_override,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_set.returncode != 0
+    assert "EFFECTIVE_MODEL_FAILED" in r_set.stdout + r_set.stderr
+    assert "ROLLBACK_COMPLETE" in r_set.stdout
+    assert (paths_set["app_live"] / ".env").read_bytes() == orig_set_env
+
+    # 3. TEST_MODE=0 production-path command stubs for systemd Environment= precedence,
+    #    scoped --ai-only rollback (NEVER touches caddy), and .env chown failure propagation.
+    stub_bin = tmp_path / "stub_bin_f2"
+    stub_bin.mkdir()
+    caddy_log = tmp_path / "caddy_calls.log"
+
+    def _write_stub(name: str, body: str) -> None:
+        p = stub_bin / name
+        p.write_text("#!/bin/bash\n" + body + "\n", encoding="utf-8", newline="\n")
+        p.chmod(0o755)
+
+    caddy_log_posix = _to_posix(caddy_log)
+    _write_stub(
+        "systemctl",
+        (
+            'if [[ "$*" == *"caddy"* ]]; then echo "$*" >> "' + caddy_log_posix + '"; fi\n'
+            'if [[ "$1" == "show" ]]; then\n'
+            '  if [[ "${STUB_SHOW_RC:-0}" -ne 0 ]]; then exit "${STUB_SHOW_RC}"; fi\n'
+            '  echo "${STUB_SYSTEMD_ENV:-ACCOUNT_BIND=127.0.0.1 ACCOUNT_PORT=8765}"\n'
+            '  exit 0\n'
+            'fi\n'
+            'if [[ "$1" == "restart" && "$2" == "language-guard.service" ]]; then exit "${STUB_LG_RESTART_RC:-0}"; fi\n'
+            'if [[ "$1" == "is-active" ]]; then exit "${STUB_ACTIVE_RC:-0}"; fi\n'
+            'exit 0'
+        ),
+    )
+    _write_stub("curl", 'exit "${STUB_CURL_RC:-0}"')
+    _write_stub("caddy", f'echo "caddy $*" >> "{caddy_log_posix}"; exit 0')
+    _write_stub("chown", 'exit "${STUB_CHOWN_RC:-0}"')
+    _write_stub("chmod", "exit 0")
+    _write_stub("sleep", "exit 0")
+    _write_stub(
+        "su",
+        # su -s /bin/bash guard -c "<cmd>" -> execute <cmd> locally to exercise TEST_MODE=0 su branch
+        'while [[ $# -gt 0 && "$1" != "-c" ]]; do shift; done\n'
+        'shift\n'
+        'exec /bin/bash -c "$1"',
+    )
+
+    # Prepare a real --ai-only upgraded tree + backup first
+    paths_p0 = _build_synthetic_legacy_vps(tmp_path / "prod0_f2")
+    _install_runnable_legacy_ai_stubs(paths_p0)
+    (paths_p0["app_live"] / ".env").write_text(
+        "OPENAI_API_KEY=sk-sentinel-keep-never-leak-12345\nOPENAI_MODEL=gpt-4o-mini\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    prep = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_p0["root"]),
+            "--ai-only",
+            "--set-model",
+            "gpt-6-luna",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert prep.returncode == 0, prep.stdout + prep.stderr
+    bdir = next(paths_p0["backups"].iterdir())
+
+    # Build synthetic /proc/<pid> for running language-guard.service inspection
+    proc_root = tmp_path / "fake_proc"
+    pid_dir = proc_root / "4242"
+    pid_dir.mkdir(parents=True)
+    (pid_dir / "cmdline").write_bytes(b"/opt/language-guard/venv/bin/python\x00account_server.py\x00serve\x00")
+
+    def _set_proc_env(pairs: dict[str, str]) -> None:
+        raw = b"".join(f"{k}={v}\x00".encode("utf-8") for k, v in pairs.items())
+        (pid_dir / "environ").write_bytes(raw)
+
+    app_py_path = str(paths_p0["app_live"].resolve()).replace("\\", "/")
+    _write_stub(
+        "systemctl",
+        (
+            'if [[ "$*" == *"caddy"* ]]; then echo "$*" >> "' + caddy_log_posix + '"; fi\n'
+            'if [[ "$1" == "show" ]]; then\n'
+            '  if [[ "${STUB_SHOW_RC:-0}" -ne 0 ]]; then exit "${STUB_SHOW_RC}"; fi\n'
+            '  echo "ActiveState=${STUB_ACTIVE_STATE:-active}"\n'
+            '  echo "SubState=${STUB_SUB_STATE:-running}"\n'
+            '  echo "MainPID=${STUB_MAIN_PID:-4242}"\n'
+            f'  echo "WorkingDirectory={app_py_path}"\n'
+            '  echo "Environment=${STUB_SYSTEMD_ENV:-ACCOUNT_BIND=127.0.0.1 ACCOUNT_PORT=8765}"\n'
+            '  echo "EnvironmentFiles=${STUB_ENV_FILES:-}"\n'
+            '  exit 0\n'
+            'fi\n'
+            'if [[ "$1" == "restart" && "$2" == "language-guard.service" ]]; then exit "${STUB_LG_RESTART_RC:-0}"; fi\n'
+            'if [[ "$1" == "is-active" ]]; then exit "${STUB_ACTIVE_RC:-0}"; fi\n'
+            'exit 0'
+        ),
+    )
+
+    script_posix = _to_posix(DEPLOY_SCRIPT)
+    stub_posix = _to_posix(stub_bin)
+    py_posix = _to_posix(Path(sys.executable))
+    app_posix = _to_posix(paths_p0["app_live"])
+    caddy_posix = _to_posix(paths_p0["caddy"])
+    bdir_posix = _to_posix(bdir)
+    proc_posix = _to_posix(proc_root)
+
+    def _run_t0(snippet: str, extra_env: dict[str, str]) -> subprocess.CompletedProcess:
+        e = os.environ.copy()
+        e.update(extra_env)
+        cmd = (
+            f'set -euo pipefail\n'
+            f'export PATH="{stub_posix}:$PATH"\n'
+            f'source "{script_posix}"\n'
+            f'TEST_MODE=0\n'
+            f'SYSTEM_PY_BIN="{py_posix}"\n'
+            f'PY_BIN="{py_posix}"\n'
+            f'PROC_ROOT="{proc_posix}"\n'
+            f'APP_DIR="{app_posix}"\n'
+            f'CADDYFILE_PATH="{caddy_posix}"\n'
+            f'{snippet}\n'
+        )
+        return subprocess.run(
+            [bash, "-c", cmd], env=e, capture_output=True, text=True, timeout=30, check=False
+        )
+
+    # 3a. Running process /proc/4242/environ carries EnvironmentFile/systemd override OPENAI_MODEL=gpt-4o-mini
+    #     (even when systemctl show -p Environment has NO OPENAI_MODEL!) -> FAILS CLOSED and never leaks secret.
+    _set_proc_env({
+        "ACCOUNT_BIND": "127.0.0.1",
+        "OPENAI_API_KEY": "sk-proc-secret-must-never-leak-99999",
+        "OPENAI_MODEL": "gpt-4o-mini",
+    })
+    r3a = _run_t0(
+        'if ! verify_effective_runtime_model "gpt-6-luna"; then echo "PROC_OVERRIDE_CAUGHT"; else echo "FALSE_OK"; fi',
+        {},
+    )
+    assert "PROC_OVERRIDE_CAUGHT" in r3a.stdout, r3a.stdout + r3a.stderr
+    assert "FALSE_OK" not in r3a.stdout
+    assert "sk-proc-secret-must-never-leak-99999" not in r3a.stdout + r3a.stderr
+
+    # 3b. Clean running process /proc/4242/environ -> TEST_MODE=0 verify_effective_runtime_model resolves gpt-6-luna
+    _set_proc_env({
+        "ACCOUNT_BIND": "127.0.0.1",
+        "OPENAI_API_KEY": "sk-proc-secret-must-never-leak-99999",
+    })
+    r3b = _run_t0('verify_effective_runtime_model "gpt-6-luna"', {})
+    assert r3b.returncode == 0, r3b.stdout + r3b.stderr
+    assert "EFFECTIVE_MODEL_OK model=gpt-6-luna reasoning_effort=none" in r3b.stdout
+    assert "sk-proc-secret-must-never-leak-99999" not in r3b.stdout + r3b.stderr
+
+    # 3c. TEST_MODE=0 rollback with failing service restart in OR-list context -> MUST fail closed
+    r3c = _run_t0(
+        f'restore_from_backup "{bdir_posix}" || echo "OR_LIST_CAUGHT"',
+        {"STUB_LG_RESTART_RC": "1"},
+    )
+    assert "OR_LIST_CAUGHT" in r3c.stdout
+    assert "ROLLBACK_COMPLETE" not in r3c.stdout
+
+    # 3d. TEST_MODE=0 clean --ai-only rollback -> restores .env + 5 AI files, verifies gpt-4o-mini,
+    #     and NEVER invokes caddy or systemctl *caddy*
+    if caddy_log.exists():
+        caddy_log.unlink()
+    r3d = _run_t0(f'restore_from_backup "{bdir_posix}"', {})
+    assert r3d.returncode == 0, r3d.stdout + r3d.stderr
+    assert "ROLLBACK_COMPLETE" in r3d.stdout
+    assert "EFFECTIVE_MODEL_OK model=gpt-4o-mini" in r3d.stdout
+    assert not caddy_log.exists(), f"Caddy must not be touched by --ai-only rollback: {caddy_log.read_text()}"
+
+
+def test_privilege_boundary_root_python_backup_root_and_rollback_read_errors(tmp_path):
+    """Verify static and runtime trust boundaries:
+    - BACKUP_ROOT is outside guard-owned /var/backups/language-guard
+    - PY_BIN is never executed as root outside run_as_app_user
+    - Unverifiable service state (/proc missing, inactive, MainPID=0) fails closed
+    - Corrupted backup .env during rollback fails closed (never suppressed with || true)
+    """
+    script_text = DEPLOY_SCRIPT.read_text(encoding="utf-8")
+    assert 'BACKUP_ROOT="/var/backups/language-guard-admin/updates"' in script_text
+    assert '2>/dev/null || true' not in script_text
+    # P2: systemctl show must NEVER query Environment or EnvironmentFiles (prevents secret exposure in argv)
+    assert "-p Environment" not in script_text
+    assert "-p EnvironmentFiles" not in script_text
+    # P1: no direct root cp/chown/chmod/rm/mv targeting ${APP_DIR} outside drop-privilege safe_app_fs
+    for lineno, line in enumerate(script_text.splitlines(), start=1):
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        if "${APP_DIR}/" in stripped:
+            assert not re.match(r"^(cp|chown|chmod|rm|mv|mkdir)\s+", stripped), (
+                f"Direct root path-based FS op on APP_DIR at line {lineno}: {line}"
+            )
+
+    # Audit every reference to PY_BIN in deploy_lemmatize_update.sh:
+    # must ONLY be defined, checked with -x, or executed inside run_as_app_user.
+    in_run_as_app_user = False
+    for lineno, line in enumerate(script_text.splitlines(), start=1):
+        if line.startswith("run_as_app_user() {"):
+            in_run_as_app_user = True
+        elif in_run_as_app_user and line == "}":
+            in_run_as_app_user = False
+        if "PY_BIN" in line and "SYSTEM_PY_BIN" not in line and not line.lstrip().startswith("#"):
+            allowed = (
+                in_run_as_app_user
+                or line.lstrip().startswith("PY_BIN=")
+                or '! -x "${PY_BIN}"' in line
+                or line.lstrip().startswith("echo ")
+            )
+            assert allowed, f"Unexpected root-context PY_BIN usage at line {lineno}: {line}"
+
+    bash = _find_bash()
+    stub_bin = tmp_path / "stub_priv"
+    stub_bin.mkdir()
+    proc_root = tmp_path / "fake_proc_priv"
+    proc_root.mkdir()
+
+    def _write_stub(name: str, body: str) -> None:
+        p = stub_bin / name
+        p.write_text("#!/bin/bash\n" + body + "\n", encoding="utf-8", newline="\n")
+        p.chmod(0o755)
+
+    _write_stub(
+        "systemctl",
+        (
+            'if [[ "$1" == "show" ]]; then\n'
+            '  echo "ActiveState=${STUB_ACTIVE_STATE:-active}"\n'
+            '  echo "SubState=${STUB_SUB_STATE:-running}"\n'
+            '  echo "MainPID=${STUB_MAIN_PID:-4242}"\n'
+            '  echo "WorkingDirectory=${STUB_WD:-}"\n'
+            '  echo "Environment="\n'
+            '  echo "EnvironmentFiles="\n'
+            '  exit 0\n'
+            'fi\n'
+            'exit 0'
+        ),
+    )
+    _write_stub("curl", "exit 0")
+    _write_stub("chown", "exit 0")
+    _write_stub("chmod", "exit 0")
+    _write_stub("sleep", "exit 0")
+    _write_stub("su", 'while [[ $# -gt 0 && "$1" != "-c" ]]; do shift; done\nshift\nexec /bin/bash -c "$1"')
+
+    paths = _build_synthetic_legacy_vps(tmp_path / "priv_tree")
+    _install_runnable_legacy_ai_stubs(paths)
+    (paths["app_live"] / ".env").write_text(
+        "OPENAI_API_KEY=sk-priv-secret-never-print\nOPENAI_MODEL=gpt-4o-mini\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    env_prep = os.environ.copy()
+    env_prep["TEST_PYTHON"] = _to_posix(Path(sys.executable))
+    prep = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths["root"]),
+            "--ai-only",
+            "--set-model",
+            "gpt-6-luna",
+        ],
+        env=env_prep,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert prep.returncode == 0, prep.stdout + prep.stderr
+    bdir = next(paths["backups"].iterdir())
+
+    script_posix = _to_posix(DEPLOY_SCRIPT)
+    stub_posix = _to_posix(stub_bin)
+    py_posix = _to_posix(Path(sys.executable))
+    app_posix = _to_posix(paths["app_live"])
+    bdir_posix = _to_posix(bdir)
+    proc_posix = _to_posix(proc_root)
+
+    def _run_t0(snippet: str, extra_env: dict[str, str]) -> subprocess.CompletedProcess:
+        e = os.environ.copy()
+        e.update(extra_env)
+        cmd = (
+            f'set -euo pipefail\n'
+            f'export PATH="{stub_posix}:$PATH"\n'
+            f'source "{script_posix}"\n'
+            f'TEST_MODE=0\n'
+            f'SYSTEM_PY_BIN="{py_posix}"\n'
+            f'PY_BIN="{py_posix}"\n'
+            f'PROC_ROOT="{proc_posix}"\n'
+            f'APP_DIR="{app_posix}"\n'
+            f'{snippet}\n'
+        )
+        return subprocess.run(
+            [bash, "-c", cmd], env=e, capture_output=True, text=True, timeout=30, check=False
+        )
+
+    # 1. Refuses guard-owned backup directory under LEGACY_GUARD_BACKUP_DIR or APP_DIR
+    guard_bak = tmp_path / "guard_backups" / "server-updates"
+    guard_bak.mkdir(parents=True)
+    r_guard = _run_t0(
+        f'LEGACY_GUARD_BACKUP_DIR="{_to_posix(tmp_path / "guard_backups")}"; '
+        f'if ! validate_root_backup_hierarchy "{_to_posix(guard_bak)}" 1; then echo "GUARD_PATH_REJECTED"; fi',
+        {},
+    )
+    assert "GUARD_PATH_REJECTED" in r_guard.stdout
+    assert "BACKUP_TRUST_FAILED" in r_guard.stdout
+
+    # 2. Missing /proc/4242/environ -> fails closed (no false success)
+    r_noproc = _run_t0(
+        'if ! verify_effective_runtime_model "gpt-6-luna"; then echo "UNVERIFIABLE_REJECTED"; fi',
+        {},
+    )
+    assert "UNVERIFIABLE_REJECTED" in r_noproc.stdout
+    assert "EFFECTIVE_MODEL_FAILED" in r_noproc.stdout + r_noproc.stderr
+
+    # 3. Inactive service or MainPID=0 -> fails closed
+    r_inactive = _run_t0(
+        'if ! verify_effective_runtime_model "gpt-6-luna"; then echo "INACTIVE_REJECTED"; fi',
+        {"STUB_ACTIVE_STATE": "inactive", "STUB_MAIN_PID": "0"},
+    )
+    assert "INACTIVE_REJECTED" in r_inactive.stdout
+
+    # 4. Corrupted backup .env during rollback MUST fail closed BEFORE modifying live files
+    bad_bdir = tmp_path / "corrupt_env_bak"
+    shutil.copytree(bdir, bad_bdir)
+    (bad_bdir / ".env").write_text("NOT_A_VALID_ENV_LINE_WITHOUT_EQUALS\n", encoding="utf-8", newline="\n")
+    r_corrupt = _run_t0(
+        f'restore_from_backup "{_to_posix(bad_bdir)}" || echo "CORRUPT_ROLLBACK_REJECTED"',
+        {},
+    )
+    assert "CORRUPT_ROLLBACK_REJECTED" in r_corrupt.stdout
+    assert "ROLLBACK_FAILED: unable to read rollback model from backup .env" in r_corrupt.stdout
+    assert "ROLLBACK_COMPLETE" not in r_corrupt.stdout
+    # Live .env must remain untouched (all-or-nothing pre-check before restoring)
+    assert "OPENAI_MODEL=gpt-6-luna" in (paths["app_live"] / ".env").read_text(encoding="utf-8")
+
+
+def test_linux_wsl_real_root_vs_guard_privilege_boundaries():
+    """Verify real Linux kernel privilege boundaries in Ubuntu WSL (uid=0 root vs non-root nobody):
+    1. Guard-owned trojanized venv/bin/python is NEVER executed as root (uid=0).
+    2. verify_trusted_system_python rejects guard-owned or group/world-writable python binaries.
+    3. validate_root_backup_hierarchy rejects guard-owned, group/world-writable, or symlinked parents
+       even if a child directory is root:root 0700.
+    4. Root-controlled 0700 backup hierarchy succeeds, keeps backup .env root:root 0600 (unreadable by guard),
+       and restores APP_DIR/.env as guard:guard 0600.
+    5. Real Linux /proc/<pid>/environ catches EnvironmentFile/process OPENAI_MODEL override without leaking secrets.
+    """
+    wsl = shutil.which("wsl.exe")
+    if not wsl:
+        pytest.skip("WSL not available on this host")
+    probe = subprocess.run(
+        [wsl, "-d", "Ubuntu", "-u", "root", "--", "/usr/bin/python3", "-c", "import os; print(os.geteuid())"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if probe.returncode != 0 or probe.stdout.strip() != "0":
+        pytest.skip("Ubuntu WSL root environment not available")
+
+    script_wsl = "/mnt/" + DEPLOY_SCRIPT.drive[0].lower() + DEPLOY_SCRIPT.as_posix()[2:]
+    linux_test = f"""set -euo pipefail
+WORK="$(mktemp -d /run/lg-priv-test-XXXXXX)"
+BG_PID=""
+cleanup() {{
+  if [[ -n "${{BG_PID}}" ]]; then kill "${{BG_PID}}" 2>/dev/null || true; wait "${{BG_PID}}" 2>/dev/null || true; fi
+  rm -rf "${{WORK}}"
+}}
+trap cleanup EXIT
+chmod 0755 "${{WORK}}"
+
+# Create realistic guard-owned APP_DIR (using non-root user 'daemon', uid=1 gid=1)
+APP_LIVE="${{WORK}}/app_live"
+mkdir -p "${{APP_LIVE}}/venv/bin" "${{APP_LIVE}}/ai"
+cat > "${{APP_LIVE}}/config.py" <<'EOF'
+import os
+def _load_env():
+    if os.path.isfile(".env"):
+        for line in open(".env", encoding="utf-8"):
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k = k.removeprefix("export ").strip()
+            os.environ.setdefault(k, v.strip())
+OPENAI_MODEL = "gpt-6-luna"
+def reload():
+    global OPENAI_MODEL
+    _load_env()
+    OPENAI_MODEL = (os.getenv("OPENAI_MODEL") or "gpt-6-luna").strip()
+reload()
+EOF
+cat > "${{APP_LIVE}}/ai/__init__.py" <<'EOF'
+EOF
+cat > "${{APP_LIVE}}/ai/openai_provider.py" <<'EOF'
+import config
+class OpenAIProvider:
+    def _model_name(self):
+        return config.OPENAI_MODEL or "gpt-6-luna"
+    def _build_chat_kwargs(self, sys_p, usr_p, temperature=0.2, max_tokens=160):
+        m = self._model_name()
+        if m.startswith("gpt-6-luna"):
+            return {{"model": m, "reasoning_effort": "none", "max_completion_tokens": max_tokens}}
+        return {{"model": m, "temperature": temperature, "max_completion_tokens": max_tokens}}
+EOF
+cat > "${{APP_LIVE}}/.env" <<'EOF'
+OPENAI_API_KEY=sk-linux-kernel-secret-9999999999
+OPENAI_MODEL=gpt-4o-mini
+EOF
+
+# Provide minimal dotenv shim inside APP_LIVE so guard's python has dotenv_values without network/pip
+cat > "${{APP_LIVE}}/dotenv.py" <<'EOF'
+def dotenv_values(path):
+    out = {{}}
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        out[k.removeprefix("export ").strip()] = v.strip()
+    return out
+EOF
+
+# TROJANIZED guard-owned venv/bin/python: if EVER executed as uid=0 (root), creates ROOT_COMPROMISED & exits 99!
+COMPROMISE_FLAG="${{WORK}}/ROOT_COMPROMISED"
+cat > "${{APP_LIVE}}/venv/bin/python" <<EOF
+#!/bin/bash
+if [[ "\\$(id -u)" -eq 0 ]]; then
+  touch "${{COMPROMISE_FLAG}}"
+  echo "ROOT_EXECUTION_COMPROMISED" >&2
+  exit 99
+fi
+exec /usr/bin/python3 "\\$@"
+EOF
+chmod 0755 "${{APP_LIVE}}/venv/bin/python"
+chown -R daemon:daemon "${{APP_LIVE}}"
+chmod 0600 "${{APP_LIVE}}/.env"
+
+# Stub systemctl and curl in a root-owned bin dir
+STUB_BIN="${{WORK}}/sbin"
+mkdir -p "${{STUB_BIN}}"
+cat > "${{STUB_BIN}}/systemctl" <<'EOF'
+#!/bin/bash
+if [[ "$1" == "show" ]]; then
+  echo "ActiveState=active"
+  echo "SubState=running"
+  echo "MainPID=${{STUB_MAIN_PID}}"
+  echo "WorkingDirectory=${{STUB_WD}}"
+  echo "Environment="
+  echo "EnvironmentFiles="
+  exit 0
+fi
+exit 0
+EOF
+cat > "${{STUB_BIN}}/curl" <<'EOF'
+#!/bin/bash
+exit 0
+EOF
+chmod 0755 "${{STUB_BIN}}/systemctl" "${{STUB_BIN}}/curl"
+export PATH="${{STUB_BIN}}:$PATH"
+
+source "{script_wsl}"
+TEST_MODE=0
+APP_USER="daemon"
+APP_DIR="${{APP_LIVE}}"
+PY_BIN="${{APP_LIVE}}/venv/bin/python"
+SYSTEM_PY_BIN="/usr/bin/python3"
+BACKUP_ROOT="${{WORK}}/admin-backups/updates"
+LEGACY_GUARD_BACKUP_DIR="${{WORK}}/legacy-guard-backups"
+
+# 1. verify_trusted_system_python MUST reject guard-owned venv python or world-writable python
+if SYSTEM_PY_BIN="${{PY_BIN}}" verify_trusted_system_python; then
+  echo "FAIL: accepted guard-owned python as SYSTEM_PY_BIN" >&2
+  exit 1
+fi
+echo "PASS_1_REJECTED_GUARD_PYTHON"
+
+# 2. Backup hierarchy privilege checks on real Linux kernel:
+# 2a. Guard-owned parent with root:root 0700 child -> MUST FAIL
+mkdir -p "${{WORK}}/guard-parent/child"
+chown daemon:daemon "${{WORK}}/guard-parent"
+chmod 0755 "${{WORK}}/guard-parent"
+chown root:root "${{WORK}}/guard-parent/child"
+chmod 0700 "${{WORK}}/guard-parent/child"
+if validate_root_backup_hierarchy "${{WORK}}/guard-parent/child" 1; then
+  echo "FAIL: accepted guard-owned parent directory" >&2
+  exit 1
+fi
+echo "PASS_2A_REJECTED_GUARD_PARENT"
+
+# 2b. Group-writable root parent (0775) -> MUST FAIL
+mkdir -p "${{WORK}}/gw-parent/child"
+chown root:root "${{WORK}}/gw-parent" "${{WORK}}/gw-parent/child"
+chmod 0775 "${{WORK}}/gw-parent"
+chmod 0700 "${{WORK}}/gw-parent/child"
+if validate_root_backup_hierarchy "${{WORK}}/gw-parent/child" 1; then
+  echo "FAIL: accepted group-writable parent directory" >&2
+  exit 1
+fi
+echo "PASS_2B_REJECTED_GROUP_WRITABLE_PARENT"
+
+# 2c. Symlinked parent -> MUST FAIL
+ln -s "${{WORK}}/gw-parent" "${{WORK}}/symlink-parent"
+if validate_root_backup_hierarchy "${{WORK}}/symlink-parent/child" 1; then
+  echo "FAIL: accepted symlinked parent" >&2
+  exit 1
+fi
+echo "PASS_2C_REJECTED_SYMLINK_PARENT"
+
+# 2d. Root-owned 0700 hierarchy -> MUST PASS
+install -d -o root -g root -m 0700 "${{WORK}}/admin-backups"
+install -d -o root -g root -m 0700 "${{BACKUP_ROOT}}"
+BDIR="$(mktemp -d "${{BACKUP_ROOT}}/20261221-XXXXXX")"
+chmod 0700 "${{BDIR}}"
+chown root:root "${{BDIR}}"
+cp -p "${{APP_LIVE}}/.env" "${{BDIR}}/.env"
+chown root:root "${{BDIR}}/.env"
+chmod 0600 "${{BDIR}}/.env"
+echo "REPLACED_ENV .env" > "${{BDIR}}/manifest.txt"
+validate_root_backup_hierarchy "${{BDIR}}" 1
+# Prove non-root 'daemon' CANNOT read root backup .env
+if su -s /bin/bash daemon -c "cat '${{BDIR}}/.env'" >/dev/null 2>&1; then
+  echo "FAIL: guard user could read root backup .env" >&2
+  exit 1
+fi
+echo "PASS_2D_ROOT_BACKUP_ISOLATED"
+
+# 3. Run validate_env_model_file, read_dotenv_model, update_env_model as root:
+#    trojanized PY_BIN must NEVER execute as uid=0!
+validate_env_model_file "${{APP_LIVE}}"
+[[ "$(read_dotenv_model "${{BDIR}}")" == "SET:gpt-4o-mini" ]]
+update_env_model "${{APP_LIVE}}" "gpt-6-luna"
+[[ ! -e "${{COMPROMISE_FLAG}}" ]]
+[[ "$(stat -c '%U:%a' "${{APP_LIVE}}/.env")" == "daemon:600" ]]
+echo "PASS_3_NO_ROOT_EXECUTION_OF_GUARD_VENV"
+
+# 4. Real Linux /proc/<MainPID>/environ verification:
+# 4a. Spawn real process with conflicting OPENAI_MODEL=gpt-4o-mini & secret in real /proc/$PID/environ
+env -i PATH=/usr/bin:/bin OPENAI_MODEL=gpt-4o-mini OPENAI_API_KEY=sk-linux-kernel-secret-9999999999 \
+  /usr/bin/python3 -c "import time; time.sleep(60)" account_server.py serve &
+BG_PID="$!"
+sleep 0.2
+OUT_BAD="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_LIVE}}" verify_effective_runtime_model "gpt-6-luna" 2>&1 || echo "CAUGHT_REAL_PROC_OVERRIDE")"
+echo "${{OUT_BAD}}" | grep -q "CAUGHT_REAL_PROC_OVERRIDE"
+! echo "${{OUT_BAD}}" | grep -q "sk-linux-kernel-secret-9999999999"
+kill "${{BG_PID}}" 2>/dev/null || true; wait "${{BG_PID}}" 2>/dev/null || true; BG_PID=""
+echo "PASS_4A_REAL_PROC_OVERRIDE_CAUGHT_NO_SECRET_LEAK"
+
+# 4b. Spawn real process WITHOUT conflicting OPENAI_MODEL (clean process env) -> PASSES and verifies gpt-6-luna
+env -i PATH=/usr/bin:/bin OPENAI_API_KEY=sk-linux-kernel-secret-9999999999 \
+  /usr/bin/python3 -c "import time; time.sleep(60)" account_server.py serve &
+BG_PID="$!"
+sleep 0.2
+OUT_OK="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_LIVE}}" verify_effective_runtime_model "gpt-6-luna" 2>&1)"
+echo "${{OUT_OK}}" | grep -q "EFFECTIVE_MODEL_OK model=gpt-6-luna reasoning_effort=none"
+! echo "${{OUT_OK}}" | grep -q "sk-linux-kernel-secret-9999999999"
+echo "PASS_4B_REAL_PROC_VERIFIED_OK"
+
+# 5. Real Linux root rollback restores .env to nobody:600 gpt-4o-mini without ever running PY_BIN as root!
+OUT_RB="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_LIVE}}" restore_from_backup "${{BDIR}}" 2>&1)"
+echo "${{OUT_RB}}" | grep -q "RESTORED .env"
+echo "${{OUT_RB}}" | grep -q "EFFECTIVE_MODEL_OK model=gpt-4o-mini"
+echo "${{OUT_RB}}" | grep -q "ROLLBACK_COMPLETE"
+! echo "${{OUT_RB}}" | grep -q "sk-linux-kernel-secret-9999999999"
+[[ ! -e "${{COMPROMISE_FLAG}}" ]]
+[[ "$(stat -c '%U:%a' "${{APP_LIVE}}/.env")" == "daemon:600" ]]
+echo "PASS_5_LINUX_ROLLBACK_PRIVILEGE_BOUNDARY_OK"
+"""
+    res = subprocess.run(
+        [wsl, "-d", "Ubuntu", "-u", "root", "--", "bash", "-s"],
+        input=linux_test.replace("\r\n", "\n").encode("utf-8"),
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    stdout = res.stdout.decode("utf-8", errors="replace")
+    stderr = res.stderr.decode("utf-8", errors="replace")
+    assert res.returncode == 0, stdout + "\nSTDERR:\n" + stderr
+    for marker in (
+        "PASS_1_REJECTED_GUARD_PYTHON",
+        "PASS_2A_REJECTED_GUARD_PARENT",
+        "PASS_2B_REJECTED_GROUP_WRITABLE_PARENT",
+        "PASS_2C_REJECTED_SYMLINK_PARENT",
+        "PASS_2D_ROOT_BACKUP_ISOLATED",
+        "PASS_3_NO_ROOT_EXECUTION_OF_GUARD_VENV",
+        "PASS_4A_REAL_PROC_OVERRIDE_CAUGHT_NO_SECRET_LEAK",
+        "PASS_4B_REAL_PROC_VERIFIED_OK",
+        "PASS_5_LINUX_ROLLBACK_PRIVILEGE_BOUNDARY_OK",
+    ):
+        assert marker in stdout, f"Missing {marker}\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}"
+
+
+def test_linux_wsl_p1_symlink_attacks_and_p2_no_secret_in_systemctl_args():
+    """Real Linux root-versus-unprivileged-user regression tests for P1 & P2:
+    - Destination file symlink (deploy, rollback, .env update)
+    - Parent directory symlink (staging, backup, deploy, rollback)
+    - Dangling destination symlink (deploy, rollback)
+    - Root-owned external sentinel unchanged in content, ownership (root:root), and permissions (0600)
+    - Root-only backup confidentiality preserved (daemon cannot read root backup .env)
+    - P2: systemctl show receives NO -p Environment / -p EnvironmentFiles args and never exposes secrets
+    - Normal end-to-end --ai-only --set-model deploy + rollback succeeds under real Linux root vs daemon.
+    """
+    wsl = shutil.which("wsl.exe")
+    if not wsl:
+        pytest.skip("WSL not available on this host")
+    probe = subprocess.run(
+        [wsl, "-d", "Ubuntu", "-u", "root", "--", "/usr/bin/python3", "-c", "import os; print(os.geteuid())"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if probe.returncode != 0 or probe.stdout.strip() != "0":
+        pytest.skip("Ubuntu WSL root environment not available")
+
+    script_wsl = "/mnt/" + DEPLOY_SCRIPT.drive[0].lower() + DEPLOY_SCRIPT.as_posix()[2:]
+    repo_wsl = "/mnt/" + ROOT.drive[0].lower() + ROOT.as_posix()[2:]
+    linux_test = f"""set -euo pipefail
+WORK="$(mktemp -d /run/lg-p1-test-XXXXXX)"
+BG_PID=""
+cleanup() {{
+  if [[ -n "${{BG_PID}}" ]]; then kill "${{BG_PID}}" 2>/dev/null || true; wait "${{BG_PID}}" 2>/dev/null || true; fi
+  rm -rf "${{WORK}}"
+}}
+trap cleanup EXIT
+chmod 0755 "${{WORK}}"
+
+# Root-owned external sentinels (MUST remain unchanged in content, ownership, and permissions)
+EXT_ROOT="${{WORK}}/root-external"
+EXT_DIR="${{WORK}}/root-external-dir"
+install -d -o root -g root -m 0700 "${{EXT_ROOT}}" "${{EXT_DIR}}"
+SENTINEL="${{EXT_ROOT}}/sentinel.txt"
+EXT_DIR_SENTINEL="${{EXT_DIR}}/openai_provider.py"
+DANGLING_TARGET="${{EXT_ROOT}}/dangling-must-not-exist"
+printf 'ROOT_SENTINEL_UNCHANGED_CONTENT\\n' > "${{SENTINEL}}"
+printf 'ROOT_DIR_SENTINEL_UNCHANGED\\n' > "${{EXT_DIR_SENTINEL}}"
+chown root:root "${{SENTINEL}}" "${{EXT_DIR_SENTINEL}}"
+chmod 0600 "${{SENTINEL}}" "${{EXT_DIR_SENTINEL}}"
+SENTINEL_SHA="$(sha256sum "${{SENTINEL}}" | awk '{{print $1}}')"
+EXT_DIR_SHA="$(sha256sum "${{EXT_DIR_SENTINEL}}" | awk '{{print $1}}')"
+
+assert_sentinels_untouched() {{
+  [[ "$(sha256sum "${{SENTINEL}}" | awk '{{print $1}}')" == "${{SENTINEL_SHA}}" ]]
+  [[ "$(stat -c '%U:%G:%a' "${{SENTINEL}}")" == "root:root:600" ]]
+  [[ "$(sha256sum "${{EXT_DIR_SENTINEL}}" | awk '{{print $1}}')" == "${{EXT_DIR_SHA}}" ]]
+  [[ "$(stat -c '%U:%G:%a' "${{EXT_DIR_SENTINEL}}")" == "root:root:600" ]]
+  [[ ! -e "${{DANGLING_TARGET}}" && ! -L "${{DANGLING_TARGET}}" ]]
+}}
+
+# Helper to build a realistic daemon-owned APP_DIR matching live Hetzner layout
+make_app_dir() {{
+  local target="$1"
+  mkdir -p "${{target}}/venv/bin" "${{target}}/ai"
+  for peer in account_store.py sync_http.py sync_store.py listening.py listening_content.py reading_schema.py text_utils.py vocab_identity.py vocabulary_model.py; do
+    cp "{repo_wsl}/app/${{peer}}" "${{target}}/${{peer}}"
+  done
+  cat > "${{target}}/account_server.py" <<'EOF'
+def _grade(p): return p
+EOF
+  cat > "${{target}}/ai_teacher.py" <<'EOF'
+pass
+EOF
+  cat > "${{target}}/config.py" <<'EOF'
+import os
+from dotenv import load_dotenv
+load_dotenv()
+OPENAI_MODEL = "gpt-4o-mini"
+def reload():
+    global OPENAI_MODEL
+    load_dotenv()
+    OPENAI_MODEL = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip()
+reload()
+EOF
+  cp "{repo_wsl}/app/languages.py" "${{target}}/languages.py"
+  cp "{repo_wsl}/app/ai/__init__.py" "${{target}}/ai/__init__.py"
+  cp "{repo_wsl}/app/ai/base.py" "${{target}}/ai/base.py"
+  cp "{repo_wsl}/app/ai/service.py" "${{target}}/ai/service.py"
+  cat > "${{target}}/ai/openai_provider.py" <<'EOF'
+import config
+class OpenAIProvider:
+    def _model_name(self):
+        return config.OPENAI_MODEL or "gpt-4o-mini"
+EOF
+  cat > "${{target}}/dotenv.py" <<'EOF'
+import os
+def dotenv_values(path=".env"):
+    out = {{}}
+    if not os.path.isfile(path):
+        return out
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        out[k.removeprefix("export ").strip()] = v.strip()
+    return out
+def load_dotenv(path=".env", override=False):
+    for k, v in dotenv_values(path).items():
+        if override or k not in os.environ:
+            os.environ[k] = v
+    return True
+EOF
+  cat > "${{target}}/.env" <<'EOF'
+OPENAI_API_KEY=sk-p1-p2-linux-secret-never-leak-77777
+OPENAI_MODEL=gpt-4o-mini
+EOF
+  # Trojanized daemon-owned venv python: fails loudly if EVER executed as root
+  cat > "${{target}}/venv/bin/python" <<'EOF'
+#!/bin/bash
+if [[ "$(id -u)" -eq 0 ]]; then
+  echo "ROOT_EXECUTION_COMPROMISED" >&2
+  exit 99
+fi
+exec /usr/bin/python3 "$@"
+EOF
+  chmod 0755 "${{target}}/venv/bin/python"
+  chown -R daemon:daemon "${{target}}"
+  chmod 0600 "${{target}}/.env"
+}}
+
+# Stub systemctl (recording args to verify P2!) and curl
+STUB_BIN="${{WORK}}/sbin"
+SYSCTL_LOG="${{WORK}}/systemctl_args.log"
+mkdir -p "${{STUB_BIN}}"
+cat > "${{STUB_BIN}}/systemctl" <<EOF
+#!/bin/bash
+echo "\\$*" >> "${{SYSCTL_LOG}}"
+if [[ "\\$1" == "show" ]]; then
+  if [[ "\\$*" == *"Environment"* ]]; then
+    echo "P2_VIOLATION_ENVIRONMENT_REQUESTED" >&2
+    exit 98
+  fi
+  echo "ActiveState=active"
+  echo "SubState=running"
+  echo "MainPID=\\${{STUB_MAIN_PID}}"
+  echo "WorkingDirectory=\\${{STUB_WD}}"
+  exit 0
+fi
+exit 0
+EOF
+cat > "${{STUB_BIN}}/curl" <<'EOF'
+#!/bin/bash
+if [[ "$*" == *"-w"* ]]; then
+  printf '401'
+fi
+exit 0
+EOF
+chmod 0755 "${{STUB_BIN}}/systemctl" "${{STUB_BIN}}/curl"
+export PATH="${{STUB_BIN}}:$PATH"
+
+source "{script_wsl}"
+SRC="{repo_wsl}"
+TEST_MODE=0
+APP_USER="daemon"
+SYSTEM_PY_BIN="/usr/bin/python3"
+BACKUP_ROOT="${{WORK}}/admin-backups/updates"
+LEGACY_GUARD_BACKUP_DIR="${{WORK}}/legacy-guard-backups"
+
+# === P1-A: Destination file symlink during deployment ===
+APP_A="${{WORK}}/app_a"
+make_app_dir "${{APP_A}}"
+su -s /bin/bash daemon -c "rm -f '${{APP_A}}/config.py' && ln -s '${{SENTINEL}}' '${{APP_A}}/config.py'"
+APP_DIR="${{APP_A}}"
+PY_BIN="${{APP_A}}/venv/bin/python"
+if safe_app_fs write-file "{repo_wsl}/app/config.py" "${{APP_A}}" "config.py" "0644" 2>/dev/null; then
+  echo "FAIL: write-file allowed destination file symlink" >&2; exit 1
+fi
+if safe_app_fs backup-file "${{APP_A}}" "config.py" "${{WORK}}/tmp_bak_a" "0644" 2>/dev/null; then
+  echo "FAIL: backup-file followed destination file symlink" >&2; exit 1
+fi
+assert_sentinels_untouched
+echo "PASS_P1A_DEST_FILE_SYMLINK_DEPLOY"
+
+# === P1-B: Parent directory symlink during staging, backup, and deployment ===
+APP_B="${{WORK}}/app_b"
+make_app_dir "${{APP_B}}"
+su -s /bin/bash daemon -c "rm -rf '${{APP_B}}/ai' && ln -s '${{EXT_DIR}}' '${{APP_B}}/ai'"
+APP_DIR="${{APP_B}}"
+PY_BIN="${{APP_B}}/venv/bin/python"
+STAGE_B="$(mktemp -d)"
+if safe_app_fs stage-py "${{APP_B}}" "${{STAGE_B}}" 2>/dev/null; then
+  echo "FAIL: stage-py allowed parent dir symlink" >&2; exit 1
+fi
+rm -rf "${{STAGE_B}}"
+if safe_app_fs backup-file "${{APP_B}}" "ai/openai_provider.py" "${{WORK}}/tmp_bak_b" "0644" 2>/dev/null; then
+  echo "FAIL: backup-file followed parent dir symlink" >&2; exit 1
+fi
+if safe_app_fs write-file "{repo_wsl}/app/ai/openai_provider.py" "${{APP_B}}" "ai/openai_provider.py" "0644" 2>/dev/null; then
+  echo "FAIL: write-file followed parent dir symlink" >&2; exit 1
+fi
+assert_sentinels_untouched
+echo "PASS_P1B_PARENT_DIR_SYMLINK_DEPLOY"
+
+# === P1-C: Dangling destination symlink during deployment ===
+APP_C="${{WORK}}/app_c"
+make_app_dir "${{APP_C}}"
+su -s /bin/bash daemon -c "ln -s '${{DANGLING_TARGET}}' '${{APP_C}}/app_environment.py'"
+APP_DIR="${{APP_C}}"
+PY_BIN="${{APP_C}}/venv/bin/python"
+if safe_app_fs write-file "{repo_wsl}/app/app_environment.py" "${{APP_C}}" "app_environment.py" "0644" 2>/dev/null; then
+  echo "FAIL: write-file allowed dangling destination symlink" >&2; exit 1
+fi
+assert_sentinels_untouched
+echo "PASS_P1C_DANGLING_SYMLINK_DEPLOY"
+
+# === P1-D: .env destination symlink during validate_env_model_file & update_env_model ===
+APP_D="${{WORK}}/app_d"
+make_app_dir "${{APP_D}}"
+su -s /bin/bash daemon -c "rm -f '${{APP_D}}/.env' && ln -s '${{SENTINEL}}' '${{APP_D}}/.env'"
+APP_DIR="${{APP_D}}"
+PY_BIN="${{APP_D}}/venv/bin/python"
+if validate_env_model_file "${{APP_D}}" 2>/dev/null; then
+  echo "FAIL: validate_env_model_file accepted symlink .env" >&2; exit 1
+fi
+if update_env_model "${{APP_D}}" "gpt-6-luna" 2>/dev/null; then
+  echo "FAIL: update_env_model followed symlink .env" >&2; exit 1
+fi
+assert_sentinels_untouched
+echo "PASS_P1D_ENV_SYMLINK_REJECTED"
+
+# === P1-E + P2: Normal end-to-end --ai-only --set-model deploy + symlink rollback attacks + clean rollback ===
+APP_OK="${{WORK}}/app_ok"
+make_app_dir "${{APP_OK}}"
+env -i PATH=/usr/bin:/bin OPENAI_API_KEY=sk-p1-p2-linux-secret-never-leak-77777 \
+  /usr/bin/python3 -c "import time; time.sleep(60)" account_server.py serve &
+BG_PID="$!"
+sleep 0.2
+
+APP_DIR="${{APP_OK}}"
+PY_BIN="${{APP_OK}}/venv/bin/python"
+CADDYFILE_PATH="${{WORK}}/Caddyfile_unused"
+printf 'WEBSITE_ROUTING_BYTE_FOR_BYTE\\n' > "${{CADDYFILE_PATH}}"
+CADDY_SHA="$(sha256sum "${{CADDYFILE_PATH}}" | awk '{{print $1}}')"
+
+DEPLOY_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" main --ai-only --set-model gpt-6-luna 2>&1)" || {{ echo "DEPLOY_FAILED_OUT:"; echo "${{DEPLOY_OUT}}"; exit 1; }}
+echo "${{DEPLOY_OUT}}" | grep -q "POST_DEPLOY_OK: mode=ai-only skip_caddy=1"
+echo "${{DEPLOY_OUT}}" | grep -q "EFFECTIVE_MODEL_OK model=gpt-6-luna reasoning_effort=none"
+! echo "${{DEPLOY_OUT}}" | grep -q "sk-p1-p2-linux-secret-never-leak-77777"
+[[ "$(sha256sum "${{CADDYFILE_PATH}}" | awk '{{print $1}}')" == "${{CADDY_SHA}}" ]]
+[[ "$(stat -c '%U:%G:%a' "${{APP_OK}}/ai/openai_provider.py")" == "daemon:daemon:644" ]]
+[[ "$(stat -c '%U:%G:%a' "${{APP_OK}}/.env")" == "daemon:daemon:600" ]]
+! grep -q "Environment" "${{SYSCTL_LOG}}"
+
+BDIR="$(find "${{BACKUP_ROOT}}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+[[ -d "${{BDIR}}" ]]
+[[ "$(stat -c '%U:%G:%a' "${{BDIR}}")" == "root:root:700" ]]
+[[ "$(stat -c '%U:%G:%a' "${{BDIR}}/.env")" == "root:root:600" ]]
+if su -s /bin/bash daemon -c "cat '${{BDIR}}/.env'" >/dev/null 2>&1; then
+  echo "FAIL: daemon read root backup .env" >&2; exit 1
+fi
+echo "PASS_P1E_NORMAL_LINUX_DEPLOY_AND_P2_OK"
+
+# Rollback attack 1: destination file symlink on config.py -> sentinel
+su -s /bin/bash daemon -c "rm -f '${{APP_OK}}/config.py' && ln -s '${{SENTINEL}}' '${{APP_OK}}/config.py'"
+if STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR}}" >/dev/null 2>&1; then
+  echo "FAIL: rollback allowed destination file symlink" >&2; exit 1
+fi
+assert_sentinels_untouched
+
+# Rollback attack 2: dangling symlink on ADDED app_environment.py -> DANGLING_TARGET
+su -s /bin/bash daemon -c "rm -f '${{APP_OK}}/config.py' && touch '${{APP_OK}}/config.py' && rm -f '${{APP_OK}}/app_environment.py' && ln -s '${{DANGLING_TARGET}}' '${{APP_OK}}/app_environment.py'"
+if STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR}}" >/dev/null 2>&1; then
+  echo "FAIL: rollback allowed dangling ADDED symlink" >&2; exit 1
+fi
+assert_sentinels_untouched
+
+# Rollback attack 3: parent dir symlink on ai -> EXT_DIR
+su -s /bin/bash daemon -c "rm -f '${{APP_OK}}/app_environment.py' && rm -rf '${{APP_OK}}/ai' && ln -s '${{EXT_DIR}}' '${{APP_OK}}/ai'"
+if STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR}}" >/dev/null 2>&1; then
+  echo "FAIL: rollback allowed parent dir symlink" >&2; exit 1
+fi
+assert_sentinels_untouched
+echo "PASS_P1F_ROLLBACK_SYMLINK_ATTACKS_BLOCKED"
+
+# Clean normal rollback succeeds after restoring normal directory structure
+su -s /bin/bash daemon -c "rm -f '${{APP_OK}}/ai' && mkdir -p '${{APP_OK}}/ai'"
+RB_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR}}" 2>&1)"
+echo "${{RB_OUT}}" | grep -q "ROLLBACK_COMPLETE"
+echo "${{RB_OUT}}" | grep -q "EFFECTIVE_MODEL_OK model=gpt-4o-mini"
+! echo "${{RB_OUT}}" | grep -q "sk-p1-p2-linux-secret-never-leak-77777"
+[[ "$(stat -c '%U:%G:%a' "${{APP_OK}}/.env")" == "daemon:daemon:600" ]]
+[[ "$(stat -c '%U:%G:%a' "${{APP_OK}}/ai/openai_provider.py")" == "daemon:daemon:644" ]]
+[[ ! -e "${{APP_OK}}/app_environment.py" ]]
+assert_sentinels_untouched
+echo "PASS_P1G_NORMAL_LINUX_ROLLBACK_OK"
+"""
+    res = subprocess.run(
+        [wsl, "-d", "Ubuntu", "-u", "root", "--", "bash", "-s"],
+        input=linux_test.replace("\r\n", "\n").encode("utf-8"),
+        capture_output=True,
+        timeout=90,
+        check=False,
+    )
+    stdout = res.stdout.decode("utf-8", errors="replace")
+    stderr = res.stderr.decode("utf-8", errors="replace")
+    assert res.returncode == 0, stdout + "\nSTDERR:\n" + stderr
+    for marker in (
+        "PASS_P1A_DEST_FILE_SYMLINK_DEPLOY",
+        "PASS_P1B_PARENT_DIR_SYMLINK_DEPLOY",
+        "PASS_P1C_DANGLING_SYMLINK_DEPLOY",
+        "PASS_P1D_ENV_SYMLINK_REJECTED",
+        "PASS_P1E_NORMAL_LINUX_DEPLOY_AND_P2_OK",
+        "PASS_P1F_ROLLBACK_SYMLINK_ATTACKS_BLOCKED",
+        "PASS_P1G_NORMAL_LINUX_ROLLBACK_OK",
+    ):
+        assert marker in stdout, f"Missing {marker}\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}"
+
+
+
+

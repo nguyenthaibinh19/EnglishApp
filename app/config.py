@@ -445,8 +445,10 @@ OPENAI_TIMEOUT = _env_float("OPENAI_TIMEOUT", 90.0)
 LOCK_SCREEN = _env_bool("LOCK_SCREEN", True)
 
 # Điền ở cuối file, sau khi reload() đọc .env hoặc settings.json.
+DEFAULT_OPENAI_MODEL = "gpt-6-luna"
 OPENAI_API_KEY = ""
-OPENAI_MODEL = "gpt-4o-mini"
+OPENAI_MODEL = DEFAULT_OPENAI_MODEL
+OPENAI_REASONING_EFFORT = ""
 OPENAI_BASE_URL = None
 ACCOUNT_SERVER_URL = "http://127.0.0.1:8765"
 ACCOUNT_TOKEN = ""
@@ -855,7 +857,7 @@ def reload():
     Mật khẩu thoát khẩn cấp luôn là mật khẩu của dev: trong .env khi sửa code,
     hoặc đóng sẵn trong .exe. Người dùng không được chọn mật khẩu này.
     """
-    global OPENAI_API_KEY, OPENAI_MODEL, OPENAI_BASE_URL
+    global OPENAI_API_KEY, OPENAI_MODEL, OPENAI_REASONING_EFFORT, OPENAI_BASE_URL
     global ACCOUNT_SERVER_URL, ACCOUNT_TOKEN, APP_VERSION, SETTINGS_FILE
     global _DATA_ROOT_ERROR, _LAST_AUTH_IDENTITY
 
@@ -995,8 +997,13 @@ def reload():
             or ""
         ).strip()
     OPENAI_MODEL = str(
-        settings.get("openai_model") or os.getenv("OPENAI_MODEL") or "gpt-4o-mini"
+        settings.get("openai_model") or os.getenv("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
     ).strip()
+    OPENAI_REASONING_EFFORT = str(
+        settings.get("openai_reasoning_effort")
+        or os.getenv("OPENAI_REASONING_EFFORT")
+        or ""
+    ).strip().lower()
     base_url = str(settings.get("openai_base_url") or os.getenv("OPENAI_BASE_URL") or "").strip()
     OPENAI_BASE_URL = base_url or None
     ACCOUNT_SERVER_URL = (

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
+import threading
+import time
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 import config
 from ai.base import (
@@ -192,6 +196,90 @@ CHỈ trả về một JSON object duy nhất với đúng 4 trường:
 """
 
 
+DEFAULT_OPENAI_MODEL = getattr(config, "DEFAULT_OPENAI_MODEL", "gpt-6-luna")
+_VALID_REASONING_EFFORTS = frozenset(
+    {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+)
+_REASONING_MODEL_PREFIXES = ("gpt-6", "gpt-5", "o1", "o3", "o4")
+_ACTIVE_REASONING_MIN_COMPLETION_TOKENS = 512
+
+# Task-specific completion token bounds (measured at reasoning_effort="none" on gpt-6-luna:
+# grade ~95t, reading ~1536t for A2 / headroom up to 4096t for longer B2/C1 passages,
+# listening ~68t, enrich ~114t, lemmatize ~35-41t).
+GRADE_MAX_COMPLETION_TOKENS = 700
+READING_MAX_COMPLETION_TOKENS = 4096
+LISTENING_MAX_COMPLETION_TOKENS = 600
+ENRICH_MAX_COMPLETION_TOKENS = 512
+LEMMATIZE_MAX_COMPLETION_TOKENS = 160
+
+
+def _normalized_model_id(model_name: str) -> str:
+    raw = str(model_name or "").strip().lower()
+    if "/" in raw:
+        raw = raw.rsplit("/", 1)[-1].strip()
+    return raw
+
+
+def is_reasoning_model(model_name: str) -> bool:
+    """Return True for OpenAI reasoning-capable model families (GPT-6, GPT-5, o-series)."""
+    norm = _normalized_model_id(model_name)
+    return any(norm.startswith(prefix) for prefix in _REASONING_MODEL_PREFIXES)
+
+
+def is_gpt6_luna_model(model_name: str) -> bool:
+    norm = _normalized_model_id(model_name)
+    return norm == "gpt-6-luna" or norm.startswith("gpt-6-luna-")
+
+
+def _is_official_openai_base_url(base_url: Optional[str]) -> bool:
+    raw = str(base_url or "").strip()
+    if not raw:
+        return True
+    try:
+        host = (urlparse(raw).hostname or "").strip().lower()
+    except ValueError:
+        return False
+    return host == "api.openai.com" or host.endswith(".openai.com")
+
+
+def _extract_message_text(message: Any) -> str:
+    content = getattr(message, "content", None)
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict):
+                text = item.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+            else:
+                text = getattr(item, "text", None)
+                if isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts).strip()
+    return ""
+
+
+def _extract_usage_metrics(response: Any) -> dict[str, int]:
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return {}
+    out: dict[str, int] = {}
+    for field in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        val = getattr(usage, field, None)
+        if isinstance(val, int):
+            out[field] = val
+    details = getattr(usage, "completion_tokens_details", None)
+    if details is not None:
+        r_tokens = getattr(details, "reasoning_tokens", None)
+        if isinstance(r_tokens, int):
+            out["reasoning_tokens"] = r_tokens
+    return out
+
+
 class OpenAIProvider(AIProvider):
     """Gọi OpenAI chat completions với JSON response format."""
 
@@ -201,12 +289,25 @@ class OpenAIProvider(AIProvider):
         model: Optional[str] = None,
         base_url: Optional[str] = None,
         timeout: Optional[float] = None,
+        reasoning_effort: Optional[str] = None,
     ):
         self._api_key = api_key
         self._model = model
         self._base_url = base_url
         self._timeout = timeout
+        self._reasoning_effort = reasoning_effort
         self._client = None
+        self._task_local = threading.local()
+        self.last_call_metrics: Optional[dict[str, Any]] = None
+
+    @contextmanager
+    def _task_token_limit(self, limit: int):
+        prev = getattr(self._task_local, "max_completion_tokens", None)
+        self._task_local.max_completion_tokens = int(limit)
+        try:
+            yield
+        finally:
+            self._task_local.max_completion_tokens = prev
 
     def _resolve_key(self) -> str:
         key = self._api_key if self._api_key is not None else config.OPENAI_API_KEY
@@ -216,6 +317,11 @@ class OpenAIProvider(AIProvider):
                 "khi chạy source thì điền OPENAI_API_KEY trong file .env."
             )
         return key
+
+    def _effective_base_url(self) -> Optional[str]:
+        base = self._base_url if self._base_url is not None else config.OPENAI_BASE_URL
+        cleaned = str(base or "").strip()
+        return cleaned or None
 
     def _get_client(self):
         if self._client is not None:
@@ -231,46 +337,159 @@ class OpenAIProvider(AIProvider):
             "api_key": self._resolve_key(),
             "timeout": self._timeout if self._timeout is not None else config.OPENAI_TIMEOUT,
         }
-        base = self._base_url if self._base_url is not None else config.OPENAI_BASE_URL
+        base = self._effective_base_url()
         if base:
             kwargs["base_url"] = base
         self._client = OpenAI(**kwargs)
         return self._client
 
     def _model_name(self) -> str:
-        return self._model or config.OPENAI_MODEL or "gpt-4o-mini"
+        return (self._model or config.OPENAI_MODEL or DEFAULT_OPENAI_MODEL).strip()
 
-    def _chat_json(
+    def _resolve_reasoning_effort(self, model_name: str) -> Optional[str]:
+        if not is_reasoning_model(model_name):
+            return None
+        raw = (
+            self._reasoning_effort
+            if self._reasoning_effort is not None
+            else getattr(config, "OPENAI_REASONING_EFFORT", "")
+        )
+        candidate = str(raw or "").strip().lower()
+        if candidate:
+            if candidate not in _VALID_REASONING_EFFORTS:
+                raise AIError(f"Cấu hình OPENAI_REASONING_EFFORT không hợp lệ: {candidate}")
+            return candidate
+        if is_gpt6_luna_model(model_name):
+            return "none"
+        return None
+
+    def _build_chat_kwargs(
         self,
         system_prompt: str,
         user_prompt: str,
-        temperature: float = 0.4,
+        *,
+        temperature: Optional[float] = 0.4,
         max_tokens: Optional[int] = None,
-    ) -> dict:
-        client = self._get_client()
+        max_completion_tokens: Optional[int] = None,
+    ) -> dict[str, Any]:
+        model_name = self._model_name()
+        reasoning = is_reasoning_model(model_name)
+        effort = self._resolve_reasoning_effort(model_name)
+
         create_kwargs: dict[str, Any] = {
-            "model": self._model_name(),
-            "temperature": temperature,
+            "model": model_name,
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
         }
-        if max_tokens is not None:
-            create_kwargs["max_tokens"] = int(max_tokens)
+
+        if reasoning:
+            # Do not send temperature or sampling parameters to reasoning-capable
+            # models (GPT-6 / GPT-5 / o-series) to avoid unsupported-parameter errors.
+            if effort is not None:
+                create_kwargs["reasoning_effort"] = effort
+        elif temperature is not None:
+            create_kwargs["temperature"] = float(temperature)
+
+        raw_limit = (
+            max_completion_tokens
+            if max_completion_tokens is not None
+            else (
+                max_tokens
+                if max_tokens is not None
+                else getattr(self._task_local, "max_completion_tokens", None)
+            )
+        )
+        if raw_limit is not None:
+            limit = int(raw_limit)
+            if limit < 1:
+                raise AIError("Giới hạn token đầu ra phải là số nguyên dương.")
+            if reasoning and effort not in (None, "none"):
+                limit = max(limit, _ACTIVE_REASONING_MIN_COMPLETION_TOKENS)
+            if reasoning or _is_official_openai_base_url(self._effective_base_url()):
+                create_kwargs["max_completion_tokens"] = limit
+            else:
+                create_kwargs["max_tokens"] = limit
+
+        return create_kwargs
+
+    def _chat_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: Optional[float] = 0.4,
+        max_tokens: Optional[int] = None,
+        max_completion_tokens: Optional[int] = None,
+    ) -> dict:
+        client = self._get_client()
+        create_kwargs = self._build_chat_kwargs(
+            system_prompt,
+            user_prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            max_completion_tokens=max_completion_tokens,
+        )
+        t0 = time.perf_counter()
         try:
             response = client.chat.completions.create(**create_kwargs)
         except AIError:
             raise
         except Exception as error:
             raise AIError(f"Không gọi được OpenAI: {error}") from error
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
-        content = (response.choices[0].message.content or "").strip()
+        choices = getattr(response, "choices", None) or []
+        if not choices:
+            self.last_call_metrics = {
+                "requested_model": create_kwargs["model"],
+                "response_model": str(getattr(response, "model", "") or ""),
+                "reasoning_effort": create_kwargs.get("reasoning_effort"),
+                "finish_reason": "",
+                "latency_ms": latency_ms,
+                **_extract_usage_metrics(response),
+            }
+            raise AIError("AI không trả về phản hồi hợp lệ.")
+
+        choice = choices[0]
+        finish_reason = str(getattr(choice, "finish_reason", "") or "").strip().lower()
+        message = getattr(choice, "message", None)
+        refusal = str(getattr(message, "refusal", "") or "").strip() if message is not None else ""
+        content = _extract_message_text(message) if message is not None else ""
+
+        self.last_call_metrics = {
+            "requested_model": create_kwargs["model"],
+            "response_model": str(getattr(response, "model", "") or ""),
+            "reasoning_effort": create_kwargs.get("reasoning_effort"),
+            "finish_reason": finish_reason,
+            "latency_ms": latency_ms,
+            **_extract_usage_metrics(response),
+        }
+
+        # Fail closed unconditionally on refusal or content filtering, even if
+        # parseable JSON text is also present in message.content.
+        if refusal:
+            raise AIError("AI từ chối tạo phản hồi cho yêu cầu này.")
+        if finish_reason == "content_filter":
+            raise AIError("Phản hồi của AI bị bộ lọc nội dung chặn.")
+        if finish_reason == "length" and not content:
+            raise AIError("AI chạm giới hạn token trước khi tạo nội dung JSON.")
+        if not content:
+            raise AIError("AI trả về phản hồi rỗng.")
+
         try:
-            return json.loads(content)
+            parsed = json.loads(content)
         except json.JSONDecodeError as error:
+            if finish_reason == "length":
+                raise AIError("Phản hồi JSON của AI bị cắt ngắn do chạm giới hạn token.") from error
             raise AIError(f"AI trả về dữ liệu không phải JSON hợp lệ: {error}") from error
+
+        if finish_reason == "length":
+            raise AIError("Phản hồi JSON của AI bị cắt ngắn do chạm giới hạn token.")
+        if not isinstance(parsed, dict):
+            raise AIError("AI trả về dữ liệu JSON không phải đối tượng hợp lệ.")
+        return parsed
 
     def grade_answer(self, request: GradeRequest) -> GradeResult:
         lang = request.study_language
@@ -285,17 +504,18 @@ class OpenAIProvider(AIProvider):
             f"Nghĩa ({native}): {request.meaning or '(không có)'}\n"
             f"Câu của học viên: {request.user_sentence.strip()}"
         )
-        data = self._chat_json(
-            _SENTENCE_SYSTEM.format(
-                level=level,
-                name_en=lang.name_en,
-                name_vi=lang.name_vi,
-                native=native,
-                articles=", ".join(lang.articles) or "(không có)",
-            ),
-            user_prompt,
-            temperature=0.2,
-        )
+        with self._task_token_limit(GRADE_MAX_COMPLETION_TOKENS):
+            data = self._chat_json(
+                _SENTENCE_SYSTEM.format(
+                    level=level,
+                    name_en=lang.name_en,
+                    name_vi=lang.name_vi,
+                    native=native,
+                    articles=", ".join(lang.articles) or "(không có)",
+                ),
+                user_prompt,
+                temperature=0.2,
+            )
         return GradeResult(
             is_correct_usage=bool(data.get("is_correct_usage")),
             score=float(data.get("score") or 0.0),
@@ -334,9 +554,10 @@ class OpenAIProvider(AIProvider):
         last_error = None
         for attempt in range(2):
             try:
-                data = self._chat_json(
-                    system_prompt, user_prompt, temperature=0.7 if attempt else 0.5
-                )
+                with self._task_token_limit(READING_MAX_COMPLETION_TOKENS):
+                    data = self._chat_json(
+                        system_prompt, user_prompt, temperature=0.7 if attempt else 0.5
+                    )
                 test = normalize_test(data)
                 test["source"] = "ai"
                 test["target_words"] = [strip_tags(entry_word(entry)) for entry in words]
@@ -386,11 +607,12 @@ class OpenAIProvider(AIProvider):
         last_error = None
         for attempt in range(2):
             try:
-                data = self._chat_json(
-                    system_prompt,
-                    user_prompt,
-                    temperature=0.35 if attempt else 0.25,
-                )
+                with self._task_token_limit(LISTENING_MAX_COMPLETION_TOKENS):
+                    data = self._chat_json(
+                        system_prompt,
+                        user_prompt,
+                        temperature=0.35 if attempt else 0.25,
+                    )
                 return normalize_listening_item(data)
             except (AIError, ListeningContentError, ValueError, TypeError) as error:
                 last_error = error
@@ -416,14 +638,15 @@ class OpenAIProvider(AIProvider):
             f"meaning={meaning}\n"
             f"part_of_speech={pos_hint or '(unknown)'}\n"
         )
-        data = self._chat_json(
-            _ENRICHMENT_SYSTEM.format(
-                name_en=lang.name_en,
-                native=native,
-            ),
-            user_prompt,
-            temperature=0.2,
-        )
+        with self._task_token_limit(ENRICH_MAX_COMPLETION_TOKENS):
+            data = self._chat_json(
+                _ENRICHMENT_SYSTEM.format(
+                    name_en=lang.name_en,
+                    native=native,
+                ),
+                user_prompt,
+                temperature=0.2,
+            )
         return sanitize_enrichment_ai_payload(data)
 
     def lemmatize_word(self, request: LemmatizeWordRequest) -> LemmatizeWordResult:
@@ -455,6 +678,6 @@ class OpenAIProvider(AIProvider):
             ),
             user_prompt,
             temperature=0.1,
-            max_tokens=160,
+            max_tokens=LEMMATIZE_MAX_COMPLETION_TOKENS,
         )
         return sanitize_lemmatize_ai_payload(data)
