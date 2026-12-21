@@ -289,8 +289,7 @@ def test_f1_login_race_during_password_change_reset_and_deactivation(tmp_path, m
     # 1. Seed a verified scrypt user + a legacy PBKDF2 user
     _create_legacy_v1_accounts_db(Path(folder) / account_store.DB_FILE)
     tx = account_store.start_registration(
-        "race-user@example.com", "OldPassword12345", folder=folder
-    )
+        "race-user@example.com", "OldPassword12345", folder=folder, age_confirmed_18_plus=True)
     _, scrypt_user = account_store.verify_registration(
         "race-user@example.com", tx["tx_id"], tx["code"], folder=folder
     )
@@ -416,7 +415,7 @@ def test_desktop_v161_session_probe_consumes_zero_ai_quota_and_respects_revocati
 
     st, reg = _post(
         f"{base}/api/register",
-        {"email": "probe-user@example.com", "password": "ValidPassword123"},
+        {"email": "probe-user@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
     )
     assert st == 200
     otp = _extract_otp(mailer.messages[-1])
@@ -477,7 +476,7 @@ def test_f3_public_registration_defaults_disabled_and_blocks_all_creation_paths(
     _create_legacy_v1_accounts_db(accounts_dir / account_store.DB_FILE)
     st, reg_done = _post(
         f"{base}/api/register",
-        {"email": "already-joined@example.com", "password": "ValidPassword123"},
+        {"email": "already-joined@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
     )
     assert st == 200
     st, _ = _post(
@@ -493,7 +492,7 @@ def test_f3_public_registration_defaults_disabled_and_blocks_all_creation_paths(
     # Create a pending registration BEFORE disabling registration
     st, reg_pending = _post(
         f"{base}/api/register",
-        {"email": "pending-before-pause@example.com", "password": "ValidPassword123"},
+        {"email": "pending-before-pause@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
     )
     assert st == 200
     pending_otp = _extract_otp(mailer.messages[-1])
@@ -509,7 +508,7 @@ def test_f3_public_registration_defaults_disabled_and_blocks_all_creation_paths(
         assert (
             _post(
                 f"{base}/api/register",
-                {"email": "newcomer@example.com", "password": "ValidPassword123"},
+                {"email": "newcomer@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
             )[0]
             == 503
         )
@@ -602,7 +601,7 @@ def test_f3_otp_delivery_failure_and_quota_exhaustion_preserve_prior_codes_and_n
     # Register & verify a user first
     st, reg = _post(
         f"{base}/api/register",
-        {"email": "recover-safe@example.com", "password": "ValidPassword123"},
+        {"email": "recover-safe@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.10"},
     )
     assert st == 200
@@ -649,12 +648,12 @@ def test_f3_otp_delivery_failure_and_quota_exhaustion_preserve_prior_codes_and_n
     # Registration delivery failure also returns identical 200 shape for new vs existing email
     st_reg_new, body_reg_new = _post(
         f"{base}/api/register",
-        {"email": "brand-new-outage@example.com", "password": "ValidPassword123"},
+        {"email": "brand-new-outage@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.14"},
     )
     st_reg_dup, body_reg_dup = _post(
         f"{base}/api/register",
-        {"email": "recover-safe@example.com", "password": "ValidPassword123"},
+        {"email": "recover-safe@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.15"},
     )
     assert st_reg_new == st_reg_dup == 200
@@ -725,7 +724,7 @@ def test_f3_otp_delivery_failure_and_quota_exhaustion_preserve_prior_codes_and_n
     #     and exhausted register quota returns uniform 429 for new & existing emails ---
     st, reg_resend = _post(
         f"{base}/api/register",
-        {"email": "resend-preserve@example.com", "password": "ValidPassword123"},
+        {"email": "resend-preserve@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.30"},
     )
     assert st == 200
@@ -734,12 +733,12 @@ def test_f3_otp_delivery_failure_and_quota_exhaustion_preserve_prior_codes_and_n
     # Register quota (cap=1) is now exhausted -> BOTH new and existing emails get uniform 429!
     st_rq1, b_rq1 = _post(
         f"{base}/api/register",
-        {"email": "another-new@example.com", "password": "ValidPassword123"},
+        {"email": "another-new@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.31"},
     )
     st_rq2, b_rq2 = _post(
         f"{base}/api/register",
-        {"email": "recover-safe@example.com", "password": "ValidPassword123"},
+        {"email": "recover-safe@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.32"},
     )
     assert st_rq1 == st_rq2 == 429
@@ -797,7 +796,7 @@ def test_authenticated_password_change_and_data_request_rate_limits(isolated_bet
 
     st, reg = _post(
         f"{base}/api/register",
-        {"email": "ratelimit-auth@example.com", "password": "ValidPassword123"},
+        {"email": "ratelimit-auth@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
     )
     assert st == 200
     st, ver = _post(
@@ -853,14 +852,14 @@ def test_additive_v2_migration_and_scrypt_compatibility_matrix(tmp_path, monkeyp
     legacy_uid, legacy_token = _create_legacy_v1_accounts_db(db_file)
 
     tx = account_store.start_registration(
-        "scrypt-user@example.com", "ScryptPass123", folder=str(folder)
+        "scrypt-user@example.com", "ScryptPass123", folder=str(folder), age_confirmed_18_plus=True
     )
     scrypt_token, scrypt_user = account_store.verify_registration(
         "scrypt-user@example.com", tx["tx_id"], tx["code"], folder=str(folder)
     )
     assert scrypt_user["id"] != legacy_uid
 
-    legacy_store_src = _read_git_blob_or_fallback("origin/main:app/account_store.py")
+    legacy_store_src = _read_git_blob_or_fallback("6a16d6e799932bedb4718c48fdd1553badf151da:app/account_store.py")
     assert legacy_store_src is not None
     legacy_store_path = tmp_path / "legacy_account_store.py"
     legacy_store_path.write_text(legacy_store_src, encoding="utf-8")
@@ -917,8 +916,8 @@ def _build_pre_pr50_vps(root: Path, *, env_model: str = "gpt-6-luna") -> dict[st
     ):
         dst = app_live / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        blob = _read_git_blob_or_fallback(f"origin/main:app/{rel}")
-        assert blob is not None, f"Missing origin/main:app/{rel}"
+        blob = _read_git_blob_or_fallback(f"6a16d6e799932bedb4718c48fdd1553badf151da:app/{rel}")
+        assert blob is not None, f"Missing 6a16d6e799932bedb4718c48fdd1553badf151da:app/{rel}"
         dst.write_text(blob, encoding="utf-8")
 
     for added in ("ai_quota.py", "auth_limits.py", "email_sender.py"):
@@ -1203,8 +1202,8 @@ def test_f2_real_linux_public_beta_deploy_privilege_and_safe_rollback(tmp_path):
         "ai/service.py",
         "ai/openai_provider.py",
     ):
-        blob = _read_git_blob_or_fallback(f"origin/main:app/{rel}")
-        assert blob is not None, f"Missing origin/main:app/{rel}"
+        blob = _read_git_blob_or_fallback(f"6a16d6e799932bedb4718c48fdd1553badf151da:app/{rel}")
+        assert blob is not None, f"Missing 6a16d6e799932bedb4718c48fdd1553badf151da:app/{rel}"
         dst = legacy_stage / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_text(blob, encoding="utf-8", newline="\n")
@@ -1464,7 +1463,7 @@ def test_issue1_resend_responses_consistent_across_all_tx_states_and_cooldown(
     # 1. Create an existing verified account
     st, r0 = _post(
         f"{base}/api/register",
-        {"email": "existing-user@example.com", "password": "ValidPassword123"},
+        {"email": "existing-user@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.60"},
     )
     assert st == 200
@@ -1483,7 +1482,7 @@ def test_issue1_resend_responses_consistent_across_all_tx_states_and_cooldown(
     sent_before_dummy = len(mailer.messages)
     st_dum_reg, reg_dummy = _post(
         f"{base}/api/register",
-        {"email": "existing-user@example.com", "password": "ValidPassword123"},
+        {"email": "existing-user@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.61"},
     )
     assert st_dum_reg == 200
@@ -1491,7 +1490,7 @@ def test_issue1_resend_responses_consistent_across_all_tx_states_and_cooldown(
 
     st_new_reg, reg_new = _post(
         f"{base}/api/register",
-        {"email": "brand-new-resend@example.com", "password": "ValidPassword123"},
+        {"email": "brand-new-resend@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.62"},
     )
     assert st_new_reg == 200
@@ -1501,7 +1500,7 @@ def test_issue1_resend_responses_consistent_across_all_tx_states_and_cooldown(
     # 3. Also create an expired pending transaction
     st_exp_reg, reg_exp = _post(
         f"{base}/api/register",
-        {"email": "expired-tx@example.com", "password": "ValidPassword123"},
+        {"email": "expired-tx@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.63"},
     )
     assert st_exp_reg == 200
@@ -1572,7 +1571,7 @@ def test_issue1_resend_responses_consistent_across_all_tx_states_and_cooldown(
     # 6. After 60s cooldown passes on an active pending tx, resend DOES deliver a fresh OTP
     st_r2, reg2 = _post(
         f"{base}/api/register",
-        {"email": "after-cooldown@example.com", "password": "ValidPassword123"},
+        {"email": "after-cooldown@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.76"},
     )
     assert st_r2 == 200

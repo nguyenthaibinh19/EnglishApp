@@ -114,6 +114,8 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
                 ("sync_enabled", "INTEGER NOT NULL DEFAULT 1"),
                 ("research_opt_in", "INTEGER NOT NULL DEFAULT 0"),
                 ("research_opt_in_updated_at", "TEXT NOT NULL DEFAULT ''"),
+                ("age_confirmed_18_plus", "INTEGER NOT NULL DEFAULT 0"),
+                ("age_confirmed_at", "TEXT NOT NULL DEFAULT ''"),
                 ("updated_at", "TEXT NOT NULL DEFAULT ''"),
             )
             for col_name, col_def in additive_columns:
@@ -134,6 +136,7 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
                     password_hash TEXT NOT NULL,
                     salt TEXT NOT NULL,
                     research_opt_in INTEGER NOT NULL DEFAULT 0,
+                    age_confirmed_18_plus INTEGER NOT NULL DEFAULT 0,
                     code_hash TEXT NOT NULL,
                     code_salt TEXT NOT NULL,
                     expires_at INTEGER NOT NULL,
@@ -144,6 +147,14 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
                     created_at TEXT NOT NULL
                 )"""
             )
+            pending_cols = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(pending_registrations)").fetchall()
+            }
+            if "age_confirmed_18_plus" not in pending_cols:
+                connection.execute(
+                    "ALTER TABLE pending_registrations ADD COLUMN age_confirmed_18_plus INTEGER NOT NULL DEFAULT 0"
+                )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_pending_reg_email "
                 "ON pending_registrations(email, consumed_at)"
@@ -278,6 +289,15 @@ def validate_new_password(password: str) -> None:
         raise ValueError("Password cannot be blank spaces only.")
 
 
+def validate_age_confirmation(age_confirmed_18_plus: Any) -> None:
+    """Fail closed unless caller provides explicit boolean True for 18+ eligibility.
+
+    Does not collect date of birth or identity documents.
+    """
+    if age_confirmed_18_plus is not True:
+        raise ValueError("You must confirm that you are at least 18 years old to register.")
+
+
 def _require_otp_secret() -> bytes:
     secret = (os.getenv("OTP_HMAC_SECRET") or "").strip()
     if len(secret) < 32:
@@ -313,6 +333,8 @@ def _user_dict(row: sqlite3.Row) -> Dict[str, Any]:
         "sync_enabled": bool(row["sync_enabled"]),
         "research_opt_in": bool(row["research_opt_in"]),
         "research_opt_in_updated_at": str(row["research_opt_in_updated_at"] or ""),
+        "age_confirmed_18_plus": bool(row["age_confirmed_18_plus"]),
+        "age_confirmed_at": str(row["age_confirmed_at"] or ""),
         "created_at": str(row["created_at"] or ""),
     }
 
@@ -457,6 +479,7 @@ def _stage_registration_tx(
     email: str,
     password: str,
     *,
+    age_confirmed_18_plus: bool = False,
     research_opt_in: bool = False,
     staged: bool = False,
     folder: Optional[str] = None,
@@ -464,6 +487,7 @@ def _stage_registration_tx(
 ) -> Dict[str, Any]:
     norm_email = normalize_email(email)
     validate_new_password(password)
+    validate_age_confirmation(age_confirmed_18_plus)
     secret = _require_otp_secret()
     ts = int(time.time() if now is None else now)
     now_str = _utc_now_str(ts)
@@ -509,9 +533,9 @@ def _stage_registration_tx(
         connection.execute(
             """INSERT INTO pending_registrations (
                 tx_id, email, password_hash, salt, research_opt_in,
-                code_hash, code_salt, expires_at, attempts, max_attempts,
-                resend_available_at, consumed_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)""",
+                age_confirmed_18_plus, code_hash, code_salt, expires_at,
+                attempts, max_attempts, resend_available_at, consumed_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 0, ?, ?, ?, ?)""",
             (
                 tx_id,
                 norm_email,
@@ -550,12 +574,14 @@ def start_registration(
     email: str,
     password: str,
     *,
+    age_confirmed_18_plus: bool = False,
     research_opt_in: bool = False,
     folder: Optional[str] = None,
     now: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Start an email-verified registration transaction (anti-pre-hijacking).
 
+    Requires explicit ``age_confirmed_18_plus=True`` (fails closed otherwise).
     Does NOT create an account row in ``users`` and does NOT overwrite other
     pending transactions for the same email. If the email collides with an
     existing account email or legacy username, returns ``status='exists'`` with
@@ -564,6 +590,7 @@ def start_registration(
     return _stage_registration_tx(
         email,
         password,
+        age_confirmed_18_plus=age_confirmed_18_plus,
         research_opt_in=research_opt_in,
         staged=False,
         folder=folder,
@@ -575,6 +602,7 @@ def stage_registration(
     email: str,
     password: str,
     *,
+    age_confirmed_18_plus: bool = False,
     research_opt_in: bool = False,
     folder: Optional[str] = None,
     now: Optional[float] = None,
@@ -583,6 +611,7 @@ def stage_registration(
     return _stage_registration_tx(
         email,
         password,
+        age_confirmed_18_plus=age_confirmed_18_plus,
         research_opt_in=research_opt_in,
         staged=True,
         folder=folder,
@@ -831,14 +860,19 @@ def verify_registration(
             connection.commit()
             raise ValueError("Verification could not be completed. Please sign in instead.")
 
+        if int(row["age_confirmed_18_plus"]) != 1:
+            connection.rollback()
+            raise ValueError("You must confirm that you are at least 18 years old to register.")
+
         opt_in = 1 if int(row["research_opt_in"]) else 0
         opt_in_at = now_str if opt_in else ""
         cursor = connection.execute(
             """INSERT INTO users (
                 username, password_hash, salt, active, created_at,
                 email, email_verified, plan_tier, ai_enabled, sync_enabled,
-                research_opt_in, research_opt_in_updated_at, updated_at
-            ) VALUES (?, ?, ?, 1, ?, ?, 1, 'beta_pilot', 1, 1, ?, ?, ?)""",
+                research_opt_in, research_opt_in_updated_at,
+                age_confirmed_18_plus, age_confirmed_at, updated_at
+            ) VALUES (?, ?, ?, 1, ?, ?, 1, 'beta_pilot', 1, 1, ?, ?, 1, ?, ?)""",
             (
                 norm_email,
                 str(row["password_hash"]),
@@ -847,6 +881,7 @@ def verify_registration(
                 norm_email,
                 opt_in,
                 opt_in_at,
+                now_str,
                 now_str,
             ),
         )

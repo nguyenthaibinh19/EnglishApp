@@ -211,7 +211,7 @@ def test_f1_anti_pre_hijacking_activates_only_verified_transaction_and_password(
     # Attacker tries to pre-register victim's email with attacker's password.
     s_att, b_att = _post(
         f"{base}/api/register",
-        {"email": "victim@example.com", "password": "attacker-password-123"},
+        {"email": "victim@example.com", "password": "attacker-password-123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.10"},
     )
     assert s_att == 200
@@ -224,8 +224,7 @@ def test_f1_anti_pre_hijacking_activates_only_verified_transaction_and_password(
         {
             "email": "victim@example.com",
             "password": "victim-secret-passphrase",
-            "research_opt_in": False,
-        },
+            "research_opt_in": False, "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.20"},
     )
     assert s_vic == 200
@@ -302,8 +301,7 @@ def test_f1_otp_attempts_expiry_single_use_and_resend_cooldown(tmp_path, monkeyp
     folder = str(tmp_path / "otp")
     t0 = 1_700_000_000.0
     tx = account_store.start_registration(
-        "learner@example.com", "StrongPassphrase123", folder=folder, now=t0
-    )
+        "learner@example.com", "StrongPassphrase123", folder=folder, now=t0, age_confirmed_18_plus=True)
     assert tx["status"] == "pending"
 
     # Resend before 60s cooldown raises CooldownError.
@@ -338,8 +336,7 @@ def test_f1_otp_attempts_expiry_single_use_and_resend_cooldown(tmp_path, monkeyp
 
     # Bounded attempt limit (max 5 failed attempts locks out even the right code).
     tx2 = account_store.start_registration(
-        "locked@example.com", "StrongPassphrase123", folder=folder, now=t0
-    )
+        "locked@example.com", "StrongPassphrase123", folder=folder, now=t0, age_confirmed_18_plus=True)
     wrong = "000000" if tx2["code"] != "000000" else "999999"
     for _ in range(account_store.OTP_MAX_ATTEMPTS):
         with pytest.raises(ValueError):
@@ -371,19 +368,16 @@ def test_f1_concurrent_verification_race_and_legacy_username_collision(
     # Legacy username colliding with an email address cannot be hijacked via registration.
     account_store.add_user("legacy@example.com", "oldpass", folder=folder)
     res = account_store.start_registration(
-        "legacy@example.com", "NewStrongPass123", folder=folder
-    )
+        "legacy@example.com", "NewStrongPass123", folder=folder, age_confirmed_18_plus=True)
     assert res["status"] == "exists"
     assert res["code"] == ""
 
     # Two concurrent verifications of two valid pending txs for the same new email:
     # exactly ONE must succeed.
     tx1 = account_store.start_registration(
-        "race@example.com", "PasswordOne123", folder=folder
-    )
+        "race@example.com", "PasswordOne123", folder=folder, age_confirmed_18_plus=True)
     tx2 = account_store.start_registration(
-        "race@example.com", "PasswordTwo123", folder=folder
-    )
+        "race@example.com", "PasswordTwo123", folder=folder, age_confirmed_18_plus=True)
     barrier = threading.Barrier(2)
     results = []
     lock = threading.Lock()
@@ -418,7 +412,7 @@ def test_f1_fail_closed_without_otp_secret_or_email_provider(beta_server, monkey
     monkeypatch.delenv("OTP_HMAC_SECRET", raising=False)
     s, _ = _post(
         f"{base}/api/register",
-        {"email": "nosecret@example.com", "password": "ValidPassword123"},
+        {"email": "nosecret@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "203.0.113.5"},
     )
     assert s == 503
@@ -429,7 +423,7 @@ def test_f1_fail_closed_without_otp_secret_or_email_provider(beta_server, monkey
     )
     s2, _ = _post(
         f"{base}/api/register",
-        {"email": "noemail@example.com", "password": "ValidPassword123"},
+        {"email": "noemail@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "203.0.113.6"},
     )
     assert s2 == 503
@@ -442,7 +436,7 @@ def test_f1_logout_password_change_and_password_reset_revokes_sessions(beta_serv
     # Register & verify
     s, b = _post(
         f"{base}/api/register",
-        {"email": "resetme@example.com", "password": "InitialPass1234"},
+        {"email": "resetme@example.com", "password": "InitialPass1234", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.30"},
     )
     assert s == 200
@@ -631,7 +625,7 @@ def test_f2_registration_burst_cannot_starve_password_recovery_email_capacity(
     # First create & verify a user (consumes 1 of 2 register emails).
     s, b = _post(
         f"{base}/api/register",
-        {"email": "user1@example.com", "password": "ValidPassword123"},
+        {"email": "user1@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.1"},
     )
     assert s == 200
@@ -649,7 +643,7 @@ def test_f2_registration_burst_cannot_starve_password_recovery_email_capacity(
     assert (
         _post(
             f"{base}/api/register",
-            {"email": "user2@example.com", "password": "ValidPassword123"},
+            {"email": "user2@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
             headers={"X-Real-IP": "198.51.100.2"},
         )[0]
         == 200
@@ -659,7 +653,7 @@ def test_f2_registration_burst_cannot_starve_password_recovery_email_capacity(
     assert (
         _post(
             f"{base}/api/register",
-            {"email": "user3@example.com", "password": "ValidPassword123"},
+            {"email": "user3@example.com", "password": "ValidPassword123", "age_confirmed_18_plus": True},
             headers={"X-Real-IP": "198.51.100.3"},
         )[0]
         == 429
@@ -688,8 +682,7 @@ def test_f4_voluntary_consent_toggle_and_data_requests(beta_server):
         {
             "email": "privacy@example.com",
             "password": "PrivacyPassphrase12",
-            "research_opt_in": False,
-        },
+            "research_opt_in": False, "age_confirmed_18_plus": True},
         headers={"X-Real-IP": "198.51.100.55"},
     )
     assert s == 200

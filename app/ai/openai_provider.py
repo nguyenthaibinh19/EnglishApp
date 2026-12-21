@@ -384,6 +384,11 @@ class OpenAIProvider(AIProvider):
                 {"role": "user", "content": user_prompt},
             ],
         }
+        # Explicitly disable OpenAI Stored Completions / API content storage on
+        # official OpenAI endpoints (data minimization). Omit on custom third-party
+        # OPENAI_BASE_URL endpoints to preserve provider compatibility.
+        if _is_official_openai_base_url(self._effective_base_url()):
+            create_kwargs["store"] = False
 
         if reasoning:
             # Do not send temperature or sampling parameters to reasoning-capable
