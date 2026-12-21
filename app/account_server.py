@@ -58,6 +58,12 @@ def _get_email_sender() -> email_sender.EmailSender:
     return email_sender.build_sender_from_env()
 
 
+def _public_registration_enabled() -> bool:
+    """Allow pausing new public signups without rolling back scrypt or breaking existing users."""
+    raw = (os.getenv("PUBLIC_REGISTRATION_ENABLED") or "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
 def _reset_lemmatize_guard(*, clear_db: bool = True) -> None:
     """Test helper to clear /api/lemmatize and shared AI quota state."""
     _LEMMATIZE_GUARD.reset(clear_db=clear_db)
@@ -251,6 +257,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"ok": True})
                 return
             if self.path == "/api/password":
+                if not self._enforce_auth_limits(
+                    [("change_pw_uid", str(user["id"]), 10, 15 * 60)]
+                ):
+                    return
                 new_token = account_store.change_password(
                     int(user["id"]),
                     str(payload.get("current_password") or ""),
@@ -267,6 +277,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"ok": True, **updated})
                 return
             if self.path == "/api/account/data-request":
+                if not self._enforce_auth_limits(
+                    [("data_req_uid", str(user["id"]), 5, 24 * 60 * 60)]
+                ):
+                    return
                 req_type = str(payload.get("request_type") or "").strip().lower()
                 record = account_store.create_data_request(int(user["id"]), req_type)
                 self._send(
@@ -276,6 +290,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             if self.path == "/api/grade":
+                # Desktop v1.6.1 session_still_valid() probes POST /api/grade with an empty
+                # payload {} to distinguish 401 (expired) from 400 (valid session). Reject
+                # empty probes before acquiring AI quota so session checks never burn quota.
+                if (
+                    not str(payload.get("word") or "").strip()
+                    and not str(payload.get("sentence") or "").strip()
+                ):
+                    self._send(400, {"error": "Cần có từ mục tiêu và câu cần chấm."})
+                    return
                 self._handle_ai_route(user, "grade", lambda: _grade(payload))
                 return
             if self.path == "/api/reading":
@@ -351,6 +374,12 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"token": token, **_public_session_payload(user)})
 
     def _handle_register(self, payload: dict, client_ip: str) -> None:
+        if not _public_registration_enabled():
+            self._send(
+                503,
+                {"error": "Public registration is temporarily paused."},
+            )
+            return
         raw_email = str(payload.get("email") or "")
         password = str(payload.get("password") or "")
         lang = str(payload.get("lang") or "en").strip().lower()
@@ -432,6 +461,12 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, {"token": token, **_public_session_payload(user)})
 
     def _handle_resend_verification(self, payload: dict, client_ip: str) -> None:
+        if not _public_registration_enabled():
+            self._send(
+                503,
+                {"error": "Public registration is temporarily paused."},
+            )
+            return
         norm_email = account_store.normalize_email(str(payload.get("email") or ""))
         tx_id = str(payload.get("tx_id") or "").strip()
         lang = str(payload.get("lang") or "en").strip().lower()

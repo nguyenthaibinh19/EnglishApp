@@ -53,6 +53,9 @@ LEGACY_REPLACED_FILES = (
 NEWLY_ADDED_FILES = (
     "app_environment.py",
     "lemmatize_quota.py",
+    "ai_quota.py",
+    "auth_limits.py",
+    "email_sender.py",
 )
 
 

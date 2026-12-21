@@ -3,9 +3,41 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _isolate_server_quota_and_abuse_guards(tmp_path: Path, monkeypatch):
+    """Keep persistent server quota/auth-limit DBs isolated per test (never pollute app/)."""
+    guard_dir = tmp_path / "_guard_state"
+    guard_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("AI_QUOTA_DIR", str(guard_dir))
+    monkeypatch.setenv("AUTH_LIMITS_DIR", str(guard_dir))
+    monkeypatch.setenv("LEMMATIZE_QUOTA_DIR", str(guard_dir))
+    srv = sys.modules.get("account_server")
+    if srv is not None:
+        import ai_quota
+        import auth_limits
+        import lemmatize_quota
+
+        monkeypatch.setattr(
+            srv,
+            "_AI_QUOTA_GUARD",
+            ai_quota.PersistentAIQuotaGuard(db_path=str(guard_dir / "ai_quota.db")),
+        )
+        monkeypatch.setattr(
+            srv,
+            "_AUTH_ABUSE_GUARD",
+            auth_limits.PersistentAuthAbuseGuard(db_path=str(guard_dir / "auth_limits.db")),
+        )
+        monkeypatch.setattr(
+            srv,
+            "_LEMMATIZE_GUARD",
+            lemmatize_quota.PersistentLemmatizeGuard(db_path=str(guard_dir / "lemmatize_quota.db")),
+        )
 
 
 @pytest.fixture(autouse=True)

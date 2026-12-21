@@ -19,17 +19,22 @@
 #   or passing/printing secrets.
 #
 # Production usage on the Hetzner VPS (from a clean checkout of canonical main):
-#   # 1. Isolated AI/model migration ONLY (preserves /etc/caddy/Caddyfile & website routing byte-for-byte):
+#   # 1. Public-beta backend deployment (accounts, OTP email, quotas, GPT-6 Luna; preserves /etc/caddy/Caddyfile byte-for-byte):
+#   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --public-beta --set-model gpt-6-luna
+#
+#   # 2. Isolated AI/model migration ONLY (preserves /etc/caddy/Caddyfile & website routing byte-for-byte):
 #   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --ai-only --set-model gpt-6-luna
 #
-#   # 2. Full /api/lemmatize + AI closure while preserving existing /etc/caddy/Caddyfile:
+#   # 3. Full /api/lemmatize + AI closure while preserving existing /etc/caddy/Caddyfile:
 #   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --skip-caddy --set-model gpt-6-luna
 #
-#   # 3. Full /api/lemmatize + Caddy edge-timeout update:
+#   # 4. Full /api/lemmatize + Caddy edge-timeout update:
 #   sudo bash deploy/hetzner/deploy_lemmatize_update.sh langstudyguard.com
 #
 # Manual rollback to a previously recorded backup directory (scoped strictly to changed files):
 #   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard-admin/updates/<backup-id>
+#   # If scrypt users already exist in accounts.db and backup account_store.py only supports PBKDF2:
+#   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard-admin/updates/<backup-id> --keep-account-store
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -48,16 +53,25 @@ DOMAIN="langstudyguard.com"
 ROLLBACK_DIR=""
 TARGET_MODEL=""
 AI_ONLY=0
+PUBLIC_BETA=0
+KEEP_ACCOUNT_STORE=0
 SKIP_CADDY=0
 
-# Exact bounded Python closure updated for /api/lemmatize + persistent quota + GPT-6 Luna.
+# Exact bounded Python closure updated for full / public-beta backend deployment:
+# covers /api/lemmatize, persistent quotas, GPT-6 Luna, self-registration, OTP email,
+# scrypt auth, session revocation, consent/data-request, auth abuse limits, and sync entitlements.
 FILES=(
   account_server.py
+  account_store.py
+  ai_quota.py
   ai_teacher.py
   app_environment.py
+  auth_limits.py
   config.py
+  email_sender.py
   languages.py
   lemmatize_quota.py
+  sync_http.py
   ai/__init__.py
   ai/base.py
   ai/service.py
@@ -65,7 +79,7 @@ FILES=(
 )
 
 # Minimal bounded Python closure for isolated AI/model migration (--ai-only).
-# Preserves account_server.py, ai_teacher.py, ai/service.py, Caddyfile, and website routing untouched.
+# Preserves account_server.py, account_store.py, sync_http.py, ai_teacher.py, ai/service.py, Caddyfile, and website routing untouched.
 AI_ONLY_FILES=(
   app_environment.py
   config.py
@@ -74,10 +88,40 @@ AI_ONLY_FILES=(
   ai/openai_provider.py
 )
 
-# Pre-existing peer modules expected to remain in APP_DIR (never overwritten by this update).
+# Explicit alias for Public Beta backend deployment (--public-beta, SKIP_CADDY=1 + accounts.db pre-migration snapshot).
+PUBLIC_BETA_FILES=(
+  account_server.py
+  account_store.py
+  ai_quota.py
+  ai_teacher.py
+  app_environment.py
+  auth_limits.py
+  config.py
+  email_sender.py
+  languages.py
+  lemmatize_quota.py
+  sync_http.py
+  ai/__init__.py
+  ai/base.py
+  ai/service.py
+  ai/openai_provider.py
+)
+
+# Pre-existing peer modules expected to remain in APP_DIR during --ai-only (never overwritten by --ai-only).
 REQUIRED_EXISTING_PEERS=(
   account_store.py
   sync_http.py
+  sync_store.py
+  listening.py
+  listening_content.py
+  reading_schema.py
+  text_utils.py
+  vocab_identity.py
+  vocabulary_model.py
+)
+
+# Pre-existing peer modules expected to remain in APP_DIR during full / --public-beta (account_store.py and sync_http.py are updated).
+PUBLIC_BETA_REQUIRED_PEERS=(
   sync_store.py
   listening.py
   listening_content.py
@@ -173,10 +217,12 @@ run_as_app_user() {
 
 # Descriptor-safe, drop-privilege filesystem helper for all operations on guard-writable APP_DIR.
 # Subcommands:
-#   stage-py    <app_dir> <stage_dir> <app_user> <drop_privs>
-#   backup-file <app_dir> <rel> <dest_file> <dest_mode_oct> <app_user> <drop_privs>
-#   write-file  <src_file> <app_dir> <rel> <dest_mode_oct> <app_user> <drop_privs>
-#   remove-file <app_dir> <rel> <app_user> <drop_privs>
+#   stage-py           <app_dir> <stage_dir> <app_user> <drop_privs>
+#   backup-file        <app_dir> <rel> <dest_file> <dest_mode_oct> <app_user> <drop_privs>
+#   backup-sqlite      <app_dir> <rel> <dest_file> <app_user> <drop_privs>
+#   count-scrypt-users <app_dir> <app_user> <drop_privs>
+#   write-file         <src_file> <app_dir> <rel> <dest_mode_oct> <app_user> <drop_privs>
+#   remove-file        <app_dir> <rel> <app_user> <drop_privs>
 safe_app_fs() {
   local subcmd="$1"
   shift
@@ -189,8 +235,11 @@ import errno
 import hashlib
 import os
 import secrets
+import shutil
+import sqlite3
 import stat
 import sys
+import tempfile
 
 subcmd = sys.argv[1]
 app_user = sys.argv[2]
@@ -493,6 +542,102 @@ def _write_app_file_atomic(app_dir: str, rel: str, data: bytes, mode: int) -> st
     return actual_sha
 
 
+def _validate_sqlite_target_nofollow(app_dir: str, rel: str) -> str | None:
+    """Validate that app_dir/rel (and any -wal/-shm sidecars) are regular non-symlink files.
+    Returns the normalized full path if present, or None if the DB file does not exist."""
+    dir_parts, leaf = _split_rel(rel)
+    if IS_POSIX:
+        try:
+            dfd = _open_dir_chain_posix(app_dir, dir_parts, create=False)
+        except FileNotFoundError:
+            return None
+        try:
+            try:
+                st_leaf = os.lstat(leaf, dir_fd=dfd)
+            except FileNotFoundError:
+                return None
+            if stat.S_ISLNK(st_leaf.st_mode):
+                _fail(f"refusing symlink sqlite db in APP_DIR: {rel}")
+            if not stat.S_ISREG(st_leaf.st_mode):
+                _fail(f"refusing non-regular sqlite db in APP_DIR: {rel}")
+            for sidecar in (f"{leaf}-wal", f"{leaf}-shm", f"{leaf}-journal"):
+                try:
+                    st_sc = os.lstat(sidecar, dir_fd=dfd)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISLNK(st_sc.st_mode) or not stat.S_ISREG(st_sc.st_mode):
+                    _fail(f"refusing symlink/non-regular sqlite sidecar in APP_DIR: {sidecar}")
+            return os.path.join(app_dir, *dir_parts, leaf)
+        finally:
+            os.close(dfd)
+    cur = app_dir
+    if os.path.islink(cur):
+        _fail(f"refusing symlink APP_DIR: {cur}")
+    for part in dir_parts:
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            _fail(f"refusing symlink parent directory: {part}")
+        if not os.path.exists(cur):
+            return None
+        if not os.path.isdir(cur):
+            _fail(f"parent is not a directory: {part}")
+    target = os.path.join(cur, leaf)
+    if os.path.islink(target):
+        _fail(f"refusing symlink sqlite db in APP_DIR: {rel}")
+    if not os.path.exists(target):
+        return None
+    if not os.path.isfile(target):
+        _fail(f"refusing non-regular sqlite db in APP_DIR: {rel}")
+    for sidecar in (f"{target}-wal", f"{target}-shm", f"{target}-journal"):
+        if os.path.islink(sidecar):
+            _fail(f"refusing symlink sqlite sidecar in APP_DIR: {sidecar}")
+    return target
+
+
+def _open_sqlite_readonly_safe(db_path: str) -> sqlite3.Connection:
+    """Open SQLite DB read-only when possible; fall back to normal connect under APP_USER for WAL without -shm."""
+    uri = "file:" + db_path.replace("\\", "/") + "?mode=ro"
+    try:
+        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+        conn.execute("SELECT name FROM sqlite_master LIMIT 1").fetchall()
+        return conn
+    except sqlite3.OperationalError:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        return sqlite3.connect(db_path, timeout=5.0)
+
+
+def _snapshot_sqlite_bytes(db_path: str) -> bytes:
+    """Create a WAL-consistent SQLite backup snapshot as bytes while running as APP_USER."""
+    src = _open_sqlite_readonly_safe(db_path)
+    try:
+        mem = sqlite3.connect(":memory:")
+        try:
+            src.backup(mem)
+            if hasattr(mem, "serialize"):
+                return mem.serialize()
+        finally:
+            mem.close()
+        # Fallback for Python < 3.11 without Connection.serialize()
+        tmp_dir = tempfile.mkdtemp(prefix="lg-sqlite-bak-")
+        try:
+            os.chmod(tmp_dir, 0o700)
+            tmp_file = os.path.join(tmp_dir, "snapshot.db")
+            dst = sqlite3.connect(tmp_file)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+            with open(tmp_file, "rb") as f:
+                return f.read()
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+    finally:
+        src.close()
+
+
 if subcmd == "backup-file":
     app_dir, rel, dest_file, mode_oct = args
     mode = int(mode_oct, 8)
@@ -514,6 +659,51 @@ if subcmd == "backup-file":
     else:
         _write_root_backup_file(dest_file, data, mode)
         print("BACKED_UP")
+
+elif subcmd == "backup-sqlite":
+    app_dir, rel, dest_file = args
+    # Drop effective privileges to APP_USER while validating & snapshotting APP_DIR/rel
+    # via SQLite online backup API (WAL-safe), then restore euid=0 to write root-only 0600 archive.
+    if IS_POSIX and drop_privs and os.geteuid() == 0:
+        uid, gid = _lookup_app_ids()
+        os.setegid(gid)
+        os.seteuid(uid)
+        try:
+            db_path = _validate_sqlite_target_nofollow(app_dir, rel)
+            data = _snapshot_sqlite_bytes(db_path) if db_path is not None else None
+        finally:
+            os.seteuid(0)
+            os.setegid(0)
+    else:
+        db_path = _validate_sqlite_target_nofollow(app_dir, rel)
+        data = _snapshot_sqlite_bytes(db_path) if db_path is not None else None
+    if data is None:
+        print("ABSENT")
+    else:
+        _write_root_backup_file(dest_file, data, 0o600)
+        print("BACKED_UP")
+
+elif subcmd == "count-scrypt-users":
+    (app_dir,) = args
+    _drop_permanently()
+    db_path = _validate_sqlite_target_nofollow(app_dir, "accounts.db")
+    if db_path is None:
+        print("0")
+        sys.exit(0)
+    conn = _open_sqlite_readonly_safe(db_path)
+    try:
+        has_users = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'"
+        ).fetchone()
+        if not has_users:
+            print("0")
+            sys.exit(0)
+        row = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE password_hash LIKE 'scrypt$%'"
+        ).fetchone()
+        print(str(int(row[0] if row else 0)))
+    finally:
+        conn.close()
 
 elif subcmd == "write-file":
     src_file, app_dir, rel, mode_oct = args
@@ -757,18 +947,19 @@ for idx, comp in enumerate(parts):
             sys.exit(1)
 
 if require_exists and enforce_root_uid:
-    env_bak = os.path.join(norm, ".env")
-    if os.path.lexists(env_bak):
-        st_env = os.lstat(env_bak)
-        if stat.S_ISLNK(st_env.st_mode) or not stat.S_ISREG(st_env.st_mode):
-            print(f"BACKUP_TRUST_FAILED: backup .env is not a regular file: {env_bak}")
-            sys.exit(1)
-        if st_env.st_uid != 0:
-            print(f"BACKUP_TRUST_FAILED: backup .env not root-owned (uid={st_env.st_uid})")
-            sys.exit(1)
-        if stat.S_IMODE(st_env.st_mode) & 0o077:
-            print(f"BACKUP_TRUST_FAILED: backup .env must be mode 0600 (got {oct(stat.S_IMODE(st_env.st_mode))})")
-            sys.exit(1)
+    for secret_name in (".env", "accounts-pre-migration.db"):
+        secret_bak = os.path.join(norm, secret_name)
+        if os.path.lexists(secret_bak):
+            st_sec = os.lstat(secret_bak)
+            if stat.S_ISLNK(st_sec.st_mode) or not stat.S_ISREG(st_sec.st_mode):
+                print(f"BACKUP_TRUST_FAILED: backup {secret_name} is not a regular file: {secret_bak}")
+                sys.exit(1)
+            if st_sec.st_uid != 0:
+                print(f"BACKUP_TRUST_FAILED: backup {secret_name} not root-owned (uid={st_sec.st_uid})")
+                sys.exit(1)
+            if stat.S_IMODE(st_sec.st_mode) & 0o077:
+                print(f"BACKUP_TRUST_FAILED: backup {secret_name} must be mode 0600 (got {oct(stat.S_IMODE(st_sec.st_mode))})")
+                sys.exit(1)
 PY
   return 0
 }
@@ -814,6 +1005,7 @@ restart_services() {
 check_live_health() {
   local touch_caddy="${1:-1}"
   local check_lemmatize_route="${2:-1}"
+  local check_public_beta="${3:-0}"
   if [[ "${TEST_MODE}" -eq 1 ]]; then
     if [[ "${FAIL_STAGE}" == "health" ]]; then
       echo "Injected health check failure"
@@ -833,6 +1025,9 @@ check_live_health() {
   local routes=(/api/session /api/grade /api/reading /api/listening /api/enrich)
   if [[ "${check_lemmatize_route}" -eq 1 ]]; then
     routes=(/api/lemmatize "${routes[@]}")
+  fi
+  if [[ "${check_public_beta}" -eq 1 ]]; then
+    routes+=(/api/logout /api/password /api/preferences/consent /api/account/data-request)
   fi
 
   local route code
@@ -1506,12 +1701,42 @@ restore_from_backup() {
   local py_app_dir
   py_app_dir="$(to_py_path "${APP_DIR}")"
 
+  # Guard against silent scrypt lockout: never overwrite a scrypt-capable account_store.py
+  # with a legacy PBKDF2-only backup when live accounts.db already contains scrypt users,
+  # unless the operator explicitly passes --keep-account-store.
+  local skip_account_store_restore=0
+  if grep -Fxq "REPLACED account_store.py" "${manifest}"; then
+    if ! grep -q 'scrypt\$' "${bdir}/files/account_store.py"; then
+      local scrypt_count
+      scrypt_count="$(safe_app_fs count-scrypt-users "${py_app_dir}")" || {
+        echo "ROLLBACK_FAILED: unable to inspect live accounts.db for scrypt users"
+        return 1
+      }
+      if ! [[ "${scrypt_count}" =~ ^[0-9]+$ ]]; then
+        echo "ROLLBACK_FAILED: unexpected scrypt user count output (${scrypt_count})"
+        return 1
+      fi
+      if (( scrypt_count > 0 )); then
+        if [[ "${KEEP_ACCOUNT_STORE}" -eq 0 ]]; then
+          echo "ROLLBACK_BLOCKED_SCRYPT_ACCOUNTS: live accounts.db has ${scrypt_count} scrypt user(s), and backup account_store.py lacks scrypt support. Re-run with --keep-account-store to roll back other files while preserving scrypt login, or set PUBLIC_REGISTRATION_ENABLED=0 to pause new signups without rollback."
+          return 1
+        fi
+        skip_account_store_restore=1
+        echo "KEPT_SCRYPT_ACCOUNT_STORE count=${scrypt_count}"
+      fi
+    fi
+  fi
+
   echo "Rolling back from ${bdir} ..."
   local line action rel py_bak_file rm_status
   while IFS= read -r line || [[ -n "${line}" ]]; do
     [[ -z "${line}" ]] && continue
     read -r action rel <<< "${line}"
     if [[ "${action}" == "REPLACED" ]]; then
+      if [[ "${rel}" == "account_store.py" && "${skip_account_store_restore}" -eq 1 ]]; then
+        echo "SKIPPED_RESTORE account_store.py (preserving scrypt login compatibility)"
+        continue
+      fi
       py_bak_file="$(to_py_path "${bdir}/files/${rel}")"
       safe_app_fs write-file "${py_bak_file}" "${py_app_dir}" "${rel}" "0644" >/dev/null || {
         echo "ROLLBACK_FAILED: safe restore failed for ${rel}"
@@ -1613,6 +1838,15 @@ while [[ $# -gt 0 ]]; do
       SKIP_CADDY=1
       shift
       ;;
+    --public-beta)
+      PUBLIC_BETA=1
+      SKIP_CADDY=1
+      shift
+      ;;
+    --keep-account-store)
+      KEEP_ACCOUNT_STORE=1
+      shift
+      ;;
     --skip-caddy)
       SKIP_CADDY=1
       shift
@@ -1660,11 +1894,21 @@ if [[ "${TEST_MODE}" -eq 0 && ! -x "${PY_BIN}" ]]; then
   exit 1
 fi
 
-local -a ACTIVE_FILES
+if [[ "${AI_ONLY}" -eq 1 && "${PUBLIC_BETA}" -eq 1 ]]; then
+  echo "Cannot combine --ai-only and --public-beta."
+  exit 1
+fi
+
+local -a ACTIVE_FILES ACTIVE_REQUIRED_PEERS
 if [[ "${AI_ONLY}" -eq 1 ]]; then
   ACTIVE_FILES=("${AI_ONLY_FILES[@]}")
+  ACTIVE_REQUIRED_PEERS=("${REQUIRED_EXISTING_PEERS[@]}")
+elif [[ "${PUBLIC_BETA}" -eq 1 ]]; then
+  ACTIVE_FILES=("${PUBLIC_BETA_FILES[@]}")
+  ACTIVE_REQUIRED_PEERS=("${PUBLIC_BETA_REQUIRED_PEERS[@]}")
 else
   ACTIVE_FILES=("${FILES[@]}")
+  ACTIVE_REQUIRED_PEERS=("${REQUIRED_EXISTING_PEERS[@]}")
 fi
 
 # 1. Verify all source files, required peers, backup parent trust, and .env BEFORE touching anything.
@@ -1674,7 +1918,7 @@ for rel in "${ACTIVE_FILES[@]}"; do
     exit 1
   fi
 done
-for peer in "${REQUIRED_EXISTING_PEERS[@]}"; do
+for peer in "${ACTIVE_REQUIRED_PEERS[@]}"; do
   if [[ ! -f "${APP_DIR}/${peer}" || -L "${APP_DIR}/${peer}" ]]; then
     echo "Missing or invalid required peer module in ${APP_DIR}: ${peer}"
     exit 1
@@ -1727,6 +1971,8 @@ find "${STAGE_DIR}" -type f -exec chmod 0644 {} \; || exit 1
 local STAGED_VERIFY_PY
 if [[ "${AI_ONLY}" -eq 1 ]]; then
   STAGED_VERIFY_PY="import pathlib, account_server, app_environment, config, languages, ai_teacher, sync_http, sync_store; from ai.openai_provider import OpenAIProvider; p = OpenAIProvider(model='gpt-6-luna'); kw = p._build_chat_kwargs('sys', 'usr', temperature=0.2, max_tokens=160); assert kw.get('reasoning_effort') == 'none' and 'temperature' not in kw and kw.get('max_completion_tokens') == 160; assert list(pathlib.Path('.').rglob('study_sync.db')) == []; assert list(pathlib.Path('.').rglob('lemmatize_quota.db')) == []; print('STAGED_IMPORT_OK')"
+elif [[ "${PUBLIC_BETA}" -eq 1 ]]; then
+  STAGED_VERIFY_PY="import pathlib, account_server, account_store, ai_quota, ai_teacher, app_environment, auth_limits, config, email_sender, languages, lemmatize_quota, sync_http, sync_store; from ai.base import LemmatizeAuthContext, sanitize_lemmatize_ai_payload; from ai.openai_provider import OpenAIProvider; assert account_store.SCHEMA_VERSION == 2; assert callable(account_store.start_registration) and callable(account_store.verify_registration) and callable(account_store.request_password_reset) and callable(account_store.confirm_password_reset); assert callable(account_server._public_registration_enabled) and hasattr(account_server, '_AI_QUOTA_GUARD') and hasattr(account_server, '_AUTH_ABUSE_GUARD') and callable(email_sender.build_sender_from_env); p = OpenAIProvider(model='gpt-6-luna'); kw = p._build_chat_kwargs('sys', 'usr', temperature=0.2, max_tokens=160); assert kw.get('reasoning_effort') == 'none' and 'temperature' not in kw and kw.get('max_completion_tokens') == 160; assert all(list(pathlib.Path('.').rglob(db)) == [] for db in ('accounts.db', 'study_sync.db', 'ai_quota.db', 'auth_limits.db', 'lemmatize_quota.db')); print('STAGED_IMPORT_OK')"
 else
   STAGED_VERIFY_PY="import pathlib, account_server, app_environment, config, languages, lemmatize_quota, ai_teacher, sync_http, sync_store; from ai.base import LemmatizeAuthContext, sanitize_lemmatize_ai_payload; from ai.openai_provider import OpenAIProvider; assert callable(account_server._lemmatize) and callable(account_server._grade) and callable(account_server._reading) and callable(account_server._listening) and callable(account_server._enrich); assert list(pathlib.Path('.').rglob('study_sync.db')) == []; assert list(pathlib.Path('.').rglob('lemmatize_quota.db')) == []; print('STAGED_IMPORT_OK')"
 fi
@@ -1774,6 +2020,15 @@ if [[ -n "${TARGET_MODEL}" ]]; then
   fi
   echo "REPLACED_ENV .env" >> "${MANIFEST}"
 fi
+if [[ "${PUBLIC_BETA}" -eq 1 ]]; then
+  # WAL-safe online SQLite disaster archive of accounts.db BEFORE schema v2 migration.
+  # Stored outside manifest.txt so ordinary --rollback NEVER overwrites live accounts.db or discards new users.
+  py_bak_dst="$(to_py_path "${BACKUP_DIR}/accounts-pre-migration.db")"
+  bak_status="$(safe_app_fs backup-sqlite "${py_app_dir}" "accounts.db" "${py_bak_dst}")" || exit 1
+  if [[ "${bak_status}" == "BACKED_UP" ]]; then
+    echo "ARCHIVED_ACCOUNTS_DB accounts-pre-migration.db"
+  fi
+fi
 
 # Verify backup trust hierarchy & completeness before modifying any live file.
 validate_root_backup_hierarchy "${BACKUP_DIR}" 1 || exit 1
@@ -1795,6 +2050,8 @@ done
 # 6. Post-copy import check on live APP_DIR before restarting services (runs under APP_USER).
 if [[ "${AI_ONLY}" -eq 1 ]]; then
   run_as_app_user "${APP_DIR}" "import account_server, app_environment, config; from ai.openai_provider import OpenAIProvider; print('LIVE_IMPORT_OK')" || exit 1
+elif [[ "${PUBLIC_BETA}" -eq 1 ]]; then
+  run_as_app_user "${APP_DIR}" "import account_server, account_store, ai_quota, auth_limits, email_sender, app_environment, lemmatize_quota, sync_http; from ai.openai_provider import OpenAIProvider; assert account_store.SCHEMA_VERSION == 2; print('LIVE_IMPORT_OK')" || exit 1
 else
   run_as_app_user "${APP_DIR}" "import account_server, app_environment, lemmatize_quota; from ai.openai_provider import OpenAIProvider; print('LIVE_IMPORT_OK')" || exit 1
 fi
@@ -1822,13 +2079,19 @@ if [[ "${AI_ONLY}" -eq 1 ]]; then
   check_lemmatize=0
 fi
 restart_services "deploy" "${touch_caddy}" || exit 1
-check_live_health "${touch_caddy}" "${check_lemmatize}" || exit 1
+check_live_health "${touch_caddy}" "${check_lemmatize}" "${PUBLIC_BETA}" || exit 1
 if [[ -n "${TARGET_MODEL}" ]]; then
   verify_effective_runtime_model "${TARGET_MODEL}" || exit 1
 fi
 
 LIVE_MODIFIED=0
-echo "POST_DEPLOY_OK: mode=$( [[ "${AI_ONLY}" -eq 1 ]] && echo ai-only || echo full ) skip_caddy=${SKIP_CADDY} backup=${BACKUP_DIR}"
+local deploy_mode="full"
+if [[ "${AI_ONLY}" -eq 1 ]]; then
+  deploy_mode="ai-only"
+elif [[ "${PUBLIC_BETA}" -eq 1 ]]; then
+  deploy_mode="public-beta"
+fi
+echo "POST_DEPLOY_OK: mode=${deploy_mode} skip_caddy=${SKIP_CADDY} backup=${BACKUP_DIR}"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
