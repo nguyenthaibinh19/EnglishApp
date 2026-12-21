@@ -1,99 +1,92 @@
-# Public Beta Backend Deployment & Owner Live Verification Procedure
+# Public Beta Backend Startup, Private Smoke, Activation, Pause & Recovery Procedure
 
-> Status: `DEVELOPER-TESTED / PENDING TECH LEAD REVIEW` (PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50), branch `feature/web-account-registration-permissions`, impl `7a6103353d6895e85d2689ce193f014294446779`).
-> **A documented procedure does not authorize execution.** Production deployment requires Tech Lead review, PR merge into canonical `main`, and explicit Owner SSH execution.
+> Status: `DEVELOPER-TESTED / PENDING TECH LEAD REVIEW` (PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50), branch `feature/web-account-registration-permissions`, impl `444b5a64252b71aabdcd29dd1ddc18ece562d0f1`).
+> Accepted cross-repo website dependency: `langstudyguard-web` at **`f6dea308`**.
+> Live production note: Hetzner production **already runs `OPENAI_MODEL=gpt-6-luna`** (OpenAI SDK `3.20.0`). Do **not** assume rollback reverts to `gpt-4o-mini`; always verify the actual backed-up `OPENAI_MODEL`.
+> **A documented procedure does not authorize execution.** Production deployment requires Tech Lead approval, merge into canonical `main`, and explicit Owner SSH execution.
 
 ## 1. Scope & Preserved Infrastructure
 
-Deploying `--public-beta` updates **only** the bounded 15-file backend Python closure in `/opt/language-guard` (and optionally `OPENAI_MODEL` in `/opt/language-guard/.env` when `--set-model gpt-6-luna` is passed):
+Deploying `--public-beta` updates **only** the bounded 15-file backend Python closure in `/opt/language-guard`:
 
 - **Updated 15-file closure (`PUBLIC_BETA_FILES`):**
   `account_server.py`, `account_store.py`, `ai_quota.py`, `ai_teacher.py`, `app_environment.py`, `auth_limits.py`, `config.py`, `email_sender.py`, `languages.py`, `lemmatize_quota.py`, `sync_http.py`, `ai/__init__.py`, `ai/base.py`, `ai/service.py`, `ai/openai_provider.py`.
 - **Untouched 7-file peer modules:** `sync_store.py`, `listening.py`, `listening_content.py`, `reading_schema.py`, `text_utils.py`, `vocab_identity.py`, `vocabulary_model.py`.
-- **Zero new pip dependencies:** All new PR #50 modules (`ai_quota.py`, `auth_limits.py`, `email_sender.py`) use Python stdlib only. Do **not** upgrade production OpenAI SDK (`3.20.0`).
+- **Zero new pip dependencies:** All new PR #50 modules (`ai_quota.py`, `auth_limits.py`, `email_sender.py`) use Python stdlib only. Keep production OpenAI SDK (`3.20.0`) untouched.
 - **Preserved byte-for-byte / untouched:**
   - `/etc/caddy/Caddyfile` and live `langstudyguard.com` website routing (`--public-beta` enforces `SKIP_CADDY=1`).
   - Existing Brevo operational notification scripts/timers, `/var/backups/language-guard`, `language-guard-accounts-backup.timer`, `language-guard-sync-backup.timer`, `language-guard-sync-verify.timer`, `language-guard-health-report.timer`, and `/opt/language-guard-offbox`.
-  - Live `accounts.db` (migrated additively & idempotently to schema v2 on first use), `study_sync.db`, and `STUDY_SYNC_ENABLED`.
-  - Desktop `v1.6.1` executable (no rebuild needed).
+  - Live `accounts.db` (migrated additively & idempotently to schema v2 on first use), `study_sync.db`, `STUDY_SYNC_ENABLED`, and existing `OPENAI_MODEL=gpt-6-luna`.
+  - Desktop `v1.6.1` executable (no rebuild required).
 
-## 2. Pre-Deploy Prerequisites (Owner SSH on Hetzner VPS)
+## 2. Stage 1 — Pre-Deploy Startup Preparation & Dark Deploy (Signup DISABLED)
 
-1. **Verify clean canonical `main` checkout** after PR #50 is approved and merged:
+1. **Pull clean canonical `main`** (only after PR #50 is Tech Lead approved and merged):
    ```bash
    git fetch origin && git checkout main && git pull --ff-only origin main
    ```
-2. **Verify Caddy forwards real client IP without overwriting website routing:**
-   Inspect `/etc/caddy/Caddyfile` (read-only first: `sudo grep -n -C 5 '127.0.0.1:8765' /etc/caddy/Caddyfile`). Confirm the existing `/api/*` `reverse_proxy 127.0.0.1:8765` block includes:
-   ```caddy
-   header_up X-Real-IP {remote_host}
-   ```
-   If absent, add ONLY that single line inside the existing `/api/*` proxy block, validate with `sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`, and reload with `sudo systemctl reload caddy`. Do **not** overwrite `/etc/caddy/Caddyfile` with the repo template.
-3. **Add Public Beta secrets & quota bounds to `/opt/language-guard/.env` (mode `0600`, owned by `guard:guard`):**
-   - Generate a high-entropy secret (`>= 32` chars): `python3 -c "import secrets; print(secrets.token_hex(32))"` → set `OTP_HMAC_SECRET=<generated>`.
-   - Set transactional email delivery (Resend EU `eu-west-1`, verified `notify.langstudyguard.com`):
+2. **Verify and configure Caddy `X-Real-IP` forwarding at the actual Caddy boundary (BEFORE enabling signup):**
+   - Inspect live `/etc/caddy/Caddyfile` read-only (`sudo grep -n -C 8 '127.0.0.1:8765' /etc/caddy/Caddyfile`).
+   - Confirm the live `/api/*` `reverse_proxy 127.0.0.1:8765` block includes `header_up X-Real-IP {remote_host}` (unconditionally overwriting any client-supplied `X-Real-IP`).
+   - If absent, add ONLY that single line inside the existing `/api/*` proxy block, validate with `sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`, and reload with `sudo systemctl reload caddy`. Do **not** overwrite `/etc/caddy/Caddyfile` with the repo template.
+3. **Configure `/opt/language-guard/.env` (mode `0600`, `guard:guard`) with signup FAIL-CLOSED (`0`):**
+   - Keep `PUBLIC_REGISTRATION_ENABLED=0` (or omit — missing/invalid values fail closed to disabled).
+   - Generate `OTP_HMAC_SECRET` (`python3 -c "import secrets; print(secrets.token_hex(32))"`).
+   - Configure Resend EU (`eu-west-1`, verified `notify.langstudyguard.com`):
      - `EMAIL_PROVIDER=resend`
      - `RESEND_API_KEY=<live Resend sending-only API key>`
      - `EMAIL_FROM=LangStudyGuard <noreply@notify.langstudyguard.com>`
      - `EMAIL_REPLY_TO=mrbin12192003@gmail.com`
-   - Confirm conservative spending & abuse defaults (or leave unset to use code defaults):
-     - `PUBLIC_REGISTRATION_ENABLED=1`
-     - `AI_GLOBAL_DAILY_LIMIT=600` (and verify Owner's OpenAI account monthly hard billing cap in OpenAI Dashboard)
-     - `EMAIL_DAILY_LIMIT_REGISTER=60`
-     - `EMAIL_DAILY_LIMIT_RECOVERY=30`
-     - `TRUSTED_PROXY_IPS=127.0.0.1,::1`
-   - Do **not** touch existing `OPENAI_API_KEY`, `STUDY_SYNC_ENABLED`, or Brevo credentials.
-
-## 3. Bounded Production Deployment Command
-
-Run as `root` via `sudo` from the clean repo checkout:
-
-```bash
-sudo bash deploy/hetzner/deploy_lemmatize_update.sh --public-beta --set-model gpt-6-luna
-```
-
-What the script enforces automatically (reusing PR #49 P1 + P2 privilege boundaries):
-- Never executes `guard`-owned `/opt/language-guard/venv/bin/python` as `root`; all root helpers run via `/usr/bin/python3 -I` (stdlib-only).
-- Runs staged import verification on an isolated `.py` copy under `guard` BEFORE mutating `/opt/language-guard` (confirming `SCHEMA_VERSION == 2`, all 15 modules, `gpt-6-luna` kwargs, and zero DB files created on import).
-- Creates root-only `0700` backup dir under `/var/backups/language-guard-admin/updates/<timestamp>-XXXXXX`, backs up replaced `.py` files, backs up `.env` (`0600`), and takes a WAL-safe online SQLite disaster snapshot of `accounts.db` into `accounts-pre-migration.db` (`0600`, excluded from `manifest.txt`).
-- Writes all 15 files + updated `.env` under dropped `guard` privileges via `dir_fd + O_NOFOLLOW + lstat + atomic renameat` with SHA-256 verification.
-- Restarts ONLY `language-guard.service` (does not touch `caddy.service`), verifies HTTP `200` on `/` and `401` on all 10 authenticated endpoints, and verifies effective runtime model `gpt-6-luna` (`reasoning_effort=none`) via `/proc/<MainPID>/environ` allowlisted non-secret keys (never calling `systemctl show -p Environment`).
-
-Record the printed `backup=/var/backups/language-guard-admin/updates/<backup-id>` path immediately.
-
-## 4. `scrypt`-Safe Pause & Rollback Decision Tree
-
-**CRITICAL INVARIANT:** Never discard newly registered accounts, stable `user_id`s, or `study_sync.db` during ordinary rollback, and never downgrade `account_store.py` to PBKDF2-only when `scrypt` users exist.
-
-1. **Need to stop new signups quickly (incident / email spam / abuse) WITHOUT breaking existing users?**
-   - Set `PUBLIC_REGISTRATION_ENABLED=0` in `/opt/language-guard/.env` and run `sudo systemctl restart language-guard.service`.
-   - `/api/register` and `/api/resend-verification` return `503`, while existing legacy PBKDF2 users, new `scrypt` users, `/api/login`, `/api/password-reset/*`, Cloud Sync, and AI remain 100% operational.
-2. **Need to stop AI spending immediately?**
-   - Set `AI_EMERGENCY_DISABLE=1` in `/opt/language-guard/.env` and restart `language-guard.service`. All 5 AI routes fail closed with `503` while auth and Cloud Sync stay online.
-3. **Need to roll back backend code when NO `scrypt` users have registered yet (`scrypt_count == 0`):**
+   - Keep conservative safeguards: `AI_GLOBAL_DAILY_LIMIT=600`, `EMAIL_DAILY_LIMIT_REGISTER=60`, `EMAIL_DAILY_LIMIT_RECOVERY=30`, `TRUSTED_PROXY_IPS=127.0.0.1,::1`, `AI_EMERGENCY_DISABLE=0`.
+   - Confirm existing `OPENAI_API_KEY`, `OPENAI_MODEL=gpt-6-luna`, `STUDY_SYNC_ENABLED`, and Brevo ops settings remain untouched.
+4. **Execute bounded dark deploy (signup still disabled):**
    ```bash
-   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard-admin/updates/<backup-id>
+   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --public-beta
    ```
-   Restores all 15 files + `.env` (`gpt-4o-mini`), removes newly added files (`ai_quota.py`, `auth_limits.py`, `email_sender.py`), and leaves live `accounts.db` and `study_sync.db` untouched.
-4. **Need to roll back backend code AFTER `scrypt` users have registered (`scrypt_count > 0`):**
-   - Plain `--rollback <backup-id>` **fails closed** with `ROLLBACK_BLOCKED_SCRYPT_ACCOUNTS` before mutating any file.
-   - To roll back `account_server.py`, `sync_http.py`, AI/model files, and `.env` while keeping `scrypt` + PBKDF2 logins intact:
-     ```bash
-     sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard-admin/updates/<backup-id> --keep-account-store
-     ```
-   - Live `accounts.db` (all legacy + new `scrypt` accounts & stable `user_id`s) and `study_sync.db` remain 100% intact. `accounts-pre-migration.db` is strictly for catastrophic DB corruption recovery, never ordinary code rollback.
+   *(Since production already runs `gpt-6-luna`, omit `--set-model` unless changing models. Record the printed `backup=/var/backups/language-guard-admin/updates/<backup-id>` path.)*
+5. **Verify dark-deploy baseline (signup closed, existing services healthy):**
+   - Confirm `POST https://langstudyguard.com/api/register`, `/api/verify-email`, and `/api/resend-verification` all return HTTP `503` (`"Public registration is currently disabled."`).
+   - Confirm an existing legacy pilot account logs in cleanly on Desktop `v1.6.1`, `session_still_valid()` consumes 0 rows in `ai_quota.db`, Cloud Sync works, and all 5 AI endpoints respond `200` on `gpt-6-luna`.
+   - **Verify trusted client IP forwarding at the actual Caddy boundary:** From an external IP, send a benign unauthenticated request with a spoofed header (`-H 'X-Forwarded-For: 1.2.3.4' -H 'X-Real-IP: 5.6.7.8'`) and verify via bounded rate-limit / `auth_limits.db` (or Caddy access logs) that the backend saw the real client IP via Caddy's `header_up X-Real-IP {remote_host}` and did **not** accept the spoofed IP. Do **not** proceed to activation until this passes.
 
-## 5. Owner-Controlled Live Verification Checklist
+## 3. Stage 2 — Owner-Authorized Private Live Smoke (Before Public Activation)
 
-Execute ONLY after deployment completes with `POST_DEPLOY_OK: mode=public-beta skip_caddy=1`, using a dedicated Owner test email (never modifying real learner accounts):
+Before opening registration to the public (and coordinating with `langstudyguard-web` **`f6dea308`**), execute a bounded private live smoke using a dedicated Owner test email (never modifying real learner accounts):
+
+1. **Temporarily enable registration for the short Owner smoke window:** set `PUBLIC_REGISTRATION_ENABLED=1` in `/opt/language-guard/.env` and run `sudo systemctl restart language-guard.service`.
+2. **Run all 6 live verification checks:**
 
 | # | Check | Verification Steps | Expected Pass Criteria |
 |---|-------|--------------------|------------------------|
-| 1 | **Real Resend OTP delivery** | Call `POST /api/register` with Owner test email + password (`>=10` chars). | HTTP `200` with `tx_id`; real email arrives from `LangStudyGuard <noreply@notify.langstudyguard.com>` (`reply-to: mrbin12192003@gmail.com`) with 6-digit OTP; DKIM/SPF PASS in mail headers; no tracking pixel or click-redirect wrapper; Resend EU dashboard logs delivery. |
-| 2 | **Registration & verification** | Call `POST /api/verify-email` with wrong code once, then correct 6-digit OTP; repeat `POST /api/register` for same email. | Wrong code → `400`; correct OTP → `200` returning `token`, `user_id`, `email_verified: true`, `plan_tier: "beta_pilot"`, `ai_enabled: true`, `sync_enabled: true`; duplicate `/api/register` returns identical `200` privacy-preserving shape without sending email or leaking existence. |
-| 3 | **Same account on Website + Desktop `v1.6.1`** | Log in with the newly registered email + password on `langstudyguard.com` AND in installed Desktop `v1.6.1`. | Both receive valid tokens with the **exact same `user_id`**; Desktop `session_still_valid()` succeeds and creates **0 rows** in `ai_quota.db`; legacy PBKDF2 pilot account also still logs in cleanly. |
-| 4 | **Password reset & session revocation** | Request `/api/password-reset/request` → receive reset OTP → call `/api/password-reset/confirm` with a new password. Test old Website token and old Desktop `v1.6.1` token. | Reset succeeds (`200`); **both** old Website token (`/api/session`) and old Desktop `v1.6.1` token (`session_still_valid()`) immediately receive `401` and are revoked; new password logs in cleanly on both clients. |
-| 5 | **Cloud Sync & all 5 AI features** | With the verified test account, sync a test vocabulary word (`/api/sync/*` or Desktop `v1.6.1` sync) and exercise `/api/grade`, `/api/reading`, `/api/listening`, `/api/enrich`, and `/api/lemmatize` (Reading `AI refine`). | Cloud Sync round-trips cleanly (`study_sync.db` isolated from `accounts.db`); all 5 AI endpoints return valid `200` responses served by `gpt-6-luna` (`reasoning_effort=none`) with bounded output tokens; Desktop `v1.6.1` Reading `AI refine` succeeds end-to-end. |
-| 6 | **Rate limits, AI spending protection & Brevo ops** | (a) Verify `X-Real-IP` is logged/used (no spoofed `X-Forwarded-For` bypass); (b) trigger bounded rate limit on a throwaway test subject (`429`); (c) verify `ai_quota.db` & `auth_limits.db` recorded events and test `AI_EMERGENCY_DISABLE=1` briefly (confirm `503` on AI while `/api/session` stays `200`, then remove `AI_EMERGENCY_DISABLE` and restart); (d) check existing Brevo health-report timer & backup timers (`systemctl list-timers 'language-guard*'`). | Rate limits enforce `429`; kill switch enforces `503` fail-closed on AI while keeping auth/sync up; OpenAI monthly billing cap verified in OpenAI Dashboard; Brevo ops alerts, `/etc/caddy/Caddyfile` website routing, and all existing `language-guard*.timer` units remain active and untouched. |
+| 1 | **Real Resend OTP delivery** | `POST /api/register` with Owner test email + password (`>=10` chars). | HTTP `200` (`tx_id`); real email arrives from `LangStudyGuard <noreply@notify.langstudyguard.com>` (`reply-to: mrbin12192003@gmail.com`), 6-digit OTP, DKIM/SPF PASS, zero tracking links, Resend EU log confirmed. |
+| 2 | **Registration, verification & pause check** | (a) Verify wrong OTP (`400`) then valid OTP (`200`); (b) repeat `/api/register` on same email → identical `200` privacy-preserving shape, zero email sent; (c) start a 2nd throwaway pending tx, set `PUBLIC_REGISTRATION_ENABLED=0` + restart, confirm `/api/verify-email` for that pending tx returns `503` and creates no user. | Verified test account gets `email_verified: true`, `plan_tier: "beta_pilot"`, `ai_enabled: true`, `sync_enabled: true`; paused gate blocks all 3 signup paths including pending OTP verification. |
+| 3 | **Same account on Website (`f6dea308`) + Desktop `v1.6.1`** | Log in with the newly registered email + password on `langstudyguard.com` (`f6dea308`) AND in installed Desktop `v1.6.1`. | Exact same `user_id` on both; Desktop `session_still_valid()` succeeds with **0 rows** added to `ai_quota.db`; legacy PBKDF2 account still logs in cleanly. |
+| 4 | **Password reset & session revocation** | Request `/api/password-reset/request` (confirmed working even while `PUBLIC_REGISTRATION_ENABLED=0`) → confirm `/api/password-reset/confirm` with new password. Test old Web + old Desktop `v1.6.1` tokens. | Both old tokens immediately return `401`; new password logs in cleanly on both Website and Desktop `v1.6.1`. |
+| 5 | **Cloud Sync & all 5 AI features** | With the test account, sync a test word and exercise `/api/grade`, `/api/reading`, `/api/listening`, `/api/enrich`, and `/api/lemmatize` (Reading `AI refine`). | Cloud Sync round-trips cleanly (`study_sync.db` separate from `accounts.db`); all 5 AI endpoints return valid `200` on `gpt-6-luna` (`reasoning_effort=none`). |
+| 6 | **Rate limits, AI kill switch & Brevo ops** | (a) Confirm `X-Real-IP` cannot be spoofed across Caddy boundary; (b) trigger bounded rate limit (`429`) on a throwaway key; (c) test `AI_EMERGENCY_DISABLE=1` briefly (`503` on AI while `/api/session` stays `200`, then reset to `0` and restart); (d) confirm OpenAI monthly billing cap in OpenAI Dashboard and check `systemctl list-timers 'language-guard*'`. | `429` rate limits, `503` kill switch, OpenAI billing cap, Brevo ops alerts, `/etc/caddy/Caddyfile` website routing, and all backup/health timers remain healthy and untouched. |
 
-After completing live verification, record the timestamped verification checkpoint in `.ai/current_state.md` and `.ai/agent_playbook/ACTIVE_HANDOFF.md`, then run Personal AI Brain sync (`sync-brain.cmd`).
+## 4. Stage 3 — Explicit Public Activation Gate
+
+Only after **all 6 Stage 2 smoke checks** and the **Caddy `X-Real-IP` verification** pass and the Owner authorizes public opening:
+1. Set `PUBLIC_REGISTRATION_ENABLED=1` in `/opt/language-guard/.env` and restart `language-guard.service`.
+2. Confirm `/api/register` returns `200` and website (`f6dea308`) signup flow is live.
+3. Record the live deployment & verification checkpoint in `.ai/current_state.md` and `.ai/agent_playbook/ACTIVE_HANDOFF.md`, then run Personal AI Brain sync (`sync-brain.cmd`).
+
+## 5. Stage 4 — Pause, Emergency Controls & Safe Recovery / Rollback Policy
+
+**CRITICAL INVARIANT:** Once Public Beta has been activated (`PUBLIC_REGISTRATION_ENABLED=1` or any `scrypt$` user / email-verified user / `pending_registrations` / `password_reset_codes` / `data_requests` row exists), **downgrading to a pre-Public-Beta backend is FORBIDDEN and fails closed (`ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE`)** because doing so would strip `ai_quota.py`, `auth_limits.py`, and/or `scrypt` authentication. The removed `--keep-account-store` flag is also rejected fail-closed.
+
+1. **Pause new public signups immediately (non-destructive, preferred incident control):**
+   - Set `PUBLIC_REGISTRATION_ENABLED=0` in `/opt/language-guard/.env` and run `sudo systemctl restart language-guard.service`.
+   - Immediately blocks `/api/register`, `/api/verify-email` (including previously pending registrations), and `/api/resend-verification` (`503`) while keeping existing PBKDF2 and `scrypt` logins, password recovery, Cloud Sync, and AI 100% online.
+2. **Stop AI spending immediately (non-destructive kill switch):**
+   - Set `AI_EMERGENCY_DISABLE=1` in `/opt/language-guard/.env` and restart `language-guard.service`. All 5 AI routes fail closed (`503`) while auth and Cloud Sync stay online.
+3. **Pre-activation rollback ONLY (before any public activation / before any Public Beta accounts or OTPs exist):**
+   ```bash
+   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard-admin/updates/<backup-id>
+   ```
+   The script stops `language-guard.service` **before** inspecting `accounts.db` and `.env` (eliminating any write race), verifies `ACTIVE=0`, restores the backed-up files and verifies the **actual** backed-up `OPENAI_MODEL` (e.g. `gpt-6-luna`), and leaves live `accounts.db` and `study_sync.db` untouched. If `ACTIVE=1`, it refuses with `ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE` and cleanly restarts `language-guard.service` without mutating any file.
+4. **Post-activation recovery (forward recovery or Public-Beta-to-Public-Beta rollback):**
+   - Prefer deploying a targeted forward fix with `--public-beta` while keeping `PUBLIC_REGISTRATION_ENABLED=0` and/or `AI_EMERGENCY_DISABLE=1` as needed.
+   - Rolling back between two Public Beta builds (where the backup preserves `ai_quota.py`, `auth_limits.py`, `scrypt$` `account_store.py`, and guarded `account_server.py`) IS permitted and preserves `user_id`s, accounts, `study_sync.db`, authentication protections, bounded AI spending, and the actual backed-up `OPENAI_MODEL`.
+   - `accounts-pre-migration.db` (`root:root`, `0600`, excluded from `manifest.txt`) is strictly a disaster-recovery archive for catastrophic SQLite corruption, never for ordinary rollback.
