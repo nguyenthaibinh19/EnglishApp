@@ -195,6 +195,12 @@ def handle_request(path: str, headers, rfile) -> Tuple[int, Dict[str, Any]]:
         except _BodyTimeout:
             return 408, dict(_TIMED_OUT)
         return 401, dict(_UNAUTHORIZED)
+    if not user.get("sync_enabled", True):
+        try:
+            _discard_bounded_body(headers, rfile)
+        except _BodyTimeout:
+            return 408, dict(_TIMED_OUT)
+        return 403, {"error": "Cloud Sync is not enabled for this account."}
     try:
         user_id = user["id"]
     except Exception as error:

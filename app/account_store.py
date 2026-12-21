@@ -1,140 +1,784 @@
-"""Tài khoản người dùng. API key không lưu ở đây và không gửi cho người học."""
+"""Tài khoản người dùng. API key không lưu ở đây và không gửi cho người học.
+
+Free Public Beta identity & security architecture (F1, F3, F4):
+- Additive, transactional, idempotent schema migrations (concurrency-safe via
+  ``BEGIN IMMEDIATE`` + ``busy_timeout``).
+- Preserves legacy accounts (id, username, PBKDF2 hash, sessions, study_sync data).
+  Legacy email-less accounts keep ``email = ''`` and ``email_verified = 0`` (never
+  falsely marked email-verified) while continuing to authenticate by username.
+- Anti-pre-hijacking pending registrations: unverified signups live in
+  ``pending_registrations`` keyed by ``tx_id`` with their own password hash and
+  HMAC-SHA256 keyed OTP hash. Verification atomically activates ONLY the verified
+  registration transaction and invalidates competing pending rows.
+- Modern ``scrypt`` password hashing for new accounts and password changes/resets,
+  while seamlessly verifying legacy PBKDF2-HMAC-SHA256 hashes.
+- Equal Free Public Beta Pilot access for all verified accounts:
+  ``plan_tier = 'beta_pilot'``, ``ai_enabled = 1``, ``sync_enabled = 1``.
+"""
+
+from __future__ import annotations
 
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import sqlite3
+import threading
 import time
+from typing import Any, Dict, Optional, Tuple
 
 DB_FILE = "accounts.db"
+SCHEMA_VERSION = 2
 TOKEN_DAYS = 30
+OTP_TTL_SECONDS = 15 * 60
+OTP_MAX_ATTEMPTS = 5
+RESEND_COOLDOWN_SECONDS = 60
+MIN_NEW_PASSWORD_LEN = 10
+MAX_NEW_PASSWORD_LEN = 128
+
+_EMAIL_RE = re.compile(r"^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$")
+_OTP_RE = re.compile(r"^[0-9]{6}$")
+_SCHEMA_LOCK = threading.Lock()
+_SCRYPT_PREFIX = "scrypt$16384$8$1$"
 
 
-def db_path(folder: str = None) -> str:
+class ConfigurationError(RuntimeError):
+    """Raised when required server security configuration (e.g. OTP secret) is missing."""
+
+
+class CooldownError(ValueError):
+    """Raised when a verification resend is attempted during the cooldown period."""
+
+    def __init__(self, retry_after: int) -> None:
+        self.retry_after = max(1, int(retry_after))
+        super().__init__(
+            f"Please wait {self.retry_after} seconds before requesting another code."
+        )
+
+
+def db_path(folder: Optional[str] = None) -> str:
     root = folder or os.path.dirname(os.path.abspath(__file__))
     return os.path.join(root, DB_FILE)
 
 
-def connect(folder: str = None) -> sqlite3.Connection:
-    connection = sqlite3.connect(db_path(folder))
+def _utc_now_str(ts: Optional[float] = None) -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(ts if ts is not None else time.time()))
+
+
+def _ensure_schema(connection: sqlite3.Connection) -> None:
+    """Additive, transactional, idempotent schema initialization & migration."""
+    with _SCHEMA_LOCK:
+        connection.execute("PRAGMA busy_timeout=5000")
+        try:
+            connection.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:
+            pass
+
+        if not connection.in_transaction:
+            connection.execute("BEGIN IMMEDIATE")
+        try:
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY,
+                    username TEXT UNIQUE NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    salt TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
+                )"""
+            )
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS sessions (
+                    token TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL
+                )"""
+            )
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS schema_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )"""
+            )
+
+            existing_cols = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(users)").fetchall()
+            }
+            additive_columns = (
+                ("email", "TEXT NOT NULL DEFAULT ''"),
+                ("email_verified", "INTEGER NOT NULL DEFAULT 0"),
+                ("plan_tier", "TEXT NOT NULL DEFAULT 'beta_pilot'"),
+                ("ai_enabled", "INTEGER NOT NULL DEFAULT 1"),
+                ("sync_enabled", "INTEGER NOT NULL DEFAULT 1"),
+                ("research_opt_in", "INTEGER NOT NULL DEFAULT 0"),
+                ("research_opt_in_updated_at", "TEXT NOT NULL DEFAULT ''"),
+                ("updated_at", "TEXT NOT NULL DEFAULT ''"),
+            )
+            for col_name, col_def in additive_columns:
+                if col_name not in existing_cols:
+                    connection.execute(
+                        f"ALTER TABLE users ADD COLUMN {col_name} {col_def}"
+                    )
+
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique "
+                "ON users(email) WHERE email != ''"
+            )
+
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS pending_registrations (
+                    tx_id TEXT PRIMARY KEY,
+                    email TEXT NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    salt TEXT NOT NULL,
+                    research_opt_in INTEGER NOT NULL DEFAULT 0,
+                    code_hash TEXT NOT NULL,
+                    code_salt TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    max_attempts INTEGER NOT NULL DEFAULT 5,
+                    resend_available_at INTEGER NOT NULL,
+                    consumed_at INTEGER,
+                    created_at TEXT NOT NULL
+                )"""
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_pending_reg_email "
+                "ON pending_registrations(email, consumed_at)"
+            )
+
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS password_reset_codes (
+                    reset_id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    email TEXT NOT NULL,
+                    code_hash TEXT NOT NULL,
+                    code_salt TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    max_attempts INTEGER NOT NULL DEFAULT 5,
+                    consumed_at INTEGER,
+                    created_at TEXT NOT NULL
+                )"""
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_password_reset_email "
+                "ON password_reset_codes(email, consumed_at)"
+            )
+
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS data_requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    request_type TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'received',
+                    created_at TEXT NOT NULL
+                )"""
+            )
+
+            connection.execute(
+                "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(SCHEMA_VERSION),),
+            )
+            connection.commit()
+        except Exception:
+            try:
+                connection.rollback()
+            except sqlite3.Error:
+                pass
+            raise
+
+
+def connect(folder: Optional[str] = None) -> sqlite3.Connection:
+    path = db_path(folder)
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    connection = sqlite3.connect(path, timeout=5.0)
     connection.row_factory = sqlite3.Row
-    connection.execute(
-        """CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY,
-            username TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL,
-            salt TEXT NOT NULL,
-            active INTEGER NOT NULL DEFAULT 1,
-            created_at TEXT NOT NULL
-        )"""
-    )
-    connection.execute(
-        """CREATE TABLE IF NOT EXISTS sessions (
-            token TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL,
-            expires_at INTEGER NOT NULL
-        )"""
-    )
-    connection.commit()
+    _ensure_schema(connection)
     return connection
 
 
-def _hash_password(password: str, salt: str) -> str:
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 200_000)
+def _hash_password_legacy(password: str, salt: str) -> str:
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("utf-8"), 200_000
+    )
     return digest.hex()
 
 
-def add_user(username: str, password: str, folder: str = None) -> None:
+def _hash_password_modern(password: str, salt: str) -> str:
+    digest = hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=salt.encode("utf-8"),
+        n=16384,
+        r=8,
+        p=1,
+        dklen=32,
+    )
+    return _SCRYPT_PREFIX + digest.hex()
+
+
+def _hash_password(password: str, salt: str) -> str:
+    """Hash a password with modern scrypt for all newly written credentials."""
+    return _hash_password_modern(password, salt)
+
+
+def _verify_password(password: str, salt: str, stored_hash: str) -> bool:
+    """Verify both modern scrypt hashes and legacy PBKDF2-HMAC-SHA256 hashes."""
+    if not stored_hash or not salt:
+        return False
+    if stored_hash.startswith("scrypt$"):
+        parts = stored_hash.split("$")
+        if len(parts) != 5:
+            return False
+        try:
+            n_val = int(parts[1])
+            r_val = int(parts[2])
+            p_val = int(parts[3])
+        except ValueError:
+            return False
+        expected_hex = parts[4]
+        digest = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=salt.encode("utf-8"),
+            n=n_val,
+            r=r_val,
+            p=p_val,
+            dklen=32,
+        ).hex()
+        return len(digest) == len(expected_hex) and hmac.compare_digest(
+            digest, expected_hex
+        )
+    actual = _hash_password_legacy(password, salt)
+    return len(actual) == len(stored_hash) and hmac.compare_digest(actual, stored_hash)
+
+
+def normalize_email(raw_email: str) -> str:
+    email = (raw_email or "").strip().lower()
+    if not email or len(email) > 254 or any(ord(ch) < 32 for ch in email):
+        raise ValueError("Please enter a valid email address.")
+    if not _EMAIL_RE.match(email):
+        raise ValueError("Please enter a valid email address.")
+    local_part, _, domain_part = email.partition("@")
+    if len(local_part) > 64 or ".." in local_part or ".." in domain_part:
+        raise ValueError("Please enter a valid email address.")
+    return email
+
+
+def validate_new_password(password: str) -> None:
+    if not isinstance(password, str):
+        raise ValueError("Password must be between 10 and 128 characters.")
+    if len(password) < MIN_NEW_PASSWORD_LEN or len(password) > MAX_NEW_PASSWORD_LEN:
+        raise ValueError("Password must be between 10 and 128 characters.")
+    if not password.strip():
+        raise ValueError("Password cannot be blank spaces only.")
+
+
+def _require_otp_secret() -> bytes:
+    secret = (os.getenv("OTP_HMAC_SECRET") or "").strip()
+    if len(secret) < 32:
+        raise ConfigurationError("OTP signing secret is not configured.")
+    return secret.encode("utf-8")
+
+
+def _generate_otp() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def _hash_otp(
+    code: str,
+    *,
+    purpose: str,
+    email: str,
+    tx_id: str,
+    code_salt: str,
+    secret: bytes,
+) -> str:
+    msg = f"{purpose}|{email}|{tx_id}|{code_salt}|{code}".encode("utf-8")
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
+
+
+def _user_dict(row: sqlite3.Row) -> Dict[str, Any]:
+    return {
+        "id": int(row["id"]),
+        "username": str(row["username"]),
+        "email": str(row["email"] or ""),
+        "email_verified": bool(row["email_verified"]),
+        "plan_tier": str(row["plan_tier"] or "beta_pilot"),
+        "ai_enabled": bool(row["ai_enabled"]),
+        "sync_enabled": bool(row["sync_enabled"]),
+        "research_opt_in": bool(row["research_opt_in"]),
+        "research_opt_in_updated_at": str(row["research_opt_in_updated_at"] or ""),
+        "created_at": str(row["created_at"] or ""),
+    }
+
+
+def add_user(username: str, password: str, folder: Optional[str] = None) -> None:
+    """CLI/legacy account creation. Preserves legacy >=6 char test/CLI compatibility."""
     name = username.strip().lower()
     if len(name) < 3 or len(password) < 6:
         raise ValueError("Tên tài khoản cần ít nhất 3 ký tự và mật khẩu ít nhất 6 ký tự.")
     salt = secrets.token_hex(16)
+    now_str = _utc_now_str()
     connection = connect(folder)
     try:
+        connection.execute("BEGIN IMMEDIATE")
+        conflict = connection.execute(
+            "SELECT id FROM users WHERE username = ? OR email = ?",
+            (name, name),
+        ).fetchone()
+        if conflict is not None:
+            connection.rollback()
+            raise ValueError(f"Tài khoản “{name}” đã có.")
         connection.execute(
-            "INSERT INTO users (username, password_hash, salt, active, created_at) VALUES (?, ?, ?, 1, ?)",
-            (name, _hash_password(password, salt), salt, time.strftime("%Y-%m-%d %H:%M:%S")),
+            """INSERT INTO users (
+                username, password_hash, salt, active, created_at,
+                email, email_verified, plan_tier, ai_enabled, sync_enabled,
+                research_opt_in, research_opt_in_updated_at, updated_at
+            ) VALUES (?, ?, ?, 1, ?, '', 0, 'beta_pilot', 1, 1, 0, '', ?)""",
+            (name, _hash_password_legacy(password, salt), salt, now_str, now_str),
         )
         connection.commit()
     except sqlite3.IntegrityError as error:
+        try:
+            connection.rollback()
+        except sqlite3.Error:
+            pass
         raise ValueError(f"Tài khoản “{name}” đã có.") from error
     finally:
         connection.close()
 
 
-def list_users(folder: str = None) -> list:
+def list_users(folder: Optional[str] = None) -> list:
     connection = connect(folder)
     try:
         rows = connection.execute(
-            "SELECT username, active, created_at FROM users ORDER BY username"
+            "SELECT username, email, email_verified, plan_tier, active, created_at "
+            "FROM users ORDER BY username"
         ).fetchall()
         return [dict(row) for row in rows]
     finally:
         connection.close()
 
 
-def set_password(username: str, password: str, folder: str = None) -> None:
-    """Đặt mật khẩu mới. Mật khẩu cũ không đọc lại được vì chỉ lưu dạng băm."""
+def set_password(username: str, password: str, folder: Optional[str] = None) -> None:
+    """Admin CLI password update. Revokes all existing sessions for that user."""
     name = username.strip().lower()
     if len(password) < 6:
         raise ValueError("Mật khẩu cần ít nhất 6 ký tự.")
     salt = secrets.token_hex(16)
+    now_str = _utc_now_str()
     connection = connect(folder)
     try:
-        cursor = connection.execute(
-            "UPDATE users SET password_hash = ?, salt = ? WHERE username = ?",
-            (_hash_password(password, salt), salt, name),
-        )
-        if cursor.rowcount == 0:
-            raise ValueError("Không thấy tài khoản này.")
-        connection.execute(
-            "DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)",
-            (name,),
-        )
-        connection.commit()
-    finally:
-        connection.close()
-
-
-def set_active(username: str, active: bool, folder: str = None) -> None:
-    connection = connect(folder)
-    try:
-        cursor = connection.execute(
-            "UPDATE users SET active = ? WHERE username = ?",
-            (1 if active else 0, username.strip().lower()),
-        )
-        if cursor.rowcount == 0:
-            raise ValueError("Không thấy tài khoản này.")
-        if not active:
-            connection.execute(
-                "DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)",
-                (username.strip().lower(),),
-            )
-        connection.commit()
-    finally:
-        connection.close()
-
-
-def login(username: str, password: str, folder: str = None) -> str:
-    name = username.strip().lower()
-    connection = connect(folder)
-    try:
+        connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
-            "SELECT id, password_hash, salt, active FROM users WHERE username = ?",
-            (name,),
+            "SELECT id FROM users WHERE username = ? OR (email = ? AND email_verified = 1)",
+            (name, name),
         ).fetchone()
-        if row is None or not row["active"]:
+        if row is None:
+            connection.rollback()
+            raise ValueError("Không thấy tài khoản này.")
+        uid = int(row["id"])
+        connection.execute(
+            "UPDATE users SET password_hash = ?, salt = ?, updated_at = ? WHERE id = ?",
+            (_hash_password_modern(password, salt), salt, now_str, uid),
+        )
+        connection.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def set_active(username: str, active: bool, folder: Optional[str] = None) -> None:
+    name = username.strip().lower()
+    now_str = _utc_now_str()
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT id FROM users WHERE username = ? OR (email = ? AND email_verified = 1)",
+            (name, name),
+        ).fetchone()
+        if row is None:
+            connection.rollback()
+            raise ValueError("Không thấy tài khoản này.")
+        uid = int(row["id"])
+        connection.execute(
+            "UPDATE users SET active = ?, updated_at = ? WHERE id = ?",
+            (1 if active else 0, now_str, uid),
+        )
+        if not active:
+            connection.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def set_account_permissions(
+    username: str,
+    *,
+    ai_enabled: Optional[bool] = None,
+    sync_enabled: Optional[bool] = None,
+    plan_tier: Optional[str] = None,
+    folder: Optional[str] = None,
+) -> None:
+    """Explicit server-side entitlement update helper (commercial-ready boundary)."""
+    name = username.strip().lower()
+    now_str = _utc_now_str()
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT id, ai_enabled, sync_enabled, plan_tier FROM users "
+            "WHERE username = ? OR (email = ? AND email_verified = 1)",
+            (name, name),
+        ).fetchone()
+        if row is None:
+            connection.rollback()
+            raise ValueError("Không thấy tài khoản này.")
+        uid = int(row["id"])
+        next_ai = int(row["ai_enabled"]) if ai_enabled is None else (1 if ai_enabled else 0)
+        next_sync = int(row["sync_enabled"]) if sync_enabled is None else (1 if sync_enabled else 0)
+        next_tier = str(row["plan_tier"]) if plan_tier is None else str(plan_tier).strip()
+        connection.execute(
+            "UPDATE users SET ai_enabled = ?, sync_enabled = ?, plan_tier = ?, updated_at = ? WHERE id = ?",
+            (next_ai, next_sync, next_tier, now_str, uid),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def start_registration(
+    email: str,
+    password: str,
+    *,
+    research_opt_in: bool = False,
+    folder: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Start an email-verified registration transaction (anti-pre-hijacking).
+
+    Does NOT create an account row in ``users`` and does NOT overwrite other
+    pending transactions for the same email. If the email collides with an
+    existing account email or legacy username, returns ``status='exists'`` with
+    an opaque dummy ``tx_id`` so callers can respond without enumerating accounts.
+    """
+    norm_email = normalize_email(email)
+    validate_new_password(password)
+    secret = _require_otp_secret()
+    ts = int(time.time() if now is None else now)
+    now_str = _utc_now_str(ts)
+
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        existing = connection.execute(
+            "SELECT id FROM users WHERE username = ? OR email = ?",
+            (norm_email, norm_email),
+        ).fetchone()
+        if existing is not None:
+            connection.rollback()
+            return {
+                "status": "exists",
+                "tx_id": secrets.token_urlsafe(24),
+                "email": norm_email,
+                "code": "",
+                "expires_in": OTP_TTL_SECONDS,
+                "resend_after": RESEND_COOLDOWN_SECONDS,
+            }
+
+        # Prune stale expired pending rows older than 24h.
+        connection.execute(
+            "DELETE FROM pending_registrations WHERE expires_at < ?",
+            (ts - 86400,),
+        )
+
+        tx_id = secrets.token_urlsafe(24)
+        pw_salt = secrets.token_hex(16)
+        pw_hash = _hash_password_modern(password, pw_salt)
+        code = _generate_otp()
+        code_salt = secrets.token_hex(16)
+        code_hash = _hash_otp(
+            code,
+            purpose="register",
+            email=norm_email,
+            tx_id=tx_id,
+            code_salt=code_salt,
+            secret=secret,
+        )
+        connection.execute(
+            """INSERT INTO pending_registrations (
+                tx_id, email, password_hash, salt, research_opt_in,
+                code_hash, code_salt, expires_at, attempts, max_attempts,
+                resend_available_at, consumed_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, NULL, ?)""",
+            (
+                tx_id,
+                norm_email,
+                pw_hash,
+                pw_salt,
+                1 if research_opt_in else 0,
+                code_hash,
+                code_salt,
+                ts + OTP_TTL_SECONDS,
+                OTP_MAX_ATTEMPTS,
+                ts + RESEND_COOLDOWN_SECONDS,
+                now_str,
+            ),
+        )
+        connection.commit()
+        return {
+            "status": "pending",
+            "tx_id": tx_id,
+            "email": norm_email,
+            "code": code,
+            "expires_in": OTP_TTL_SECONDS,
+            "resend_after": RESEND_COOLDOWN_SECONDS,
+        }
+    except Exception:
+        try:
+            connection.rollback()
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        connection.close()
+
+
+def resend_registration_code(
+    email: str,
+    tx_id: str,
+    *,
+    folder: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Issue a fresh single-use OTP for an existing unconsumed registration tx."""
+    norm_email = normalize_email(email)
+    tx = (tx_id or "").strip()
+    secret = _require_otp_secret()
+    if not tx:
+        return {"status": "ignored"}
+    ts = int(time.time() if now is None else now)
+
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        existing = connection.execute(
+            "SELECT id FROM users WHERE username = ? OR email = ?",
+            (norm_email, norm_email),
+        ).fetchone()
+        if existing is not None:
+            connection.rollback()
+            return {"status": "ignored"}
+
+        row = connection.execute(
+            "SELECT tx_id, resend_available_at, consumed_at FROM pending_registrations "
+            "WHERE tx_id = ? AND email = ?",
+            (tx, norm_email),
+        ).fetchone()
+        if row is None or row["consumed_at"] is not None:
+            connection.rollback()
+            return {"status": "ignored"}
+
+        if ts < int(row["resend_available_at"]):
+            retry_after = int(row["resend_available_at"]) - ts
+            connection.rollback()
+            raise CooldownError(retry_after)
+
+        code = _generate_otp()
+        code_salt = secrets.token_hex(16)
+        code_hash = _hash_otp(
+            code,
+            purpose="register",
+            email=norm_email,
+            tx_id=tx,
+            code_salt=code_salt,
+            secret=secret,
+        )
+        connection.execute(
+            """UPDATE pending_registrations
+               SET code_hash = ?, code_salt = ?, expires_at = ?, attempts = 0,
+                   resend_available_at = ?
+               WHERE tx_id = ? AND consumed_at IS NULL""",
+            (
+                code_hash,
+                code_salt,
+                ts + OTP_TTL_SECONDS,
+                ts + RESEND_COOLDOWN_SECONDS,
+                tx,
+            ),
+        )
+        connection.commit()
+        return {
+            "status": "resent",
+            "tx_id": tx,
+            "email": norm_email,
+            "code": code,
+            "expires_in": OTP_TTL_SECONDS,
+            "resend_after": RESEND_COOLDOWN_SECONDS,
+        }
+    except Exception:
+        try:
+            connection.rollback()
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        connection.close()
+
+
+def verify_registration(
+    email: str,
+    tx_id: str,
+    code: str,
+    *,
+    folder: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Tuple[str, Dict[str, Any]]:
+    """Atomically verify an OTP bound to ``(email, 'register', tx_id)`` and activate account."""
+    norm_email = normalize_email(email)
+    tx = (tx_id or "").strip()
+    otp = (code or "").strip()
+    secret = _require_otp_secret()
+    if not tx or not _OTP_RE.match(otp):
+        raise ValueError("Verification code is invalid or has expired.")
+    ts = int(time.time() if now is None else now)
+    now_str = _utc_now_str(ts)
+
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT * FROM pending_registrations WHERE tx_id = ? AND email = ?",
+            (tx, norm_email),
+        ).fetchone()
+        if (
+            row is None
+            or row["consumed_at"] is not None
+            or int(row["expires_at"]) <= ts
+            or int(row["attempts"]) >= int(row["max_attempts"])
+        ):
+            connection.rollback()
+            raise ValueError("Verification code is invalid or has expired.")
+
+        expected_hash = str(row["code_hash"])
+        actual_hash = _hash_otp(
+            otp,
+            purpose="register",
+            email=norm_email,
+            tx_id=tx,
+            code_salt=str(row["code_salt"]),
+            secret=secret,
+        )
+        if not hmac.compare_digest(actual_hash, expected_hash):
+            connection.execute(
+                "UPDATE pending_registrations SET attempts = attempts + 1 WHERE tx_id = ?",
+                (tx,),
+            )
+            connection.commit()
+            raise ValueError("Verification code is invalid or has expired.")
+
+        # Atomic check against concurrent account creation for the same email/username.
+        conflict = connection.execute(
+            "SELECT id FROM users WHERE username = ? OR email = ?",
+            (norm_email, norm_email),
+        ).fetchone()
+        if conflict is not None:
+            connection.execute(
+                "UPDATE pending_registrations SET consumed_at = ? WHERE tx_id = ?",
+                (ts, tx),
+            )
+            connection.commit()
+            raise ValueError("Verification could not be completed. Please sign in instead.")
+
+        opt_in = 1 if int(row["research_opt_in"]) else 0
+        opt_in_at = now_str if opt_in else ""
+        cursor = connection.execute(
+            """INSERT INTO users (
+                username, password_hash, salt, active, created_at,
+                email, email_verified, plan_tier, ai_enabled, sync_enabled,
+                research_opt_in, research_opt_in_updated_at, updated_at
+            ) VALUES (?, ?, ?, 1, ?, ?, 1, 'beta_pilot', 1, 1, ?, ?, ?)""",
+            (
+                norm_email,
+                str(row["password_hash"]),
+                str(row["salt"]),
+                now_str,
+                norm_email,
+                opt_in,
+                opt_in_at,
+                now_str,
+            ),
+        )
+        user_id = int(cursor.lastrowid)
+
+        # Consume this transaction AND invalidate all other competing pending txs for this email.
+        connection.execute(
+            "UPDATE pending_registrations SET consumed_at = ? "
+            "WHERE email = ? AND consumed_at IS NULL",
+            (ts, norm_email),
+        )
+
+        token = secrets.token_urlsafe(32)
+        expires = ts + TOKEN_DAYS * 24 * 3600
+        connection.execute(
+            "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
+            (token, user_id, expires),
+        )
+        user_row = connection.execute(
+            "SELECT * FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        connection.commit()
+        return token, _user_dict(user_row)
+    except ValueError:
+        raise
+    except sqlite3.IntegrityError as error:
+        try:
+            connection.rollback()
+        except sqlite3.Error:
+            pass
+        raise ValueError("Verification could not be completed. Please sign in instead.") from error
+    except Exception:
+        try:
+            connection.rollback()
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        connection.close()
+
+
+def login(username: str, password: str, folder: Optional[str] = None) -> str:
+    """Authenticate by legacy username OR verified email. Backward-compatible with v1.6.1."""
+    ident = (username or "").strip().lower()
+    if not ident or not password:
+        raise ValueError("Sai tên tài khoản hoặc mật khẩu.")
+    connection = connect(folder)
+    try:
+        rows = connection.execute(
+            """SELECT id, password_hash, salt, active
+               FROM users
+               WHERE username = ? OR (email = ? AND email_verified = 1)""",
+            (ident, ident),
+        ).fetchall()
+        # Fail closed if ambiguous (>1 row should never happen due to collision checks).
+        if len(rows) != 1:
             raise ValueError("Sai tên tài khoản hoặc mật khẩu.")
-        expected = row["password_hash"]
-        actual = _hash_password(password, row["salt"])
-        if len(actual) != len(expected) or not hmac.compare_digest(actual, expected):
+        row = rows[0]
+        if not row["active"]:
+            raise ValueError("Sai tên tài khoản hoặc mật khẩu.")
+        if not _verify_password(password, str(row["salt"]), str(row["password_hash"])):
             raise ValueError("Sai tên tài khoản hoặc mật khẩu.")
         token = secrets.token_urlsafe(32)
         expires = int(time.time()) + TOKEN_DAYS * 24 * 3600
         connection.execute(
             "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
-            (token, row["id"], expires),
+            (token, int(row["id"]), expires),
         )
         connection.commit()
         return token
@@ -142,17 +786,305 @@ def login(username: str, password: str, folder: str = None) -> str:
         connection.close()
 
 
-def user_for_token(token: str, folder: str = None):
+def user_for_token(token: str, folder: Optional[str] = None) -> Optional[Dict[str, Any]]:
     if not token:
         return None
     connection = connect(folder)
     try:
         row = connection.execute(
-            """SELECT users.id, users.username FROM sessions
+            """SELECT users.*
+               FROM sessions
                JOIN users ON users.id = sessions.user_id
                WHERE sessions.token = ? AND sessions.expires_at > ? AND users.active = 1""",
             (token, int(time.time())),
         ).fetchone()
-        return dict(row) if row else None
+        return _user_dict(row) if row else None
+    finally:
+        connection.close()
+
+
+def logout_token(token: str, folder: Optional[str] = None) -> bool:
+    """Revoke one active bearer session token server-side."""
+    if not token:
+        return False
+    connection = connect(folder)
+    try:
+        cursor = connection.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        connection.commit()
+        return cursor.rowcount > 0
+    finally:
+        connection.close()
+
+
+def change_password(
+    user_id: int,
+    current_password: str,
+    new_password: str,
+    *,
+    folder: Optional[str] = None,
+    now: Optional[float] = None,
+) -> str:
+    """Verify current password, update with scrypt, revoke old sessions, issue fresh token."""
+    validate_new_password(new_password)
+    ts = int(time.time() if now is None else now)
+    now_str = _utc_now_str(ts)
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT id, password_hash, salt, active FROM users WHERE id = ?",
+            (int(user_id),),
+        ).fetchone()
+        if row is None or not row["active"]:
+            connection.rollback()
+            raise ValueError("Account is not available.")
+        if not _verify_password(
+            current_password or "", str(row["salt"]), str(row["password_hash"])
+        ):
+            connection.rollback()
+            raise ValueError("Current password is incorrect.")
+        salt = secrets.token_hex(16)
+        pw_hash = _hash_password_modern(new_password, salt)
+        connection.execute(
+            "UPDATE users SET password_hash = ?, salt = ?, updated_at = ? WHERE id = ?",
+            (pw_hash, salt, now_str, int(user_id)),
+        )
+        connection.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
+        new_token = secrets.token_urlsafe(32)
+        expires = ts + TOKEN_DAYS * 24 * 3600
+        connection.execute(
+            "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
+            (new_token, int(user_id), expires),
+        )
+        connection.commit()
+        return new_token
+    except Exception:
+        try:
+            connection.rollback()
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        connection.close()
+
+
+def request_password_reset(
+    email: str,
+    *,
+    folder: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """Create a single-use password reset OTP for an active, email-verified account."""
+    norm_email = normalize_email(email)
+    secret = _require_otp_secret()
+    ts = int(time.time() if now is None else now)
+    now_str = _utc_now_str(ts)
+
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        user_row = connection.execute(
+            "SELECT id, email FROM users WHERE email = ? AND email_verified = 1 AND active = 1",
+            (norm_email,),
+        ).fetchone()
+        if user_row is None:
+            connection.rollback()
+            return None
+
+        uid = int(user_row["id"])
+        connection.execute(
+            "UPDATE password_reset_codes SET consumed_at = ? "
+            "WHERE user_id = ? AND consumed_at IS NULL",
+            (ts, uid),
+        )
+        reset_id = secrets.token_urlsafe(24)
+        code = _generate_otp()
+        code_salt = secrets.token_hex(16)
+        code_hash = _hash_otp(
+            code,
+            purpose="password_reset",
+            email=norm_email,
+            tx_id=reset_id,
+            code_salt=code_salt,
+            secret=secret,
+        )
+        connection.execute(
+            """INSERT INTO password_reset_codes (
+                reset_id, user_id, email, code_hash, code_salt,
+                expires_at, attempts, max_attempts, consumed_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, ?)""",
+            (
+                reset_id,
+                uid,
+                norm_email,
+                code_hash,
+                code_salt,
+                ts + OTP_TTL_SECONDS,
+                OTP_MAX_ATTEMPTS,
+                now_str,
+            ),
+        )
+        connection.commit()
+        return {
+            "reset_id": reset_id,
+            "email": norm_email,
+            "code": code,
+            "expires_in": OTP_TTL_SECONDS,
+        }
+    except Exception:
+        try:
+            connection.rollback()
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        connection.close()
+
+
+def confirm_password_reset(
+    email: str,
+    code: str,
+    new_password: str,
+    *,
+    folder: Optional[str] = None,
+    now: Optional[float] = None,
+) -> None:
+    """Verify a password reset OTP, update password with scrypt, and revoke all sessions."""
+    norm_email = normalize_email(email)
+    otp = (code or "").strip()
+    validate_new_password(new_password)
+    secret = _require_otp_secret()
+    if not _OTP_RE.match(otp):
+        raise ValueError("Reset code is invalid or has expired.")
+    ts = int(time.time() if now is None else now)
+    now_str = _utc_now_str(ts)
+
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            """SELECT * FROM password_reset_codes
+               WHERE email = ? AND consumed_at IS NULL
+               ORDER BY rowid DESC LIMIT 1""",
+            (norm_email,),
+        ).fetchone()
+        if (
+            row is None
+            or int(row["expires_at"]) <= ts
+            or int(row["attempts"]) >= int(row["max_attempts"])
+        ):
+            connection.rollback()
+            raise ValueError("Reset code is invalid or has expired.")
+
+        expected_hash = str(row["code_hash"])
+        actual_hash = _hash_otp(
+            otp,
+            purpose="password_reset",
+            email=norm_email,
+            tx_id=str(row["reset_id"]),
+            code_salt=str(row["code_salt"]),
+            secret=secret,
+        )
+        if not hmac.compare_digest(actual_hash, expected_hash):
+            connection.execute(
+                "UPDATE password_reset_codes SET attempts = attempts + 1 WHERE reset_id = ?",
+                (str(row["reset_id"]),),
+            )
+            connection.commit()
+            raise ValueError("Reset code is invalid or has expired.")
+
+        uid = int(row["user_id"])
+        user_row = connection.execute(
+            "SELECT id FROM users WHERE id = ? AND email = ? AND email_verified = 1 AND active = 1",
+            (uid, norm_email),
+        ).fetchone()
+        if user_row is None:
+            connection.rollback()
+            raise ValueError("Reset code is invalid or has expired.")
+
+        salt = secrets.token_hex(16)
+        pw_hash = _hash_password_modern(new_password, salt)
+        connection.execute(
+            "UPDATE users SET password_hash = ?, salt = ?, updated_at = ? WHERE id = ?",
+            (pw_hash, salt, now_str, uid),
+        )
+        connection.execute(
+            "UPDATE password_reset_codes SET consumed_at = ? WHERE user_id = ? AND consumed_at IS NULL",
+            (ts, uid),
+        )
+        connection.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+        connection.commit()
+    except ValueError:
+        raise
+    except Exception:
+        try:
+            connection.rollback()
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        connection.close()
+
+
+def set_research_opt_in(
+    user_id: int,
+    opt_in: bool,
+    *,
+    folder: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Update voluntary product-improvement / research learning-statistics consent."""
+    ts = int(time.time() if now is None else now)
+    now_str = _utc_now_str(ts)
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        cursor = connection.execute(
+            """UPDATE users
+               SET research_opt_in = ?, research_opt_in_updated_at = ?, updated_at = ?
+               WHERE id = ? AND active = 1""",
+            (1 if opt_in else 0, now_str, now_str, int(user_id)),
+        )
+        if cursor.rowcount == 0:
+            connection.rollback()
+            raise ValueError("Account is not available.")
+        connection.commit()
+        return {
+            "research_opt_in": bool(opt_in),
+            "research_opt_in_updated_at": now_str,
+        }
+    finally:
+        connection.close()
+
+
+def create_data_request(
+    user_id: int,
+    request_type: str,
+    *,
+    folder: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Record an authenticated GDPR access or deletion request for manual fulfillment."""
+    req_type = (request_type or "").strip().lower()
+    if req_type not in ("access", "deletion"):
+        raise ValueError("Invalid data request type.")
+    ts = int(time.time() if now is None else now)
+    now_str = _utc_now_str(ts)
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        cursor = connection.execute(
+            "INSERT INTO data_requests (user_id, request_type, status, created_at) "
+            "VALUES (?, ?, 'received', ?)",
+            (int(user_id), req_type, now_str),
+        )
+        req_id = int(cursor.lastrowid)
+        connection.commit()
+        return {
+            "request_id": req_id,
+            "request_type": req_type,
+            "status": "received",
+            "created_at": now_str,
+        }
     finally:
         connection.close()

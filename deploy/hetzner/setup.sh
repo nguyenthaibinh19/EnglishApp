@@ -26,9 +26,12 @@ APP_USER="guard"
 FILES=(
   account_server.py
   account_store.py
+  ai_quota.py
   ai_teacher.py
   app_environment.py
+  auth_limits.py
   config.py
+  email_sender.py
   languages.py
   lemmatize_quota.py
   listening.py

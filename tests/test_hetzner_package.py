@@ -17,7 +17,10 @@ import sync_store
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = ROOT / "deploy" / "hetzner" / "setup.sh"
 REQUIRED = (
+    "ai_quota.py",
     "app_environment.py",
+    "auth_limits.py",
+    "email_sender.py",
     "lemmatize_quota.py",
     "sync_http.py",
     "sync_store.py",
@@ -77,4 +80,6 @@ def test_packaged_account_server_imports_without_opening_sync_db(tmp_path):
     assert list(package.rglob("study_sync.db")) == []
     assert list(tmp_path.rglob("study_sync.db")) == []
     assert list(package.rglob("lemmatize_quota.db")) == []
+    assert list(package.rglob("ai_quota.db")) == []
+    assert list(package.rglob("auth_limits.db")) == []
     assert app_sync.exists() == app_existed
