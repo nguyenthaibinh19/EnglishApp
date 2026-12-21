@@ -144,7 +144,7 @@ cp "${SRC}/deploy/hetzner/language-guard-backup.timer" /etc/systemd/system/langu
 
 if [[ ! -f "${APP_DIR}/.env" ]]; then
   if [[ -f "${SRC}/.env" ]]; then
-    grep -E '^(OPENAI_API_KEY|OPENAI_MODEL)=' "${SRC}/.env" > "${APP_DIR}/.env" || true
+    grep -E '^(OPENAI_API_KEY|OPENAI_MODEL|OPENAI_REASONING_EFFORT)=' "${SRC}/.env" > "${APP_DIR}/.env" || true
   fi
 fi
 if ! grep -Eq '^OPENAI_API_KEY=.+' "${APP_DIR}/.env" 2>/dev/null \

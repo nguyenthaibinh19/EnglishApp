@@ -5,8 +5,10 @@
 #
 # Production usage on the Hetzner VPS (from a clean checkout of canonical main):
 #   sudo bash deploy/hetzner/deploy_lemmatize_update.sh langstudyguard.com
+#   # Optional atomic OPENAI_MODEL switch with .env backup & rollback:
+#   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --set-model gpt-6-luna langstudyguard.com
 #
-# Manual rollback to a previously recorded backup directory:
+# Manual rollback to a previously recorded backup directory (restores code, Caddyfile, and .env if modified):
 #   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard/server-updates/<timestamp>
 set -euo pipefail
 
@@ -21,6 +23,7 @@ FAIL_STAGE=""
 MODE="deploy"
 DOMAIN="langstudyguard.com"
 ROLLBACK_DIR=""
+TARGET_MODEL=""
 
 # Exact bounded Python closure updated for /api/lemmatize + persistent quota.
 # Includes app_environment.py (imported at top level by config.py) and lemmatize_quota.py.
@@ -144,6 +147,46 @@ check_rollback_health() {
   return 0
 }
 
+is_safe_model_name() {
+  local m="$1"
+  [[ -n "${m}" ]] || return 1
+  [[ "${m}" =~ ^[A-Za-z0-9._:/-]+$ ]] || return 1
+  return 0
+}
+
+update_env_model() {
+  local env_file="$1"
+  local new_model="$2"
+  local tmp_env
+  tmp_env="$(mktemp)" || return 1
+  chmod 0600 "${tmp_env}" || { rm -f "${tmp_env}"; return 1; }
+  awk -v model="${new_model}" '
+    BEGIN { updated = 0 }
+    /^OPENAI_MODEL=/ {
+      if (!updated) {
+        print "OPENAI_MODEL=" model
+        updated = 1
+      }
+      next
+    }
+    { print }
+    END {
+      if (!updated) {
+        print "OPENAI_MODEL=" model
+      }
+    }
+  ' "${env_file}" > "${tmp_env}" || { rm -f "${tmp_env}"; return 1; }
+  if [[ "${TEST_MODE}" -eq 1 ]]; then
+    mv -f "${tmp_env}" "${env_file}" || { rm -f "${tmp_env}"; return 1; }
+    chmod 0600 "${env_file}" || return 1
+  else
+    install -o "${APP_USER}" -g "${APP_USER}" -m 0600 "${tmp_env}" "${env_file}" || { rm -f "${tmp_env}"; return 1; }
+    rm -f "${tmp_env}"
+  fi
+  grep -Fxq "OPENAI_MODEL=${new_model}" "${env_file}" || return 1
+  return 0
+}
+
 is_safe_manifest_py_relpath() {
   local rel="$1"
   [[ -n "${rel}" ]] || return 1
@@ -196,6 +239,17 @@ validate_backup_manifest() {
         fi
         if [[ ! -f "${bdir}/Caddyfile" || -L "${bdir}/Caddyfile" ]]; then
           echo "Missing backup Caddyfile: ${bdir}/Caddyfile"
+          return 1
+        fi
+        entry_count=$((entry_count + 1))
+        ;;
+      REPLACED_ENV)
+        if [[ "${rel}" != ".env" ]]; then
+          echo "Invalid REPLACED_ENV target: ${rel}"
+          return 1
+        fi
+        if [[ ! -f "${bdir}/.env" || -L "${bdir}/.env" ]]; then
+          echo "Missing backup .env: ${bdir}/.env"
           return 1
         fi
         entry_count=$((entry_count + 1))
@@ -261,6 +315,22 @@ restore_from_backup() {
         install -m 0644 "${bdir}/Caddyfile" "${CADDYFILE_PATH}" || { echo "ROLLBACK_FAILED: install Caddyfile failed"; return 1; }
       fi
       echo "RESTORED Caddyfile"
+    elif [[ "${action}" == "REPLACED_ENV" ]]; then
+      cp -p "${bdir}/.env" "${APP_DIR}/.env" || { echo "ROLLBACK_FAILED: cp .env failed"; return 1; }
+      if [[ "${TEST_MODE}" -eq 0 ]]; then
+        chown "${APP_USER}:${APP_USER}" "${APP_DIR}/.env" || { echo "ROLLBACK_FAILED: chown .env failed"; return 1; }
+        chmod 0600 "${APP_DIR}/.env" || { echo "ROLLBACK_FAILED: chmod .env failed"; return 1; }
+      else
+        chmod 0600 "${APP_DIR}/.env" || { echo "ROLLBACK_FAILED: chmod .env failed"; return 1; }
+      fi
+      local env_bak_sum env_dst_sum
+      env_bak_sum="$(sha256sum "${bdir}/.env" | awk '{print $1}')" || { echo "ROLLBACK_FAILED: sha256sum backup .env failed"; return 1; }
+      env_dst_sum="$(sha256sum "${APP_DIR}/.env" | awk '{print $1}')" || { echo "ROLLBACK_FAILED: sha256sum target .env failed"; return 1; }
+      if [[ -z "${env_bak_sum}" || "${env_bak_sum}" != "${env_dst_sum}" ]]; then
+        echo "ROLLBACK_FAILED: checksum mismatch restoring .env"
+        return 1
+      fi
+      echo "RESTORED .env"
     fi
   done < "${manifest}"
 
@@ -304,6 +374,14 @@ while [[ $# -gt 0 ]]; do
       FAIL_STAGE="${2:-}"
       shift 2
       ;;
+    --set-model)
+      TARGET_MODEL="${2:-}"
+      if ! is_safe_model_name "${TARGET_MODEL}"; then
+        echo "Invalid --set-model value: ${TARGET_MODEL}"
+        exit 1
+      fi
+      shift 2
+      ;;
     -*)
       echo "Unknown option: $1"
       exit 1
@@ -341,6 +419,12 @@ fi
 if [[ "${TEST_MODE}" -eq 0 && ! -x "${PY_BIN}" ]]; then
   echo "Python virtualenv not found at ${PY_BIN}."
   exit 1
+fi
+if [[ -n "${TARGET_MODEL}" ]]; then
+  if [[ ! -f "${APP_DIR}/.env" || -L "${APP_DIR}/.env" ]]; then
+    echo "Refusing --set-model: regular .env file not found at ${APP_DIR}/.env"
+    exit 1
+  fi
 fi
 
 # 1. Verify all source files and required existing peers before touching anything.
@@ -419,6 +503,11 @@ if [[ -f "${CADDYFILE_PATH}" ]]; then
   cp -p "${CADDYFILE_PATH}" "${BACKUP_DIR}/Caddyfile"
   echo "REPLACED_CADDY Caddyfile" >> "${MANIFEST}"
 fi
+if [[ -n "${TARGET_MODEL}" ]]; then
+  cp -p "${APP_DIR}/.env" "${BACKUP_DIR}/.env"
+  chmod 0600 "${BACKUP_DIR}/.env"
+  echo "REPLACED_ENV .env" >> "${MANIFEST}"
+fi
 
 # Verify backup completeness before modifying any live file.
 validate_backup_manifest "${BACKUP_DIR}"
@@ -448,11 +537,15 @@ done
 # 6. Post-copy import check on live APP_DIR before restarting services.
 run_as_app_user "${APP_DIR}" "import account_server, app_environment, lemmatize_quota; print('LIVE_IMPORT_OK')"
 
-# 7. Install validated Caddyfile.
+# 7. Install validated Caddyfile (and optional OPENAI_MODEL update with .env rollback).
 if [[ "${TEST_MODE}" -eq 1 ]]; then
   cp "${TMP_CADDY}" "${CADDYFILE_PATH}"
 else
   install -m 0644 "${TMP_CADDY}" "${CADDYFILE_PATH}"
+fi
+if [[ -n "${TARGET_MODEL}" ]]; then
+  update_env_model "${APP_DIR}/.env" "${TARGET_MODEL}"
+  echo "UPDATED_ENV_MODEL ${TARGET_MODEL}"
 fi
 
 # 8. Restart services and verify live health + existing API compatibility.

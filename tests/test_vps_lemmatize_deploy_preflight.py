@@ -781,3 +781,147 @@ def test_production_branch_test_mode_0_errexit_suppressed_failures_propagate(tmp
     assert r4d.returncode == 0, r4d.stdout + r4d.stderr
     assert "ROLLBACK_COMPLETE" in r4d.stdout
     _assert_legacy_tree_intact(paths)
+
+
+def test_deploy_set_model_and_config_rollback_preserves_secrets(tmp_path):
+    """Verify --set-model updates OPENAI_MODEL with .env backup and rolls back cleanly."""
+    bash = _find_bash()
+    env = os.environ.copy()
+    env["TEST_PYTHON"] = _to_posix(Path(sys.executable))
+
+    # 1. Unsafe model value rejected before touching anything
+    paths_bad = _build_synthetic_legacy_vps(tmp_path / "bad_model")
+    orig_env_bytes = (paths_bad["app_live"] / ".env").read_bytes()
+    r_bad = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_bad["root"]),
+            "--set-model",
+            "gpt-6-luna; rm -rf /",
+            "langstudyguard.com",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_bad.returncode != 0
+    assert (paths_bad["app_live"] / ".env").read_bytes() == orig_env_bytes
+
+    # 2. Failed deploy with --set-model gpt-6-luna -> automatic rollback restores OPENAI_MODEL=gpt-4o-mini
+    paths_auto = _build_synthetic_legacy_vps(tmp_path / "auto_env_rb")
+    (paths_auto["app_live"] / ".env").write_text(
+        "OPENAI_API_KEY=sk-sentinel-keep-me-unchanged\nOPENAI_MODEL=gpt-4o-mini\nSTUDY_SYNC_ENABLED=0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    orig_auto_env = (paths_auto["app_live"] / ".env").read_bytes()
+    r_auto = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_auto["root"]),
+            "--set-model",
+            "gpt-6-luna",
+            "--inject-failure",
+            "health",
+            "langstudyguard.com",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_auto.returncode != 0
+    assert "ROLLBACK_COMPLETE" in r_auto.stdout
+    assert "RESTORED .env" in r_auto.stdout
+    assert (paths_auto["app_live"] / ".env").read_bytes() == orig_auto_env
+    assert "sk-sentinel-keep-me-unchanged" not in r_auto.stdout + r_auto.stderr
+
+    # 3. Successful deploy with --set-model gpt-6-luna -> updates only OPENAI_MODEL, preserves key,
+    #    records REPLACED_ENV .env, rejects missing .env backup on rollback, and manual --rollback restores .env
+    paths_ok = _build_synthetic_legacy_vps(tmp_path / "ok_env_rb")
+    (paths_ok["app_live"] / ".env").write_text(
+        "OPENAI_API_KEY=sk-sentinel-keep-me-unchanged\nOPENAI_MODEL=gpt-4o-mini\nSTUDY_SYNC_ENABLED=0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    orig_ok_env = (paths_ok["app_live"] / ".env").read_bytes()
+    r_ok = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_ok["root"]),
+            "--set-model",
+            "gpt-6-luna",
+            "langstudyguard.com",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_ok.returncode == 0, r_ok.stdout + r_ok.stderr
+    assert "UPDATED_ENV_MODEL gpt-6-luna" in r_ok.stdout
+    assert "sk-sentinel-keep-me-unchanged" not in r_ok.stdout + r_ok.stderr
+    updated_env = (paths_ok["app_live"] / ".env").read_text(encoding="utf-8")
+    assert "OPENAI_MODEL=gpt-6-luna\n" in updated_env
+    assert "OPENAI_MODEL=gpt-4o-mini" not in updated_env
+    assert "OPENAI_API_KEY=sk-sentinel-keep-me-unchanged\n" in updated_env
+    assert "STUDY_SYNC_ENABLED=0\n" in updated_env
+
+    bdir = next(paths_ok["backups"].iterdir())
+    assert "REPLACED_ENV .env" in (bdir / "manifest.txt").read_text(encoding="utf-8")
+    assert (bdir / ".env").read_bytes() == orig_ok_env
+
+    # Missing backup .env must fail pre-validation before restoring anything
+    broken_bdir = tmp_path / "broken_env_bak"
+    shutil.copytree(bdir, broken_bdir)
+    (broken_bdir / ".env").unlink()
+    r_missing = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_ok["root"]),
+            "--rollback",
+            _to_posix(broken_bdir),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_missing.returncode != 0
+    assert "ROLLBACK_COMPLETE" not in r_missing.stdout
+    assert "OPENAI_MODEL=gpt-6-luna" in (paths_ok["app_live"] / ".env").read_text(encoding="utf-8")
+
+    # Manual --rollback restores .env back to OPENAI_MODEL=gpt-4o-mini and restores legacy tree
+    r_rb = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(paths_ok["root"]),
+            "--rollback",
+            _to_posix(bdir),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert r_rb.returncode == 0, r_rb.stdout + r_rb.stderr
+    assert "RESTORED .env" in r_rb.stdout
+    assert "ROLLBACK_COMPLETE" in r_rb.stdout
+    assert (paths_ok["app_live"] / ".env").read_bytes() == orig_ok_env
+
