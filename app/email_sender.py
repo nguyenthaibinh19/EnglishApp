@@ -19,6 +19,10 @@ from dataclasses import dataclass
 from typing import List, Optional
 
 
+DEFAULT_EMAIL_FROM = "LangStudyGuard <noreply@notify.langstudyguard.com>"
+DEFAULT_EMAIL_REPLY_TO = "mrbin12192003@gmail.com"
+
+
 class EmailDeliveryError(RuntimeError):
     """Raised when transactional email delivery is unconfigured or fails."""
 
@@ -69,10 +73,12 @@ class ResendEmailSender(EmailSender):
         *,
         api_key: str,
         from_address: str,
+        reply_to: str = DEFAULT_EMAIL_REPLY_TO,
         timeout_seconds: float = 10.0,
     ) -> None:
         self._api_key = (api_key or "").strip()
         self._from_address = (from_address or "").strip()
+        self._reply_to = (reply_to or "").strip()
         self._timeout = max(2.0, float(timeout_seconds))
         if not self._api_key or not self._from_address:
             raise EmailDeliveryError("Resend email configuration is incomplete.")
@@ -85,6 +91,8 @@ class ResendEmailSender(EmailSender):
             "text": message.text,
             "html": message.html,
         }
+        if self._reply_to:
+            payload["reply_to"] = self._reply_to
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             self.API_URL,
@@ -116,12 +124,13 @@ def build_sender_from_env() -> EmailSender:
         return DisabledEmailSender()
     if provider == "resend":
         api_key = (os.getenv("RESEND_API_KEY") or "").strip()
-        from_address = (
-            os.getenv("EMAIL_FROM") or "LangStudyGuard <noreply@langstudyguard.com>"
-        ).strip()
+        from_address = (os.getenv("EMAIL_FROM") or DEFAULT_EMAIL_FROM).strip()
+        reply_to = (os.getenv("EMAIL_REPLY_TO") or DEFAULT_EMAIL_REPLY_TO).strip()
         if not api_key or not from_address:
             return DisabledEmailSender()
-        return ResendEmailSender(api_key=api_key, from_address=from_address)
+        return ResendEmailSender(
+            api_key=api_key, from_address=from_address, reply_to=reply_to
+        )
     return DisabledEmailSender()
 
 

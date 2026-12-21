@@ -14,7 +14,7 @@
   - Legacy accounts retain exact `id`, `username`, PBKDF2-HMAC-SHA256 verification (no forced password reset), and existing `sessions`. Legacy email-less accounts keep `email = ''` and `email_verified = 0` (never falsely marked verified).
   - Collision guard prevents registering an email matching any existing `users.email` or legacy `users.username`.
   - Desktop `v1.6.1` compatibility: `POST /api/login` accepts `{"username", "password"}` for both legacy usernames and verified email addresses and returns `{"token", "user_id", "username", ...}`.
-- **Transactional email provider:** Abstracted via `app/email_sender.py` (`ResendEmailSender` recommended, `DisabledEmailSender` fail-closed default until Owner configures `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `EMAIL_FROM`).
+- **Transactional email provider (Owner infrastructure verified):** Abstracted via `app/email_sender.py` (`ResendEmailSender`, with `DisabledEmailSender` fail-closed default until configured on VPS). Owner has completed Resend Free-plan setup on verified domain `notify.langstudyguard.com` in **Ireland (`eu-west-1`)** (`DKIM: PASS`, `SPF: PASS`, Sending enabled, Receiving disabled, Click/open tracking disabled), sender `LangStudyGuard <noreply@notify.langstudyguard.com>`, reply-to `mrbin12192003@gmail.com`. Production `RESEND_API_KEY` is stored securely by the Owner for direct VPS configuration post-approval. Existing Brevo ops-notification infrastructure remains completely untouched.
 
 ## 2. Bounded AI Spending & Abuse Proposal (F2 — For Owner Approval)
 

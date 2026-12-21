@@ -739,3 +739,42 @@ def test_f4_voluntary_consent_toggle_and_data_requests(beta_server):
         )[0]
         == 400
     )
+
+
+def test_resend_sender_builds_verified_eu_sender_payload_without_network(monkeypatch):
+    """Verify ResendEmailSender uses verified notify.langstudyguard.com sender and never leaks secrets."""
+    captured = {}
+
+    class _FakeResp:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    def _fake_urlopen(req, timeout=None):
+        captured["url"] = req.full_url
+        captured["auth"] = req.get_header("Authorization")
+        captured["payload"] = json.loads(req.data.decode("utf-8"))
+        captured["timeout"] = timeout
+        return _FakeResp()
+
+    monkeypatch.setenv("EMAIL_PROVIDER", "resend")
+    monkeypatch.setenv("RESEND_API_KEY", "synthetic_test_key_never_real")
+    monkeypatch.delenv("EMAIL_FROM", raising=False)
+    monkeypatch.delenv("EMAIL_REPLY_TO", raising=False)
+    monkeypatch.setattr(email_sender.urllib.request, "urlopen", _fake_urlopen)
+
+    sender = email_sender.build_sender_from_env()
+    assert isinstance(sender, email_sender.ResendEmailSender)
+    msg = email_sender.build_verification_email("learner@example.com", "123456", lang="en")
+    sender.send(msg)
+
+    assert captured["url"] == "https://api.resend.com/emails"
+    assert captured["auth"] == "Bearer synthetic_test_key_never_real"
+    assert captured["payload"]["from"] == "LangStudyGuard <noreply@notify.langstudyguard.com>"
+    assert captured["payload"]["reply_to"] == "mrbin12192003@gmail.com"
+    assert captured["payload"]["to"] == ["learner@example.com"]
+
