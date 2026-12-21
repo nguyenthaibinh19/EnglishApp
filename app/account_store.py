@@ -654,11 +654,15 @@ def prepare_resend_registration_code(
             return {"status": "ignored"}
 
         row = connection.execute(
-            "SELECT tx_id, resend_available_at, consumed_at FROM pending_registrations "
+            "SELECT tx_id, expires_at, resend_available_at, consumed_at FROM pending_registrations "
             "WHERE tx_id = ? AND email = ?",
             (tx, norm_email),
         ).fetchone()
-        if row is None or row["consumed_at"] is not None:
+        if (
+            row is None
+            or row["consumed_at"] is not None
+            or int(row["expires_at"]) <= ts
+        ):
             return {"status": "ignored"}
 
         if ts < int(row["resend_available_at"]):

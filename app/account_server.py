@@ -501,7 +501,14 @@ class Handler(BaseHTTPRequestHandler):
         if not ok_cap:
             self._send(cap_status, {"error": cap_msg})
             return
-        res = account_store.prepare_resend_registration_code(norm_email, tx_id)
+        try:
+            res = account_store.prepare_resend_registration_code(norm_email, tx_id)
+        except account_store.CooldownError:
+            # Enforce actual server-side 60s email cooldown silently (0 emails sent,
+            # 0 email quota consumed, prior valid OTP preserved) while returning the
+            # exact same privacy-preserving 200 response as dummy, expired, unknown,
+            # or consumed transactions so resend never discloses account existence.
+            res = {"status": "cooldown_suppressed"}
         if res["status"] == "resent":
             ok_quota, _q_status, _q_msg = _AUTH_ABUSE_GUARD.try_consume_email_quota(
                 "register"

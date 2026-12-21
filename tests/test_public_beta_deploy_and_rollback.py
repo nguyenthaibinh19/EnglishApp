@@ -1063,8 +1063,8 @@ def test_f2_synthetic_rollback_blocks_unsafe_post_public_downgrade_and_allows_sa
     assert "RESTARTED_SERVICE_AFTER_BLOCKED_ROLLBACK" in res_blk_env.stdout
     assert (paths["app_live"] / "ai_quota.py").is_file()
 
-    # 4. Even after pausing PUBLIC_REGISTRATION_ENABLED=0, once a scrypt user exists,
-    #    downgrade to pre-Public-Beta MUST STILL FAIL CLOSED (and removed --keep-account-store fails closed)!
+    # 4. Even after pausing PUBLIC_REGISTRATION_ENABLED=0 (and even with scrypt users OR empty DB),
+    #    the durable activation marker latched in step 3 keeps pre-Beta downgrade permanently blocked!
     paths["env"].write_text(
         paths["env"].read_text(encoding="utf-8").replace(
             "PUBLIC_REGISTRATION_ENABLED=1", "PUBLIC_REGISTRATION_ENABLED=0"
@@ -1100,7 +1100,7 @@ def test_f2_synthetic_rollback_blocks_unsafe_post_public_downgrade_and_allows_sa
     )
     assert res_blk_scrypt.returncode != 0
     assert "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE" in res_blk_scrypt.stdout
-    assert "scrypt_users=1" in res_blk_scrypt.stdout
+    assert "durable Public Beta activation marker present" in res_blk_scrypt.stdout
     assert (paths["app_live"] / "ai_quota.py").is_file()
     assert (paths["app_live"] / "auth_limits.py").is_file()
 
@@ -1391,7 +1391,32 @@ grep -Fxq "start language-guard.service" "${{SYSCTL_LOG}}"
 [[ -f "${{APP_OK}}/ai_quota.py" && -f "${{APP_OK}}/auth_limits.py" ]]
 echo "PASS_LINUX_UNSAFE_DOWNGRADE_BLOCKED_AND_SERVICE_RESTARTED"
 
-# 4. Safe Public-Beta-to-Public-Beta deploy + rollback verifies actual backed-up gpt-6-luna model
+# 4. Verify durable root-owned activation marker was latched, is root:root:600 unreadable by daemon,
+#    and STILL blocks pre-Beta downgrade even after pausing .env AND wiping accounts.db completely empty!
+MARKER="${{WORK}}/admin-backups/public-beta-activated.marker"
+[[ -f "${{MARKER}}" ]]
+[[ "$(stat -c '%U:%G:%a' "${{MARKER}}")" == "root:root:600" ]]
+if su -s /bin/bash daemon -c "cat '${{MARKER}}'" >/dev/null 2>&1; then
+  echo "FAIL: daemon read root-only activation marker" >&2; exit 1
+fi
+if su -s /bin/bash daemon -c "rm -f '${{MARKER}}'" >/dev/null 2>&1; then
+  echo "FAIL: daemon removed root-only activation marker" >&2; exit 1
+fi
+su -s /bin/bash daemon -c "/usr/bin/python3 - '${{APP_OK}}/accounts.db'" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("DELETE FROM users")
+c.commit()
+c.close()
+PY
+BLOCK_EMPTY_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR_PRE}}" 2>&1 || true)"
+echo "${{BLOCK_EMPTY_OUT}}" | grep -q "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE"
+echo "${{BLOCK_EMPTY_OUT}}" | grep -q "durable Public Beta activation marker present"
+[[ -f "${{APP_OK}}/ai_quota.py" && -f "${{APP_OK}}/auth_limits.py" ]]
+echo "PASS_LINUX_MARKER_BLOCKS_EVEN_EMPTY_DB"
+
+# 5. Safe Public-Beta-to-Public-Beta deploy + rollback verifies actual backed-up gpt-6-luna model
+#    AND preserves the durable activation marker!
 DEPLOY2_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" main --public-beta --set-model gpt-6-luna 2>&1)" || {{ echo "DEPLOY2_FAILED:"; echo "${{DEPLOY2_OUT}}"; exit 1; }}
 BDIR_SAFE="$(find "${{BACKUP_ROOT}}" -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
 [[ "${{BDIR_SAFE}}" != "${{BDIR_PRE}}" ]]
@@ -1399,6 +1424,7 @@ RB_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup 
 echo "${{RB_OUT}}" | grep -q "ROLLBACK_COMPLETE"
 echo "${{RB_OUT}}" | grep -q "EFFECTIVE_MODEL_OK model=gpt-6-luna"
 [[ -f "${{APP_OK}}/ai_quota.py" && -f "${{APP_OK}}/auth_limits.py" ]]
+[[ -f "${{MARKER}}" && "$(stat -c '%U:%G:%a' "${{MARKER}}")" == "root:root:600" ]]
 [[ "$(stat -c '%U:%G:%a' "${{APP_OK}}/.env")" == "daemon:daemon:600" ]]
 [[ "$(sha256sum "${{SENTINEL}}" | awk '{{print $1}}')" == "${{SENTINEL_SHA}}" ]]
 echo "PASS_LINUX_SAFE_BETA_TO_BETA_ROLLBACK_OK"
@@ -1417,6 +1443,345 @@ echo "PASS_LINUX_SAFE_BETA_TO_BETA_ROLLBACK_OK"
         "PASS_LINUX_SQLITE_SYMLINK_BLOCKED",
         "PASS_LINUX_PUBLIC_BETA_DEPLOY_OK",
         "PASS_LINUX_UNSAFE_DOWNGRADE_BLOCKED_AND_SERVICE_RESTARTED",
+        "PASS_LINUX_MARKER_BLOCKS_EVEN_EMPTY_DB",
         "PASS_LINUX_SAFE_BETA_TO_BETA_ROLLBACK_OK",
     ):
         assert marker in stdout, f"Missing {marker}\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}"
+
+
+# ============================================================================
+# Issue 1: Consistent /api/resend-verification across real/dummy/expired/unknown/consumed
+# ============================================================================
+
+
+def test_issue1_resend_responses_consistent_across_all_tx_states_and_cooldown(
+    isolated_beta_server,
+):
+    base = isolated_beta_server["base"]
+    mailer = isolated_beta_server["mailer"]
+    accounts_dir = isolated_beta_server["accounts_dir"]
+
+    # 1. Create an existing verified account
+    st, r0 = _post(
+        f"{base}/api/register",
+        {"email": "existing-user@example.com", "password": "ValidPassword123"},
+        headers={"X-Real-IP": "198.51.100.60"},
+    )
+    assert st == 200
+    st, _ = _post(
+        f"{base}/api/verify-email",
+        {
+            "email": "existing-user@example.com",
+            "tx_id": r0["tx_id"],
+            "code": _extract_otp(mailer.messages[-1]),
+        },
+        headers={"X-Real-IP": "198.51.100.60"},
+    )
+    assert st == 200
+
+    # 2. Register existing email (dummy tx_id) AND new email (genuine tx_id)
+    sent_before_dummy = len(mailer.messages)
+    st_dum_reg, reg_dummy = _post(
+        f"{base}/api/register",
+        {"email": "existing-user@example.com", "password": "ValidPassword123"},
+        headers={"X-Real-IP": "198.51.100.61"},
+    )
+    assert st_dum_reg == 200
+    assert len(mailer.messages) == sent_before_dummy
+
+    st_new_reg, reg_new = _post(
+        f"{base}/api/register",
+        {"email": "brand-new-resend@example.com", "password": "ValidPassword123"},
+        headers={"X-Real-IP": "198.51.100.62"},
+    )
+    assert st_new_reg == 200
+    assert len(mailer.messages) == sent_before_dummy + 1
+    initial_otp = _extract_otp(mailer.messages[-1])
+
+    # 3. Also create an expired pending transaction
+    st_exp_reg, reg_exp = _post(
+        f"{base}/api/register",
+        {"email": "expired-tx@example.com", "password": "ValidPassword123"},
+        headers={"X-Real-IP": "198.51.100.63"},
+    )
+    assert st_exp_reg == 200
+    conn = sqlite3.connect(str(accounts_dir / account_store.DB_FILE))
+    try:
+        conn.execute(
+            "UPDATE pending_registrations SET expires_at = 1, resend_available_at = 0 WHERE tx_id = ?",
+            (reg_exp["tx_id"],),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    sent_before_resends = len(mailer.messages)
+
+    # 4. Immediate resend across ALL 4 states (real-in-cooldown, dummy, expired, unknown)
+    #    MUST return exact identical HTTP 200 payload and send ZERO emails!
+    st_real_cd, body_real_cd = _post(
+        f"{base}/api/resend-verification",
+        {"email": "brand-new-resend@example.com", "tx_id": reg_new["tx_id"]},
+        headers={"X-Real-IP": "198.51.100.70"},
+    )
+    st_dummy, body_dummy = _post(
+        f"{base}/api/resend-verification",
+        {"email": "existing-user@example.com", "tx_id": reg_dummy["tx_id"]},
+        headers={"X-Real-IP": "198.51.100.71"},
+    )
+    st_expired, body_expired = _post(
+        f"{base}/api/resend-verification",
+        {"email": "expired-tx@example.com", "tx_id": reg_exp["tx_id"]},
+        headers={"X-Real-IP": "198.51.100.72"},
+    )
+    st_unknown, body_unknown = _post(
+        f"{base}/api/resend-verification",
+        {"email": "nobody@example.com", "tx_id": "unknown-tx-does-not-exist"},
+        headers={"X-Real-IP": "198.51.100.73"},
+    )
+
+    assert st_real_cd == st_dummy == st_expired == st_unknown == 200
+    assert body_real_cd == body_dummy == body_expired == body_unknown
+    assert body_real_cd["ok"] is True
+    assert body_real_cd["resend_after"] == account_store.RESEND_COOLDOWN_SECONDS
+    # Server-side 60s cooldown was genuinely enforced (ZERO emails sent!)
+    assert len(mailer.messages) == sent_before_resends
+
+    # 5. Cooldown-suppressed resend did NOT invalidate initial_otp; verify succeeds -> tx becomes consumed!
+    st_ver, _ = _post(
+        f"{base}/api/verify-email",
+        {
+            "email": "brand-new-resend@example.com",
+            "tx_id": reg_new["tx_id"],
+            "code": initial_otp,
+        },
+        headers={"X-Real-IP": "198.51.100.74"},
+    )
+    assert st_ver == 200
+
+    # Consumed tx resend ALSO returns exact same HTTP 200 body and sends 0 emails
+    st_consumed, body_consumed = _post(
+        f"{base}/api/resend-verification",
+        {"email": "brand-new-resend@example.com", "tx_id": reg_new["tx_id"]},
+        headers={"X-Real-IP": "198.51.100.75"},
+    )
+    assert st_consumed == 200
+    assert body_consumed == body_real_cd
+    assert len(mailer.messages) == sent_before_resends
+
+    # 6. After 60s cooldown passes on an active pending tx, resend DOES deliver a fresh OTP
+    st_r2, reg2 = _post(
+        f"{base}/api/register",
+        {"email": "after-cooldown@example.com", "password": "ValidPassword123"},
+        headers={"X-Real-IP": "198.51.100.76"},
+    )
+    assert st_r2 == 200
+    conn = sqlite3.connect(str(accounts_dir / account_store.DB_FILE))
+    try:
+        conn.execute(
+            "UPDATE pending_registrations SET resend_available_at = 0 WHERE tx_id = ?",
+            (reg2["tx_id"],),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    sent_before_real = len(mailer.messages)
+    st_after, body_after = _post(
+        f"{base}/api/resend-verification",
+        {"email": "after-cooldown@example.com", "tx_id": reg2["tx_id"]},
+        headers={"X-Real-IP": "198.51.100.77"},
+    )
+    assert st_after == 200
+    assert body_after == body_real_cd
+    assert len(mailer.messages) == sent_before_real + 1
+    fresh_otp = _extract_otp(mailer.messages[-1])
+    st_v2, _ = _post(
+        f"{base}/api/verify-email",
+        {
+            "email": "after-cooldown@example.com",
+            "tx_id": reg2["tx_id"],
+            "code": fresh_otp,
+        },
+        headers={"X-Real-IP": "198.51.100.77"},
+    )
+    assert st_v2 == 200
+
+
+# ============================================================================
+# Issue 2: Durable root-owned activation marker survives pause & empty DB
+# ============================================================================
+
+
+def test_issue2_durable_activation_marker_survives_pause_and_empty_db(tmp_path):
+    bash = _find_bash()
+    paths = _build_pre_pr50_vps(tmp_path, env_model="gpt-6-luna")
+    env = os.environ.copy()
+    env["TEST_PYTHON"] = _to_posix(Path(sys.executable))
+
+    # 1. Deploy --public-beta (signup still disabled = 0, marker does not exist yet)
+    r_dep = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--public-beta",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert r_dep.returncode == 0, r_dep.stdout + r_dep.stderr
+    bdir_pre = list(paths["backups"].iterdir())[0]
+    marker_file = tmp_path / "admin" / "public-beta-activated.marker"
+    assert not marker_file.exists()
+
+    # 2. Record durable activation marker BEFORE first authorized activation (private live smoke)
+    r_mark = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--record-public-beta-activation",
+            "--reason",
+            "private-live-smoke",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+        check=False,
+    )
+    assert r_mark.returncode == 0, r_mark.stdout + r_mark.stderr
+    assert "ACTIVATION_MARKER_RECORDED" in r_mark.stdout
+    assert marker_file.is_file()
+    marker_text = marker_file.read_text(encoding="utf-8")
+    assert "reason=private-live-smoke" in marker_text
+
+    # Re-running is idempotent and preserves original marker content
+    r_mark2 = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--record-public-beta-activation",
+            "--reason",
+            "public-activation",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+        check=False,
+    )
+    assert r_mark2.returncode == 0
+    assert "ACTIVATION_MARKER_PRESENT" in r_mark2.stdout
+    assert marker_file.read_text(encoding="utf-8") == marker_text
+
+    # 3. Simulate pause (PUBLIC_REGISTRATION_ENABLED=0) AND completely empty accounts.db
+    assert "PUBLIC_REGISTRATION_ENABLED=0" in paths["env"].read_text(encoding="utf-8")
+    conn = sqlite3.connect(str(paths["accounts_db"]))
+    try:
+        conn.execute("DELETE FROM users")
+        conn.execute("DELETE FROM sessions")
+        conn.commit()
+    finally:
+        conn.close()
+
+    # 4. Pre-Public-Beta downgrade MUST STILL BE BLOCKED even with paused .env & empty DB!
+    r_blk = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--rollback",
+            _to_posix(bdir_pre),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert r_blk.returncode != 0
+    assert "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE" in r_blk.stdout
+    assert "durable Public Beta activation marker present" in r_blk.stdout
+    assert (paths["app_live"] / "ai_quota.py").is_file()
+    assert (paths["app_live"] / "auth_limits.py").is_file()
+    assert marker_file.is_file()
+
+    # 5. Forward recovery (--public-beta) + compatible Beta-to-Beta rollback STILL SUCCEED
+    #    and NEVER remove the durable activation marker!
+    r_fwd = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--public-beta",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert r_fwd.returncode == 0, r_fwd.stdout + r_fwd.stderr
+    bdir_beta = sorted(paths["backups"].iterdir())[-1]
+
+    r_beta_rb = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--rollback",
+            _to_posix(bdir_beta),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert r_beta_rb.returncode == 0, r_beta_rb.stdout + r_beta_rb.stderr
+    assert "ROLLBACK_COMPLETE" in r_beta_rb.stdout
+    assert marker_file.read_text(encoding="utf-8") == marker_text
+
+    # Pre-Beta downgrade remains permanently blocked after Beta-to-Beta rollback too
+    r_blk2 = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--rollback",
+            _to_posix(bdir_pre),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert r_blk2.returncode != 0
+    assert "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE" in r_blk2.stdout

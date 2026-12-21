@@ -32,9 +32,14 @@
 #   # 4. Full /api/lemmatize + Caddy edge-timeout update:
 #   sudo bash deploy/hetzner/deploy_lemmatize_update.sh langstudyguard.com
 #
+# Record durable root-owned Public Beta activation marker BEFORE first authorized activation
+# (including Owner-authorized private live smoke):
+#   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --record-public-beta-activation --reason private-live-smoke
+#
 # Manual rollback to a previously recorded backup directory (scoped strictly to changed files):
 #   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard-admin/updates/<backup-id>
-#   # Note: downgrading to a pre-Public-Beta backend is refused after public activation (fail closed).
+#   # Note: once the durable activation marker exists or Public Beta state is detected, downgrading to a
+#   # pre-Public-Beta backend is permanently refused (fail closed), even after pausing or clearing the DB.
 #   # After activation, prefer PUBLIC_REGISTRATION_ENABLED=0, AI_EMERGENCY_DISABLE=1, or forward recovery.
 set -euo pipefail
 
@@ -56,6 +61,8 @@ TARGET_MODEL=""
 AI_ONLY=0
 PUBLIC_BETA=0
 SKIP_CADDY=0
+ACTIVATION_MARKER_PATH=""
+ACTIVATION_REASON="authorized-activation"
 
 # Exact bounded Python closure updated for full / public-beta backend deployment:
 # covers /api/lemmatize, persistent quotas, GPT-6 Luna, self-registration, OTP email,
@@ -1164,6 +1171,139 @@ is_safe_model_name() {
   return 0
 }
 
+get_activation_marker_path() {
+  if [[ -n "${ACTIVATION_MARKER_PATH}" ]]; then
+    printf '%s\n' "${ACTIVATION_MARKER_PATH}"
+    return 0
+  fi
+  if [[ "${TEST_MODE}" -eq 1 && -n "${TEST_ROOT:-}" ]]; then
+    printf '%s/admin/public-beta-activated.marker\n' "${TEST_ROOT}"
+    return 0
+  fi
+  printf '%s/public-beta-activated.marker\n' "$(dirname "${BACKUP_ROOT}")"
+  return 0
+}
+
+record_public_beta_activation_marker() {
+  local reason="${1:-authorized-activation}"
+  if ! is_safe_model_name "${reason}"; then
+    echo "ACTIVATION_MARKER_FAILED: invalid reason ${reason}"
+    return 1
+  fi
+  local marker marker_dir
+  marker="$(get_activation_marker_path)"
+  marker_dir="$(dirname "${marker}")"
+
+  # Validate parent hierarchy before creating admin dir.
+  validate_root_backup_hierarchy "${marker_dir}" 0 || return 1
+  if [[ "${TEST_MODE}" -eq 0 ]]; then
+    install -d -o root -g root -m 0700 "${marker_dir}" || return 1
+  else
+    mkdir -p "${marker_dir}" || return 1
+    chmod 0700 "${marker_dir}" || return 1
+  fi
+  validate_root_backup_hierarchy "${marker_dir}" 1 || return 1
+
+  local enforce_root_uid="0"
+  if [[ "${TEST_MODE}" -eq 0 && "$(uname -s)" == "Linux" ]]; then
+    enforce_root_uid="1"
+  fi
+  local py_marker
+  py_marker="$(to_py_path "${marker}")"
+  run_root_python - "${py_marker}" "${reason}" "${enforce_root_uid}" <<'PY' || return 1
+import datetime
+import os
+import stat
+import sys
+
+marker_path = sys.argv[1]
+reason = sys.argv[2]
+enforce_root = sys.argv[3] == "1"
+
+if os.path.lexists(marker_path):
+    st = os.lstat(marker_path)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        print(f"ACTIVATION_MARKER_FAILED: marker is symlink or non-regular file: {marker_path}")
+        sys.exit(1)
+    if enforce_root:
+        if st.st_uid != 0:
+            print(f"ACTIVATION_MARKER_FAILED: marker not root-owned (uid={st.st_uid})")
+            sys.exit(1)
+        if stat.S_IMODE(st.st_mode) & 0o077:
+            print(f"ACTIVATION_MARKER_FAILED: marker must be mode 0600 (got {oct(stat.S_IMODE(st.st_mode))})")
+            sys.exit(1)
+    print(f"ACTIVATION_MARKER_PRESENT {marker_path}")
+    sys.exit(0)
+
+now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+payload = f"activated_at={now_iso}\nreason={reason}\nschema_version=2\n".encode("utf-8")
+
+if os.name == "posix":
+    fd = os.open(marker_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        view = memoryview(payload)
+        written = 0
+        while written < len(view):
+            written += os.write(fd, view[written:])
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    if enforce_root and os.geteuid() == 0:
+        os.lchown(marker_path, 0, 0)
+        os.chmod(marker_path, 0o600)
+else:
+    with open(marker_path, "wb") as f:
+        f.write(payload)
+    try:
+        os.chmod(marker_path, 0o600)
+    except OSError:
+        pass
+print(f"ACTIVATION_MARKER_RECORDED {marker_path}")
+PY
+  return 0
+}
+
+check_public_beta_activation_marker() {
+  local marker marker_dir
+  marker="$(get_activation_marker_path)"
+  marker_dir="$(dirname "${marker}")"
+  if [[ -e "${marker_dir}" || -L "${marker_dir}" ]]; then
+    validate_root_backup_hierarchy "${marker_dir}" 1 || {
+      echo "MARKER_INVALID"
+      return 1
+    }
+  fi
+  local enforce_root_uid="0"
+  if [[ "${TEST_MODE}" -eq 0 && "$(uname -s)" == "Linux" ]]; then
+    enforce_root_uid="1"
+  fi
+  local py_marker
+  py_marker="$(to_py_path "${marker}")"
+  run_root_python - "${py_marker}" "${enforce_root_uid}" <<'PY' || return 1
+import os
+import stat
+import sys
+
+marker_path = sys.argv[1]
+enforce_root = sys.argv[2] == "1"
+
+if not os.path.lexists(marker_path):
+    print("MARKER_ABSENT")
+    sys.exit(0)
+st = os.lstat(marker_path)
+if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+    print("MARKER_INVALID")
+    sys.exit(1)
+if enforce_root:
+    if st.st_uid != 0 or (stat.S_IMODE(st.st_mode) & 0o077):
+        print("MARKER_INVALID")
+        sys.exit(1)
+print("MARKER_ACTIVE")
+PY
+  return 0
+}
+
 validate_env_model_file() {
   # Drops privileges permanently to APP_USER on Linux and opens APP_DIR/.env via
   # dir_fd + O_NOFOLLOW (never follows symlinks, never executes guard venv).
@@ -1825,10 +1965,21 @@ restore_from_backup() {
     fi
   fi
 
-  # If rolling back to a pre-Public-Beta target, stop language-guard.service FIRST so no
-  # concurrent credential writes can race with inspection, then fail closed if Public Beta
-  # has been activated or any Public Beta account/OTP state exists.
+  # If rolling back to a pre-Public-Beta target:
+  # 1. Check the durable root-owned activation marker FIRST (survives pause, restart, and empty DB).
+  # 2. If absent, stop language-guard.service FIRST so no concurrent credential writes can race with
+  #    inspection, then inspect live .env / accounts.db (latching the marker if ACTIVE=1).
   if [[ "${downgrades_public_beta}" -eq 1 ]]; then
+    local marker_status
+    marker_status="$(check_public_beta_activation_marker)" || {
+      echo "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE: durable Public Beta activation marker invalid or untrusted (${downgrade_reasons# }). Refusing downgrade to pre-Public-Beta backend."
+      return 1
+    }
+    if [[ "${marker_status}" == "MARKER_ACTIVE" ]]; then
+      echo "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE: durable Public Beta activation marker present ($(get_activation_marker_path); ${downgrade_reasons# }). Pre-Public-Beta downgrade is permanently refused after activation, even when paused or with an empty database. Use PUBLIC_REGISTRATION_ENABLED=0, AI_EMERGENCY_DISABLE=1, compatible Beta-to-Beta rollback, or forward recovery."
+      return 1
+    fi
+
     if ! stop_account_service_for_inspection; then
       echo "ROLLBACK_FAILED: unable to stop language-guard.service before downgrade safety inspection"
       return 1
@@ -1840,6 +1991,9 @@ restore_from_backup() {
       return 1
     }
     if [[ "${pb_state}" != ACTIVE=0* ]]; then
+      # Permanently latch the durable root-owned marker so subsequent pauses or DB cleanups
+      # cannot re-enable pre-Public-Beta downgrades.
+      record_public_beta_activation_marker "latched-during-blocked-rollback" >/dev/null || true
       echo "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE: refusing downgrade to pre-Public-Beta backend (${downgrade_reasons# }; ${pb_state}). After public activation, preserve authentication and AI spending safeguards by using PUBLIC_REGISTRATION_ENABLED=0, AI_EMERGENCY_DISABLE=1, or forward recovery."
       start_account_service_after_blocked_rollback || true
       return 1
@@ -1921,6 +2075,18 @@ while [[ $# -gt 0 ]]; do
       ROLLBACK_DIR="${2:-}"
       shift 2
       ;;
+    --record-public-beta-activation)
+      MODE="record-activation"
+      shift
+      ;;
+    --reason)
+      ACTIVATION_REASON="${2:-}"
+      if ! is_safe_model_name "${ACTIVATION_REASON}"; then
+        echo "Invalid --reason value: ${ACTIVATION_REASON}"
+        exit 1
+      fi
+      shift 2
+      ;;
     --synthetic-test-root)
       # Isolated unit-test harness only; refuses production paths.
       TEST_ROOT="${2:-}"
@@ -1983,6 +2149,11 @@ if [[ "${TEST_MODE}" -eq 0 && "${EUID}" -ne 0 ]]; then
 fi
 
 verify_trusted_system_python || exit 1
+
+if [[ "${MODE}" == "record-activation" ]]; then
+  record_public_beta_activation_marker "${ACTIVATION_REASON}"
+  exit $?
+fi
 
 if [[ "${MODE}" == "rollback" ]]; then
   if [[ -z "${ROLLBACK_DIR}" || ! -d "${ROLLBACK_DIR}" ]]; then
@@ -2197,6 +2368,14 @@ restart_services "deploy" "${touch_caddy}" || exit 1
 check_live_health "${touch_caddy}" "${check_lemmatize}" "${PUBLIC_BETA}" || exit 1
 if [[ -n "${TARGET_MODEL}" ]]; then
   verify_effective_runtime_model "${TARGET_MODEL}" || exit 1
+fi
+
+if [[ "${PUBLIC_BETA}" -eq 1 ]]; then
+  local post_pb_state
+  post_pb_state="$(safe_app_fs inspect-public-beta-state "${py_app_dir}" "${TEST_MODE}")" || exit 1
+  if [[ "${post_pb_state}" != ACTIVE=0* ]]; then
+    record_public_beta_activation_marker "observed-active-public-beta" || exit 1
+  fi
 fi
 
 LIVE_MODIFIED=0
