@@ -59,9 +59,9 @@ def _get_email_sender() -> email_sender.EmailSender:
 
 
 def _public_registration_enabled() -> bool:
-    """Allow pausing new public signups without rolling back scrypt or breaking existing users."""
-    raw = (os.getenv("PUBLIC_REGISTRATION_ENABLED") or "1").strip().lower()
-    return raw not in ("0", "false", "no", "off")
+    """Fail closed: public registration is disabled unless explicitly set to '1' or 'true'."""
+    raw = (os.getenv("PUBLIC_REGISTRATION_ENABLED") or "").strip().lower()
+    return raw in ("1", "true")
 
 
 def _reset_lemmatize_guard(*, clear_db: bool = True) -> None:
@@ -377,7 +377,7 @@ class Handler(BaseHTTPRequestHandler):
         if not _public_registration_enabled():
             self._send(
                 503,
-                {"error": "Public registration is temporarily paused."},
+                {"error": "Public registration is currently disabled."},
             )
             return
         raw_email = str(payload.get("email") or "")
@@ -408,33 +408,40 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
 
-        tx = account_store.start_registration(
+        # Check email quota BEFORE account lookup so exhausted budget fails uniformly
+        # for existing and non-existing emails (no account-existence oracle).
+        ok_cap, cap_status, cap_msg = _AUTH_ABUSE_GUARD.check_email_quota("register")
+        if not ok_cap:
+            self._send(cap_status, {"error": cap_msg})
+            return
+
+        tx = account_store.stage_registration(
             norm_email, password, research_opt_in=raw_opt_in
         )
         if tx["status"] == "pending":
-            ok_quota, q_status, q_msg = _AUTH_ABUSE_GUARD.try_consume_email_quota(
+            ok_quota, _q_status, _q_msg = _AUTH_ABUSE_GUARD.try_consume_email_quota(
                 "register"
             )
             if not ok_quota:
-                self._send(q_status, {"error": q_msg})
-                return
-            msg = email_sender.build_verification_email(
-                norm_email,
-                tx["code"],
-                expires_minutes=account_store.OTP_TTL_SECONDS // 60,
-                lang=lang,
-            )
-            try:
-                sender.send(msg)
-            except email_sender.EmailDeliveryError:
-                sys.stderr.write("[email] registration delivery failed\n")
-                self._send(
-                    503,
-                    {"error": "Unable to send verification email right now. Please try again later."},
+                account_store.abort_registration(tx["tx_id"])
+                sys.stderr.write("[email] registration quota exhausted mid-flight\n")
+            else:
+                msg = email_sender.build_verification_email(
+                    norm_email,
+                    tx["code"],
+                    expires_minutes=account_store.OTP_TTL_SECONDS // 60,
+                    lang=lang,
                 )
-                return
+                try:
+                    sender.send(msg)
+                except email_sender.EmailDeliveryError:
+                    account_store.abort_registration(tx["tx_id"])
+                    sys.stderr.write("[email] registration delivery failed\n")
+                else:
+                    account_store.activate_registration(tx["tx_id"])
 
-        # Privacy-preserving response: identical shape whether email was new or already taken.
+        # Privacy-preserving response: identical shape whether email was new, already
+        # taken, or delivery transiently failed (never exposes account existence).
         self._send(
             200,
             {
@@ -447,6 +454,12 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def _handle_verify_email(self, payload: dict, client_ip: str) -> None:
+        if not _public_registration_enabled():
+            self._send(
+                503,
+                {"error": "Public registration is currently disabled."},
+            )
+            return
         norm_email = account_store.normalize_email(str(payload.get("email") or ""))
         tx_id = str(payload.get("tx_id") or "").strip()
         code = str(payload.get("code") or "").strip()
@@ -464,7 +477,7 @@ class Handler(BaseHTTPRequestHandler):
         if not _public_registration_enabled():
             self._send(
                 503,
-                {"error": "Public registration is temporarily paused."},
+                {"error": "Public registration is currently disabled."},
             )
             return
         norm_email = account_store.normalize_email(str(payload.get("email") or ""))
@@ -484,29 +497,37 @@ class Handler(BaseHTTPRequestHandler):
                 {"error": "Account registration email delivery is not configured yet."},
             )
             return
-        res = account_store.resend_registration_code(norm_email, tx_id)
+        ok_cap, cap_status, cap_msg = _AUTH_ABUSE_GUARD.check_email_quota("register")
+        if not ok_cap:
+            self._send(cap_status, {"error": cap_msg})
+            return
+        res = account_store.prepare_resend_registration_code(norm_email, tx_id)
         if res["status"] == "resent":
-            ok_quota, q_status, q_msg = _AUTH_ABUSE_GUARD.try_consume_email_quota(
+            ok_quota, _q_status, _q_msg = _AUTH_ABUSE_GUARD.try_consume_email_quota(
                 "register"
             )
             if not ok_quota:
-                self._send(q_status, {"error": q_msg})
-                return
-            msg = email_sender.build_verification_email(
-                norm_email,
-                res["code"],
-                expires_minutes=account_store.OTP_TTL_SECONDS // 60,
-                lang=lang,
-            )
-            try:
-                sender.send(msg)
-            except email_sender.EmailDeliveryError:
-                sys.stderr.write("[email] resend delivery failed\n")
-                self._send(
-                    503,
-                    {"error": "Unable to send verification email right now. Please try again later."},
+                sys.stderr.write("[email] resend quota exhausted mid-flight\n")
+            else:
+                msg = email_sender.build_verification_email(
+                    norm_email,
+                    res["code"],
+                    expires_minutes=account_store.OTP_TTL_SECONDS // 60,
+                    lang=lang,
                 )
-                return
+                try:
+                    sender.send(msg)
+                except email_sender.EmailDeliveryError:
+                    # Do NOT commit the rotated code: keep the previously delivered OTP usable.
+                    sys.stderr.write("[email] resend delivery failed\n")
+                else:
+                    account_store.commit_resend_registration_code(
+                        res["email"],
+                        res["tx_id"],
+                        res["code_hash"],
+                        res["code_salt"],
+                        ts=res["ts"],
+                    )
         self._send(
             200,
             {
@@ -533,30 +554,42 @@ class Handler(BaseHTTPRequestHandler):
                 {"error": "Password reset email delivery is not configured yet."},
             )
             return
-        reset_tx = account_store.request_password_reset(norm_email)
+        # Check dedicated recovery email quota BEFORE account lookup so exhausted budget
+        # fails uniformly for existing and non-existing accounts AND never invalidates
+        # a previously usable recovery code.
+        ok_cap, cap_status, cap_msg = _AUTH_ABUSE_GUARD.check_email_quota(
+            "password_reset"
+        )
+        if not ok_cap:
+            self._send(cap_status, {"error": cap_msg})
+            return
+
+        reset_tx = account_store.stage_password_reset(norm_email)
         if reset_tx is not None:
             # Uses dedicated recovery email quota isolated from registration traffic!
-            ok_quota, q_status, q_msg = _AUTH_ABUSE_GUARD.try_consume_email_quota(
+            ok_quota, _q_status, _q_msg = _AUTH_ABUSE_GUARD.try_consume_email_quota(
                 "password_reset"
             )
             if not ok_quota:
-                self._send(q_status, {"error": q_msg})
-                return
-            msg = email_sender.build_password_reset_email(
-                norm_email,
-                reset_tx["code"],
-                expires_minutes=account_store.OTP_TTL_SECONDS // 60,
-                lang=lang,
-            )
-            try:
-                sender.send(msg)
-            except email_sender.EmailDeliveryError:
-                sys.stderr.write("[email] password reset delivery failed\n")
-                self._send(
-                    503,
-                    {"error": "Unable to send reset email right now. Please try again later."},
+                account_store.abort_password_reset(reset_tx["reset_id"])
+                sys.stderr.write("[email] password reset quota exhausted mid-flight\n")
+            else:
+                msg = email_sender.build_password_reset_email(
+                    norm_email,
+                    reset_tx["code"],
+                    expires_minutes=account_store.OTP_TTL_SECONDS // 60,
+                    lang=lang,
                 )
-                return
+                try:
+                    sender.send(msg)
+                except email_sender.EmailDeliveryError:
+                    # Abort staged reset row so any previously delivered recovery code stays valid.
+                    account_store.abort_password_reset(reset_tx["reset_id"])
+                    sys.stderr.write("[email] password reset delivery failed\n")
+                else:
+                    account_store.activate_password_reset(
+                        reset_tx["reset_id"], now=reset_tx["ts"]
+                    )
         self._send(
             200,
             {

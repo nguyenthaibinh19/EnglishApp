@@ -63,6 +63,7 @@ def _extract_otp(message: email_sender.EmailMessage) -> str:
 def beta_server(tmp_path, monkeypatch):
     """Isolated local account server with synthetic DBs and MemoryEmailSender."""
     monkeypatch.setenv("OTP_HMAC_SECRET", "s" * 48)
+    monkeypatch.setenv("PUBLIC_REGISTRATION_ENABLED", "1")
     monkeypatch.setenv("AI_QUOTA_DIR", str(tmp_path))
     monkeypatch.setenv("LEMMATIZE_QUOTA_DIR", str(tmp_path))
     monkeypatch.setenv("AUTH_LIMITS_DIR", str(tmp_path))

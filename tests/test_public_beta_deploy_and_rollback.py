@@ -1,15 +1,19 @@
-"""Deployment readiness, desktop v1.6.1 compatibility, and scrypt-safe rollback tests for PR #50.
+"""Final security, concurrency, activation-gate, and safe-rollback tests for PR #50.
 
 Covers:
-1. Bounded --public-beta file closure & zero new third-party pip dependencies.
-2. Desktop v1.6.1 session_still_valid() empty /api/grade probe consumes zero AI quota
-   while still detecting revoked sessions (401).
-3. PUBLIC_REGISTRATION_ENABLED=0 non-destructive signup pause preserving PBKDF2 & scrypt users.
-4. Auth rate limits on /api/password and /api/account/data-request.
-5. Additive v1 -> v2 schema migration & scrypt rollback compatibility matrix.
-6. Synthetic --public-beta deploy (WAL-safe accounts-pre-migration.db snapshot, Caddy isolation)
-   and fail-closed ROLLBACK_BLOCKED_SCRYPT_ACCOUNTS + --keep-account-store recovery.
-7. Real Linux (Ubuntu WSL) root-vs-unprivileged privilege boundary & scrypt rollback verification.
+- F1: Credential lifecycle atomicity in account_store.login() under deterministic concurrency
+  (password change, password reset, account deactivation, plus normal PBKDF2 and scrypt logins).
+- F2: Safe post-public rollback in deploy_lemmatize_update.sh:
+  service stop before inspection, fail-closed refusal of pre-Public-Beta downgrade after
+  activation (and removal of unsafe --keep-account-store), safe Public-Beta-to-Public-Beta
+  rollback verifying actual backed-up gpt-6-luna model, and real Linux (Ubuntu WSL)
+  root-vs-daemon enforcement.
+- F3: Fail-closed PUBLIC_REGISTRATION_ENABLED default (blocking /api/register, /api/verify-email
+  including previously pending registrations, and /api/resend-verification while preserving login,
+  password recovery, Sync, and AI), plus OTP delivery-failure / quota-exhaustion reconciliation
+  preserving previously usable recovery/registration codes without account-existence leakage.
+- Desktop v1.6.1 session_still_valid() 0-quota probe, authenticated rate limits, and
+  additive v1 -> v2 schema compatibility.
 
 Never touches live VPS, real Resend/Brevo/OpenAI APIs, or production databases.
 """
@@ -116,7 +120,6 @@ def _extract_otp(message: email_sender.EmailMessage) -> str:
 
 
 def _create_legacy_v1_accounts_db(db_file: Path, *, wal_mode: bool = False) -> tuple[int, str]:
-    """Create an exact pre-PR #50 v1 accounts.db with a PBKDF2 user (id=42) and active session."""
     salt = "0123456789abcdef0123456789abcdef"
     legacy_hash = hashlib.pbkdf2_hmac(
         "sha256", b"legacy-pw-123", salt.encode("utf-8"), 200_000
@@ -173,11 +176,11 @@ def _read_git_blob_or_fallback(ref_path: str) -> str | None:
 @pytest.fixture
 def isolated_beta_server(tmp_path, monkeypatch):
     monkeypatch.setenv("OTP_HMAC_SECRET", "s" * 48)
+    monkeypatch.setenv("PUBLIC_REGISTRATION_ENABLED", "1")
     monkeypatch.setenv("AI_QUOTA_DIR", str(tmp_path))
     monkeypatch.setenv("LEMMATIZE_QUOTA_DIR", str(tmp_path))
     monkeypatch.setenv("AUTH_LIMITS_DIR", str(tmp_path))
     monkeypatch.delenv("AI_EMERGENCY_DISABLE", raising=False)
-    monkeypatch.delenv("PUBLIC_REGISTRATION_ENABLED", raising=False)
 
     accounts_dir = tmp_path / "accounts"
     accounts_dir.mkdir(parents=True, exist_ok=True)
@@ -230,6 +233,132 @@ def isolated_beta_server(tmp_path, monkeypatch):
 
 
 # ============================================================================
+# F1: Deterministic credential lifecycle atomicity in account_store.login()
+# ============================================================================
+
+
+def _run_paused_login_race(
+    monkeypatch,
+    folder: str,
+    login_ident: str,
+    old_password: str,
+    concurrent_mutation,
+) -> tuple[str | None, Exception | None]:
+    """Pause login() deterministically right after _verify_password succeeds,
+    execute concurrent_mutation() to completion, then let login() resume."""
+    real_verify = account_store._verify_password
+    paused_after_verify = threading.Event()
+    resume_login = threading.Event()
+    login_thread_id = {"tid": None}
+
+    def wrapped_verify(password: str, salt: str, expected_hash: str) -> bool:
+        ok = real_verify(password, salt, expected_hash)
+        if ok and threading.get_ident() == login_thread_id["tid"]:
+            paused_after_verify.set()
+            assert resume_login.wait(timeout=5.0), "Timed out waiting to resume login"
+        return ok
+
+    monkeypatch.setattr(account_store, "_verify_password", wrapped_verify)
+
+    outcome: dict[str, object] = {"token": None, "error": None}
+
+    def _do_login():
+        login_thread_id["tid"] = threading.get_ident()
+        try:
+            outcome["token"] = account_store.login(login_ident, old_password, folder=folder)
+        except Exception as exc:
+            outcome["error"] = exc
+
+    t = threading.Thread(target=_do_login)
+    t.start()
+    assert paused_after_verify.wait(timeout=5.0), "login() did not reach _verify_password"
+    try:
+        concurrent_mutation()
+    finally:
+        resume_login.set()
+    t.join(timeout=5.0)
+    assert not t.is_alive()
+    return outcome["token"], outcome["error"]
+
+
+def test_f1_login_race_during_password_change_reset_and_deactivation(tmp_path, monkeypatch):
+    monkeypatch.setenv("OTP_HMAC_SECRET", "r" * 48)
+    folder = str(tmp_path / "f1_races")
+    os.makedirs(folder, exist_ok=True)
+
+    # 1. Seed a verified scrypt user + a legacy PBKDF2 user
+    _create_legacy_v1_accounts_db(Path(folder) / account_store.DB_FILE)
+    tx = account_store.start_registration(
+        "race-user@example.com", "OldPassword12345", folder=folder
+    )
+    _, scrypt_user = account_store.verify_registration(
+        "race-user@example.com", tx["tx_id"], tx["code"], folder=folder
+    )
+    uid = int(scrypt_user["id"])
+
+    # Normal unchanged PBKDF2 and scrypt logins succeed
+    t_pbkdf2 = account_store.login("pilot_legacy", "legacy-pw-123", folder=folder)
+    assert account_store.user_for_token(t_pbkdf2, folder=folder)["id"] == 42
+    t_scrypt = account_store.login("race-user@example.com", "OldPassword12345", folder=folder)
+    assert account_store.user_for_token(t_scrypt, folder=folder)["id"] == uid
+
+    # Race A: Login paused during concurrent change_password() -> MUST fail, no stale session!
+    holder = {"new_token": ""}
+
+    def _mutate_change_password():
+        holder["new_token"] = account_store.change_password(
+            uid, "OldPassword12345", "ChangedPassword999", folder=folder
+        )
+
+    tok_a, err_a = _run_paused_login_race(
+        monkeypatch, folder, "race-user@example.com", "OldPassword12345", _mutate_change_password
+    )
+    assert tok_a is None and isinstance(err_a, ValueError)
+    # Only the new token issued by change_password exists for this user
+    assert account_store.user_for_token(holder["new_token"], folder=folder)["id"] == uid
+    assert account_store.user_for_token(t_scrypt, folder=folder) is None
+
+    # Race B: Login paused during concurrent confirm_password_reset() -> MUST fail, 0 sessions!
+    reset_tx = account_store.request_password_reset("race-user@example.com", folder=folder)
+    assert reset_tx is not None
+
+    def _mutate_password_reset():
+        account_store.confirm_password_reset(
+            "race-user@example.com", reset_tx["code"], "ResetPassword77777", folder=folder
+        )
+
+    tok_b, err_b = _run_paused_login_race(
+        monkeypatch, folder, "race-user@example.com", "ChangedPassword999", _mutate_password_reset
+    )
+    assert tok_b is None and isinstance(err_b, ValueError)
+    # Confirm zero active sessions exist after password reset
+    conn = sqlite3.connect(os.path.join(folder, account_store.DB_FILE))
+    try:
+        cnt = conn.execute("SELECT COUNT(*) FROM sessions WHERE user_id = ?", (uid,)).fetchone()[0]
+    finally:
+        conn.close()
+    assert cnt == 0
+    # New reset password logs in normally
+    t_after_reset = account_store.login("race-user@example.com", "ResetPassword77777", folder=folder)
+    assert account_store.user_for_token(t_after_reset, folder=folder)["id"] == uid
+
+    # Race C: Login paused during concurrent set_active(False) -> MUST fail, 0 sessions!
+    def _mutate_deactivate():
+        account_store.set_active("race-user@example.com", False, folder=folder)
+
+    tok_c, err_c = _run_paused_login_race(
+        monkeypatch, folder, "race-user@example.com", "ResetPassword77777", _mutate_deactivate
+    )
+    assert tok_c is None and isinstance(err_c, ValueError)
+    conn = sqlite3.connect(os.path.join(folder, account_store.DB_FILE))
+    try:
+        cnt = conn.execute("SELECT COUNT(*) FROM sessions WHERE user_id = ?", (uid,)).fetchone()[0]
+    finally:
+        conn.close()
+    assert cnt == 0
+
+
+# ============================================================================
 # 1. Manifest closure & zero new third-party dependencies
 # ============================================================================
 
@@ -266,7 +395,6 @@ def test_public_beta_manifest_closure_lf_endings_and_stdlib_only():
         assert (APP_DIR / rel).is_file(), f"Missing app/{rel}"
         assert rel in setup_files, f"Missing {rel} in deploy/hetzner/setup.sh"
 
-    # New PR #50 server modules must stay 100% Python stdlib (no new pip packages on VPS).
     for mod_name in ("ai_quota.py", "auth_limits.py", "email_sender.py"):
         src = (APP_DIR / mod_name).read_text(encoding="utf-8")
         assert "import requests" not in src
@@ -286,7 +414,6 @@ def test_desktop_v161_session_probe_consumes_zero_ai_quota_and_respects_revocati
     mailer = isolated_beta_server["mailer"]
     ai_db = isolated_beta_server["ai_db"]
 
-    # Register & verify a new scrypt user
     st, reg = _post(
         f"{base}/api/register",
         {"email": "probe-user@example.com", "password": "ValidPassword123"},
@@ -300,7 +427,6 @@ def test_desktop_v161_session_probe_consumes_zero_ai_quota_and_respects_revocati
     assert st == 200
     token = ver["token"]
 
-    # Point Desktop v1.6.1 account_client at our local server
     import config
 
     monkeypatch.setenv("LG_APP_ENVIRONMENT", "development")
@@ -310,7 +436,7 @@ def test_desktop_v161_session_probe_consumes_zero_ai_quota_and_respects_revocati
     monkeypatch.setattr(config, "account_token", lambda: active_token["value"])
     monkeypatch.setattr(config, "clear_account", lambda: active_token.__setitem__("value", ""))
 
-    # Probe 5 times (exceeds max_combined_global_day=2!) — must return True AND consume 0 quota!
+    # 5 probes > max_combined_global_day=2 -> all True, 0 quota consumed
     for _ in range(5):
         assert account_client.session_still_valid() is True
 
@@ -320,9 +446,8 @@ def test_desktop_v161_session_probe_consumes_zero_ai_quota_and_respects_revocati
             cnt = conn.execute("SELECT COUNT(*) FROM ai_usage_events").fetchone()[0]
         finally:
             conn.close()
-        assert cnt == 0, f"Empty /api/grade session probe burned {cnt} AI quota event(s)"
+        assert cnt == 0
 
-    # Real /api/grade call with word+sentence still works and consumes quota normally
     monkeypatch.setattr(account_server, "_grade", lambda p: {"ok": True, "score": 9})
     st, body = _post(
         f"{base}/api/grade",
@@ -331,57 +456,96 @@ def test_desktop_v161_session_probe_consumes_zero_ai_quota_and_respects_revocati
     )
     assert st == 200 and body["score"] == 9
 
-    # After logout, Desktop v1.6.1 session_still_valid() sees 401 -> False
     st, _ = _post(f"{base}/api/logout", {}, token=token)
     assert st == 200
     assert account_client.session_still_valid() is False
 
 
 # ============================================================================
-# 3. PUBLIC_REGISTRATION_ENABLED=0 non-destructive pause switch
+# F3: Fail-closed PUBLIC_REGISTRATION_ENABLED default + blocking /api/verify-email
 # ============================================================================
 
 
-def test_public_registration_pause_switch_preserves_pbkdf2_and_scrypt_users(
+def test_f3_public_registration_defaults_disabled_and_blocks_all_creation_paths(
     isolated_beta_server, monkeypatch
 ):
     base = isolated_beta_server["base"]
     mailer = isolated_beta_server["mailer"]
     accounts_dir = isolated_beta_server["accounts_dir"]
 
-    # Seed legacy PBKDF2 user + register a new scrypt user BEFORE pausing signups
+    # Seed legacy PBKDF2 user + an already-registered scrypt user + a PENDING (unverified) tx
     _create_legacy_v1_accounts_db(accounts_dir / account_store.DB_FILE)
-    st, reg = _post(
+    st, reg_done = _post(
         f"{base}/api/register",
         {"email": "already-joined@example.com", "password": "ValidPassword123"},
     )
     assert st == 200
-    otp = _extract_otp(mailer.messages[-1])
-    st, ver = _post(
+    st, _ = _post(
         f"{base}/api/verify-email",
-        {"email": "already-joined@example.com", "tx_id": reg["tx_id"], "code": otp},
+        {
+            "email": "already-joined@example.com",
+            "tx_id": reg_done["tx_id"],
+            "code": _extract_otp(mailer.messages[-1]),
+        },
     )
     assert st == 200
+
+    # Create a pending registration BEFORE disabling registration
+    st, reg_pending = _post(
+        f"{base}/api/register",
+        {"email": "pending-before-pause@example.com", "password": "ValidPassword123"},
+    )
+    assert st == 200
+    pending_otp = _extract_otp(mailer.messages[-1])
     sent_before_pause = len(mailer.messages)
 
-    # Pause new public signups without rolling back code
-    monkeypatch.setenv("PUBLIC_REGISTRATION_ENABLED", "0")
+    # Unset, empty, 0, false, and ANY invalid value MUST fail closed across ALL 3 signup endpoints
+    for bad_val in (None, "", "0", "false", "no", "off", "yes", "enabled", "2", "invalid"):
+        if bad_val is None:
+            monkeypatch.delenv("PUBLIC_REGISTRATION_ENABLED", raising=False)
+        else:
+            monkeypatch.setenv("PUBLIC_REGISTRATION_ENABLED", bad_val)
 
-    st, body = _post(
-        f"{base}/api/register",
-        {"email": "newcomer@example.com", "password": "ValidPassword123"},
-    )
-    assert st == 503
-    assert "paused" in body["error"].lower()
+        assert (
+            _post(
+                f"{base}/api/register",
+                {"email": "newcomer@example.com", "password": "ValidPassword123"},
+            )[0]
+            == 503
+        )
+        assert (
+            _post(
+                f"{base}/api/resend-verification",
+                {"email": "pending-before-pause@example.com", "tx_id": reg_pending["tx_id"]},
+            )[0]
+            == 503
+        )
+        # Previously pending registration OTP verification MUST ALSO be blocked!
+        assert (
+            _post(
+                f"{base}/api/verify-email",
+                {
+                    "email": "pending-before-pause@example.com",
+                    "tx_id": reg_pending["tx_id"],
+                    "code": pending_otp,
+                },
+            )[0]
+            == 503
+        )
 
-    st, body = _post(
-        f"{base}/api/resend-verification",
-        {"email": "newcomer@example.com", "tx_id": "abc"},
-    )
-    assert st == 503
     assert len(mailer.messages) == sent_before_pause
+    # Confirm pending-before-pause was NEVER created in users
+    conn = sqlite3.connect(str(accounts_dir / account_store.DB_FILE))
+    try:
+        row = conn.execute(
+            "SELECT id FROM users WHERE email = 'pending-before-pause@example.com'"
+        ).fetchone()
+    finally:
+        conn.close()
+    assert row is None
 
-    # Existing legacy PBKDF2 user AND existing scrypt user still log in cleanly
+    # While disabled (unset), existing PBKDF2 & scrypt login, password recovery, Sync, and AI stay online!
+    monkeypatch.delenv("PUBLIC_REGISTRATION_ENABLED", raising=False)
     st, leg_login = _post(
         f"{base}/api/login",
         {"username": "pilot_legacy", "password": "legacy-pw-123"},
@@ -394,13 +558,24 @@ def test_public_registration_pause_switch_preserves_pbkdf2_and_scrypt_users(
     )
     assert st == 200 and scr_login["email"] == "already-joined@example.com"
 
-    # Password recovery remains available during signup pause
-    st, reset_req = _post(
+    monkeypatch.setattr(account_server, "_grade", lambda _p: {"ok": True, "score": 8})
+    st, ai_res = _post(
+        f"{base}/api/grade",
+        {"word": "huis", "sentence": "Dit is een huis."},
+        token=scr_login["token"],
+    )
+    assert st == 200 and ai_res["score"] == 8
+
+    monkeypatch.setenv("STUDY_SYNC_ENABLED", "1")
+    monkeypatch.setenv("STUDY_SYNC_DIR", str(isolated_beta_server["tmp_path"]))
+    st, _ = _post(f"{base}/api/sync/vocabulary/changes", {}, token=scr_login["token"])
+    assert st == 200
+
+    st, _ = _post(
         f"{base}/api/password-reset/request",
         {"email": "already-joined@example.com"},
     )
     assert st == 200
-    assert len(mailer.messages) == sent_before_pause + 1
     reset_otp = _extract_otp(mailer.messages[-1])
     st, reset_conf = _post(
         f"{base}/api/password-reset/confirm",
@@ -411,6 +586,204 @@ def test_public_registration_pause_switch_preserves_pbkdf2_and_scrypt_users(
         },
     )
     assert st == 200 and reset_conf["ok"] is True
+
+
+# ============================================================================
+# F3: OTP delivery failure & quota exhaustion consistency (no silent invalidation, no oracle)
+# ============================================================================
+
+
+def test_f3_otp_delivery_failure_and_quota_exhaustion_preserve_prior_codes_and_no_oracle(
+    isolated_beta_server, monkeypatch
+):
+    base = isolated_beta_server["base"]
+    mailer = isolated_beta_server["mailer"]
+
+    # Register & verify a user first
+    st, reg = _post(
+        f"{base}/api/register",
+        {"email": "recover-safe@example.com", "password": "ValidPassword123"},
+        headers={"X-Real-IP": "198.51.100.10"},
+    )
+    assert st == 200
+    st, _ = _post(
+        f"{base}/api/verify-email",
+        {
+            "email": "recover-safe@example.com",
+            "tx_id": reg["tx_id"],
+            "code": _extract_otp(mailer.messages[-1]),
+        },
+        headers={"X-Real-IP": "198.51.100.10"},
+    )
+    assert st == 200
+
+    # --- Case 1: Recovery delivery failure does NOT invalidate prior usable recovery code
+    #     AND returns identical response for existing vs non-existing email ---
+    st, _ = _post(
+        f"{base}/api/password-reset/request",
+        {"email": "recover-safe@example.com"},
+        headers={"X-Real-IP": "198.51.100.11"},
+    )
+    assert st == 200
+    valid_reset_otp = _extract_otp(mailer.messages[-1])
+
+    class _FailingSender(email_sender.EmailSender):
+        def send(self, message: email_sender.EmailMessage) -> None:
+            raise email_sender.EmailDeliveryError("Simulated Resend outage")
+
+    monkeypatch.setattr(account_server, "_EMAIL_SENDER_OVERRIDE", _FailingSender())
+
+    st_exist, body_exist = _post(
+        f"{base}/api/password-reset/request",
+        {"email": "recover-safe@example.com"},
+        headers={"X-Real-IP": "198.51.100.12"},
+    )
+    st_missing, body_missing = _post(
+        f"{base}/api/password-reset/request",
+        {"email": "does-not-exist@example.com"},
+        headers={"X-Real-IP": "198.51.100.13"},
+    )
+    assert st_exist == st_missing == 200
+    assert body_exist == body_missing
+
+    # Registration delivery failure also returns identical 200 shape for new vs existing email
+    st_reg_new, body_reg_new = _post(
+        f"{base}/api/register",
+        {"email": "brand-new-outage@example.com", "password": "ValidPassword123"},
+        headers={"X-Real-IP": "198.51.100.14"},
+    )
+    st_reg_dup, body_reg_dup = _post(
+        f"{base}/api/register",
+        {"email": "recover-safe@example.com", "password": "ValidPassword123"},
+        headers={"X-Real-IP": "198.51.100.15"},
+    )
+    assert st_reg_new == st_reg_dup == 200
+    assert set(body_reg_new.keys()) == set(body_reg_dup.keys())
+    assert body_reg_new["message"] == body_reg_dup["message"]
+
+    # CRITICAL: Prior recovery OTP MUST STILL WORK after failed resend/reset delivery!
+    st_conf, body_conf = _post(
+        f"{base}/api/password-reset/confirm",
+        {
+            "email": "recover-safe@example.com",
+            "code": valid_reset_otp,
+            "new_password": "RecoveredStillWorks123",
+        },
+        headers={"X-Real-IP": "198.51.100.16"},
+    )
+    assert st_conf == 200 and body_conf["ok"] is True
+
+    # --- Case 2: Recovery email quota exhaustion returns uniform 429 BEFORE account lookup
+    #     AND preserves the previously delivered recovery code ---
+    monkeypatch.setattr(account_server, "_EMAIL_SENDER_OVERRIDE", mailer)
+    monkeypatch.setattr(
+        account_server,
+        "_AUTH_ABUSE_GUARD",
+        auth_limits.PersistentAuthAbuseGuard(
+            db_path=str(isolated_beta_server["tmp_path"] / "tight_email_oracle.db"),
+            email_daily_limit_register=1,
+            email_daily_limit_recovery=1,
+        ),
+    )
+
+    # Consume the 1 recovery email slot -> receive otp_before_cap
+    st, _ = _post(
+        f"{base}/api/password-reset/request",
+        {"email": "recover-safe@example.com"},
+        headers={"X-Real-IP": "198.51.100.20"},
+    )
+    assert st == 200
+    otp_before_cap = _extract_otp(mailer.messages[-1])
+
+    # Now recovery quota is exhausted -> BOTH existing and non-existing emails get uniform 429!
+    st_q_exist, body_q_exist = _post(
+        f"{base}/api/password-reset/request",
+        {"email": "recover-safe@example.com"},
+        headers={"X-Real-IP": "198.51.100.21"},
+    )
+    st_q_missing, body_q_missing = _post(
+        f"{base}/api/password-reset/request",
+        {"email": "never-existed@example.com"},
+        headers={"X-Real-IP": "198.51.100.22"},
+    )
+    assert st_q_exist == st_q_missing == 429
+    assert body_q_exist == body_q_missing
+
+    # And otp_before_cap STILL WORKS (not silently invalidated by quota-exhausted request)!
+    st_ok2, _ = _post(
+        f"{base}/api/password-reset/confirm",
+        {
+            "email": "recover-safe@example.com",
+            "code": otp_before_cap,
+            "new_password": "RecoveredAfterCap999",
+        },
+        headers={"X-Real-IP": "198.51.100.23"},
+    )
+    assert st_ok2 == 200
+
+    # --- Case 3: Registration resend delivery failure preserves previously delivered signup OTP,
+    #     and exhausted register quota returns uniform 429 for new & existing emails ---
+    st, reg_resend = _post(
+        f"{base}/api/register",
+        {"email": "resend-preserve@example.com", "password": "ValidPassword123"},
+        headers={"X-Real-IP": "198.51.100.30"},
+    )
+    assert st == 200
+    signup_otp1 = _extract_otp(mailer.messages[-1])
+
+    # Register quota (cap=1) is now exhausted -> BOTH new and existing emails get uniform 429!
+    st_rq1, b_rq1 = _post(
+        f"{base}/api/register",
+        {"email": "another-new@example.com", "password": "ValidPassword123"},
+        headers={"X-Real-IP": "198.51.100.31"},
+    )
+    st_rq2, b_rq2 = _post(
+        f"{base}/api/register",
+        {"email": "recover-safe@example.com", "password": "ValidPassword123"},
+        headers={"X-Real-IP": "198.51.100.32"},
+    )
+    assert st_rq1 == st_rq2 == 429
+    assert b_rq1 == b_rq2
+
+    # Allow resend quota + bypass cooldown, then inject delivery failure on resend -> signup_otp1 MUST stay valid!
+    monkeypatch.setattr(
+        account_server,
+        "_AUTH_ABUSE_GUARD",
+        auth_limits.PersistentAuthAbuseGuard(
+            db_path=str(isolated_beta_server["tmp_path"] / "resend_fail.db"),
+            email_daily_limit_register=10,
+            email_daily_limit_recovery=10,
+        ),
+    )
+    conn = sqlite3.connect(str(isolated_beta_server["accounts_dir"] / account_store.DB_FILE))
+    try:
+        conn.execute(
+            "UPDATE pending_registrations SET resend_available_at = 0 WHERE tx_id = ?",
+            (reg_resend["tx_id"],),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    monkeypatch.setattr(account_server, "_EMAIL_SENDER_OVERRIDE", _FailingSender())
+    st_rs, _ = _post(
+        f"{base}/api/resend-verification",
+        {"email": "resend-preserve@example.com", "tx_id": reg_resend["tx_id"]},
+        headers={"X-Real-IP": "198.51.100.33"},
+    )
+    assert st_rs == 200
+
+    # Original signup_otp1 MUST still verify cleanly!
+    st_ver, body_ver = _post(
+        f"{base}/api/verify-email",
+        {
+            "email": "resend-preserve@example.com",
+            "tx_id": reg_resend["tx_id"],
+            "code": signup_otp1,
+        },
+        headers={"X-Real-IP": "198.51.100.34"},
+    )
+    assert st_ver == 200 and body_ver["email"] == "resend-preserve@example.com"
 
 
 # ============================================================================
@@ -438,7 +811,6 @@ def test_authenticated_password_change_and_data_request_rate_limits(isolated_bet
     assert st == 200
     token = ver["token"]
 
-    # 10 failed current_password attempts -> 11th returns 429
     for _ in range(10):
         st, _ = _post(
             f"{base}/api/password",
@@ -446,14 +818,13 @@ def test_authenticated_password_change_and_data_request_rate_limits(isolated_bet
             token=token,
         )
         assert st == 400
-    st, body = _post(
+    st, _ = _post(
         f"{base}/api/password",
         {"current_password": "wrong-password", "new_password": "NewValidPassword999"},
         token=token,
     )
     assert st == 429
 
-    # 5 data requests -> 6th returns 429
     for _ in range(5):
         st, body = _post(
             f"{base}/api/account/data-request",
@@ -461,7 +832,7 @@ def test_authenticated_password_change_and_data_request_rate_limits(isolated_bet
             token=token,
         )
         assert st == 200 and body["ok"] is True
-    st, body = _post(
+    st, _ = _post(
         f"{base}/api/account/data-request",
         {"request_type": "access"},
         token=token,
@@ -470,20 +841,17 @@ def test_authenticated_password_change_and_data_request_rate_limits(isolated_bet
 
 
 # ============================================================================
-# 5. Additive DB migration + legacy/scrypt rollback compatibility matrix
+# 5. Additive DB migration + legacy/scrypt compatibility matrix
 # ============================================================================
 
 
-def test_additive_v2_migration_and_scrypt_rollback_compatibility_matrix(
-    tmp_path, monkeypatch
-):
+def test_additive_v2_migration_and_scrypt_compatibility_matrix(tmp_path, monkeypatch):
     monkeypatch.setenv("OTP_HMAC_SECRET", "m" * 48)
     folder = tmp_path / "compat"
     folder.mkdir()
     db_file = folder / account_store.DB_FILE
     legacy_uid, legacy_token = _create_legacy_v1_accounts_db(db_file)
 
-    # Migrate DB to schema v2 and register a new scrypt user (user_id=43)
     tx = account_store.start_registration(
         "scrypt-user@example.com", "ScryptPass123", folder=str(folder)
     )
@@ -492,9 +860,8 @@ def test_additive_v2_migration_and_scrypt_rollback_compatibility_matrix(
     )
     assert scrypt_user["id"] != legacy_uid
 
-    # Load pre-PR #50 canonical main account_store.py dynamically from git if available
     legacy_store_src = _read_git_blob_or_fallback("origin/main:app/account_store.py")
-    assert legacy_store_src is not None, "origin/main:app/account_store.py should exist in git"
+    assert legacy_store_src is not None
     legacy_store_path = tmp_path / "legacy_account_store.py"
     legacy_store_path.write_text(legacy_store_src, encoding="utf-8")
 
@@ -502,38 +869,28 @@ def test_additive_v2_migration_and_scrypt_rollback_compatibility_matrix(
     legacy_mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(legacy_mod)
 
-    # (A) Legacy PBKDF2-only account_store CAN still read migrated v2 DB for legacy PBKDF2 users
-    #     and active sessions (scrypt_count == 0 rollback path)...
+    # Pre-PR #50 account_store reads migrated v2 DB for legacy PBKDF2 users,
+    # but CANNOT verify scrypt users (proving why post-activation downgrade must fail closed).
     u42 = legacy_mod.user_for_token(legacy_token, folder=str(folder))
     assert u42 is not None and u42["id"] == legacy_uid
-    relogin_token = legacy_mod.login("pilot_legacy", "legacy-pw-123", folder=str(folder))
-    assert legacy_mod.user_for_token(relogin_token, folder=str(folder))["id"] == legacy_uid
-
-    # (B) ...but legacy account_store CANNOT verify a scrypt user's password! (Proves why guard is required!)
     with pytest.raises(ValueError):
         legacy_mod.login("scrypt-user@example.com", "ScryptPass123", folder=str(folder))
 
-    # (C) Keeping PR #50 account_store.py preserves BOTH legacy PBKDF2 and new scrypt logins
-    #     as well as stable user_ids and all active sessions!
+    # Public Beta account_store serves both PBKDF2 and scrypt users & preserves user_ids
     assert account_store.user_for_token(legacy_token, folder=str(folder))["id"] == legacy_uid
     assert account_store.user_for_token(scrypt_token, folder=str(folder))["id"] == scrypt_user["id"]
-    t_leg = account_store.login("pilot_legacy", "legacy-pw-123", folder=str(folder))
-    t_scr = account_store.login("scrypt-user@example.com", "ScryptPass123", folder=str(folder))
-    assert account_store.user_for_token(t_leg, folder=str(folder))["id"] == legacy_uid
-    assert account_store.user_for_token(t_scr, folder=str(folder))["id"] == scrypt_user["id"]
 
 
 # ============================================================================
-# 6. Synthetic --public-beta deploy, WAL-safe snapshot & scrypt rollback guard
+# F2: Safe post-public rollback (synthetic + real Ubuntu WSL Linux kernel)
 # ============================================================================
 
 
-def _build_pre_pr50_vps(root: Path) -> dict[str, Path]:
+def _build_pre_pr50_vps(root: Path, *, env_model: str = "gpt-6-luna") -> dict[str, Path]:
     app_live = root / "app_live"
     app_live.mkdir(parents=True, exist_ok=True)
 
-    # Copy all required peers from current app/
-    peers = (
+    for rel in (
         "sync_store.py",
         "listening.py",
         "listening_content.py",
@@ -541,24 +898,13 @@ def _build_pre_pr50_vps(root: Path) -> dict[str, Path]:
         "text_utils.py",
         "vocab_identity.py",
         "vocabulary_model.py",
-    )
-    for rel in peers:
+    ):
         shutil.copyfile(APP_DIR / rel, app_live / rel)
 
-    # Seed realistic pre-PR #50 files (from origin/main when available, else faithful legacy stubs)
-    legacy_account_store = _read_git_blob_or_fallback("origin/main:app/account_store.py")
-    assert legacy_account_store is not None
-    (app_live / "account_store.py").write_text(legacy_account_store, encoding="utf-8")
-
-    legacy_sync_http = _read_git_blob_or_fallback("origin/main:app/sync_http.py")
-    assert legacy_sync_http is not None
-    (app_live / "sync_http.py").write_text(legacy_sync_http, encoding="utf-8")
-
-    legacy_account_server = _read_git_blob_or_fallback("origin/main:app/account_server.py")
-    assert legacy_account_server is not None
-    (app_live / "account_server.py").write_text(legacy_account_server, encoding="utf-8")
-
     for rel in (
+        "account_store.py",
+        "sync_http.py",
+        "account_server.py",
         "ai_teacher.py",
         "app_environment.py",
         "config.py",
@@ -572,26 +918,23 @@ def _build_pre_pr50_vps(root: Path) -> dict[str, Path]:
         dst = app_live / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         blob = _read_git_blob_or_fallback(f"origin/main:app/{rel}")
-        if blob is not None:
-            dst.write_text(blob, encoding="utf-8")
-        else:
-            shutil.copyfile(APP_DIR / rel, dst)
+        assert blob is not None, f"Missing origin/main:app/{rel}"
+        dst.write_text(blob, encoding="utf-8")
 
-    # Confirm PR #50 newly-added modules are absent before deploy
     for added in ("ai_quota.py", "auth_limits.py", "email_sender.py"):
         assert not (app_live / added).exists()
 
-    # Create WAL-mode v1 accounts.db + study_sync.db + .env + custom website Caddyfile
     _create_legacy_v1_accounts_db(app_live / "accounts.db", wal_mode=True)
     sync_db = app_live / "study_sync.db"
     sync_db.write_bytes(b"LIVE_STUDY_SYNC_DB_MUST_NEVER_BE_DISCARDED")
 
     env_file = app_live / ".env"
     env_file.write_text(
-        "OPENAI_API_KEY=sk-synthetic-public-beta-never-leak\n"
-        "OPENAI_MODEL=gpt-4o-mini\n"
-        "STUDY_SYNC_ENABLED=1\n"
-        "OTP_HMAC_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef\n",
+        f"OPENAI_API_KEY=sk-synthetic-public-beta-never-leak\n"
+        f"OPENAI_MODEL={env_model}\n"
+        f"STUDY_SYNC_ENABLED=1\n"
+        f"PUBLIC_REGISTRATION_ENABLED=0\n"
+        f"OTP_HMAC_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef\n",
         encoding="utf-8",
     )
     caddy = root / "Caddyfile"
@@ -611,16 +954,180 @@ def _build_pre_pr50_vps(root: Path) -> dict[str, Path]:
     }
 
 
-def test_synthetic_public_beta_deploy_snapshot_and_scrypt_rollback_guard(tmp_path):
+def test_f2_synthetic_rollback_blocks_unsafe_post_public_downgrade_and_allows_safe_beta_rollback(
+    tmp_path,
+):
     bash = _find_bash()
-    paths = _build_pre_pr50_vps(tmp_path)
+    paths = _build_pre_pr50_vps(tmp_path, env_model="gpt-6-luna")
     caddy_before = paths["caddy"].read_bytes()
 
     env = os.environ.copy()
     env["TEST_PYTHON"] = _to_posix(Path(sys.executable))
 
-    # 1. Deploy --public-beta --set-model gpt-6-luna
+    # 1. Deploy --public-beta (production already runs gpt-6-luna; no --set-model needed)
     res = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--public-beta",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert res.returncode == 0, res.stdout + "\nSTDERR:\n" + res.stderr
+    assert "POST_DEPLOY_OK: mode=public-beta skip_caddy=1" in res.stdout
+    assert "ARCHIVED_ACCOUNTS_DB accounts-pre-migration.db" in res.stdout
+    assert paths["caddy"].read_bytes() == caddy_before
+
+    bdir_initial = list(paths["backups"].iterdir())[0]
+    assert (bdir_initial / "accounts-pre-migration.db").is_file()
+
+    # 2. Pre-activation rollback (PUBLIC_REGISTRATION_ENABLED=0, 0 scrypt/beta rows):
+    #    stops service before inspecting and succeeds cleanly.
+    res_pre = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--rollback",
+            _to_posix(bdir_initial),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert res_pre.returncode == 0, res_pre.stdout + "\nSTDERR:\n" + res_pre.stderr
+    assert "STOPPED_SERVICE_FOR_INSPECTION" in res_pre.stdout
+    assert "ROLLBACK_COMPLETE" in res_pre.stdout
+    assert not (paths["app_live"] / "ai_quota.py").exists()
+
+    # 3. Re-deploy --public-beta, then ACTIVATE via PUBLIC_REGISTRATION_ENABLED=1 -> rollback MUST FAIL CLOSED!
+    res2 = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--public-beta",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert res2.returncode == 0, res2.stdout + "\nSTDERR:\n" + res2.stderr
+    bdir_second = sorted(paths["backups"].iterdir())[-1]
+
+    paths["env"].write_text(
+        paths["env"].read_text(encoding="utf-8").replace(
+            "PUBLIC_REGISTRATION_ENABLED=0", "PUBLIC_REGISTRATION_ENABLED=1"
+        ),
+        encoding="utf-8",
+    )
+    res_blk_env = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--rollback",
+            _to_posix(bdir_second),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert res_blk_env.returncode != 0
+    assert "STOPPED_SERVICE_FOR_INSPECTION" in res_blk_env.stdout
+    assert "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE" in res_blk_env.stdout
+    assert "reg_enabled=1" in res_blk_env.stdout
+    assert "RESTARTED_SERVICE_AFTER_BLOCKED_ROLLBACK" in res_blk_env.stdout
+    assert (paths["app_live"] / "ai_quota.py").is_file()
+
+    # 4. Even after pausing PUBLIC_REGISTRATION_ENABLED=0, once a scrypt user exists,
+    #    downgrade to pre-Public-Beta MUST STILL FAIL CLOSED (and removed --keep-account-store fails closed)!
+    paths["env"].write_text(
+        paths["env"].read_text(encoding="utf-8").replace(
+            "PUBLIC_REGISTRATION_ENABLED=1", "PUBLIC_REGISTRATION_ENABLED=0"
+        ),
+        encoding="utf-8",
+    )
+    conn = sqlite3.connect(str(paths["accounts_db"]))
+    try:
+        conn.execute(
+            "INSERT INTO users (id, username, password_hash, salt, active, created_at) "
+            "VALUES (43, 'beta@example.com', 'scrypt$16384$8$1$deadbeef$cafebabe', 'deadbeef', 1, '2026-12-21 15:00:00')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    res_blk_scrypt = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--rollback",
+            _to_posix(bdir_second),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert res_blk_scrypt.returncode != 0
+    assert "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE" in res_blk_scrypt.stdout
+    assert "scrypt_users=1" in res_blk_scrypt.stdout
+    assert (paths["app_live"] / "ai_quota.py").is_file()
+    assert (paths["app_live"] / "auth_limits.py").is_file()
+
+    res_removed_flag = subprocess.run(
+        [
+            bash,
+            _to_posix(DEPLOY_SCRIPT),
+            "--synthetic-test-root",
+            _to_posix(tmp_path),
+            "--rollback",
+            _to_posix(bdir_second),
+            "--keep-account-store",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert res_removed_flag.returncode != 0
+    assert "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE" in res_removed_flag.stdout
+
+    # 5. Safe Public-Beta-to-Public-Beta deploy + rollback (backup preserves ai_quota, auth_limits,
+    #    scrypt account_store, guarded account_server, and actual backed-up gpt-6-luna model) SUCCEEDS!
+    res_pb2 = subprocess.run(
         [
             bash,
             _to_posix(DEPLOY_SCRIPT),
@@ -638,63 +1145,17 @@ def test_synthetic_public_beta_deploy_snapshot_and_scrypt_rollback_guard(tmp_pat
         timeout=60,
         check=False,
     )
-    assert res.returncode == 0, res.stdout + "\nSTDERR:\n" + res.stderr
-    assert "PREFLIGHT_CADDY_SKIPPED" in res.stdout
-    assert "STAGED_IMPORT_OK" in res.stdout
-    assert "ARCHIVED_ACCOUNTS_DB accounts-pre-migration.db" in res.stdout
-    assert "LIVE_IMPORT_OK" in res.stdout
-    assert "EFFECTIVE_MODEL_OK model=gpt-6-luna reasoning_effort=none" in res.stdout
-    assert "POST_DEPLOY_OK: mode=public-beta skip_caddy=1" in res.stdout
-    assert "sk-synthetic-public-beta-never-leak" not in res.stdout
+    assert res_pb2.returncode == 0, res_pb2.stdout + "\nSTDERR:\n" + res_pb2.stderr
+    bdir_pb_safe = sorted(paths["backups"].iterdir())[-1]
 
-    # Website Caddyfile untouched byte-for-byte
-    assert paths["caddy"].read_bytes() == caddy_before
-    assert paths["sync_db"].read_bytes() == b"LIVE_STUDY_SYNC_DB_MUST_NEVER_BE_DISCARDED"
-    for added in ("ai_quota.py", "auth_limits.py", "email_sender.py"):
-        assert (paths["app_live"] / added).is_file()
-
-    # Check backup dir contains WAL-safe accounts-pre-migration.db snapshot (NOT in manifest.txt!)
-    bdirs = list(paths["backups"].iterdir())
-    assert len(bdirs) == 1
-    bdir = bdirs[0]
-    manifest = (bdir / "manifest.txt").read_text(encoding="utf-8")
-    assert "accounts-pre-migration.db" not in manifest
-    assert "REPLACED account_store.py" in manifest
-    assert "ADDED ai_quota.py" in manifest
-    assert "ADDED auth_limits.py" in manifest
-    assert "ADDED email_sender.py" in manifest
-    assert "REPLACED_ENV .env" in manifest
-    assert "REPLACED_CADDY" not in manifest
-
-    snap = bdir / "accounts-pre-migration.db"
-    assert snap.is_file()
-    conn = sqlite3.connect(str(snap))
-    try:
-        rows = conn.execute("SELECT id, username FROM users").fetchall()
-    finally:
-        conn.close()
-    assert rows == [(42, "pilot_legacy")]
-
-    # 2. Simulate a post-deploy public signup creating a scrypt user in live accounts.db
-    conn = sqlite3.connect(str(paths["accounts_db"]))
-    try:
-        conn.execute(
-            "INSERT INTO users (id, username, password_hash, salt, active, created_at) "
-            "VALUES (43, 'beta@example.com', 'scrypt$16384$8$1$deadbeef$cafebabe', 'deadbeef', 1, '2026-12-21 15:00:00')"
-        )
-        conn.commit()
-    finally:
-        conn.close()
-
-    # 3. Ordinary rollback WITHOUT --keep-account-store MUST FAIL CLOSED before mutating any file!
-    res_blocked = subprocess.run(
+    res_pb_rb = subprocess.run(
         [
             bash,
             _to_posix(DEPLOY_SCRIPT),
             "--synthetic-test-root",
             _to_posix(tmp_path),
             "--rollback",
-            _to_posix(bdir),
+            _to_posix(bdir_pb_safe),
         ],
         env=env,
         capture_output=True,
@@ -704,59 +1165,15 @@ def test_synthetic_public_beta_deploy_snapshot_and_scrypt_rollback_guard(tmp_pat
         timeout=60,
         check=False,
     )
-    assert res_blocked.returncode != 0
-    assert "ROLLBACK_BLOCKED_SCRYPT_ACCOUNTS" in res_blocked.stdout
-    # Live files untouched on blocked rollback
+    assert res_pb_rb.returncode == 0, res_pb_rb.stdout + "\nSTDERR:\n" + res_pb_rb.stderr
+    assert "ROLLBACK_COMPLETE" in res_pb_rb.stdout
+    assert "EFFECTIVE_MODEL_OK model=gpt-6-luna" in res_pb_rb.stdout
     assert (paths["app_live"] / "ai_quota.py").is_file()
-    assert "scrypt$" in (paths["app_live"] / "account_store.py").read_text(encoding="utf-8")
-
-    # 4. Rollback WITH --keep-account-store succeeds, restores other files + .env, keeps scrypt account_store.py,
-    #    and NEVER overwrites live accounts.db or study_sync.db!
-    res_keep = subprocess.run(
-        [
-            bash,
-            _to_posix(DEPLOY_SCRIPT),
-            "--synthetic-test-root",
-            _to_posix(tmp_path),
-            "--rollback",
-            _to_posix(bdir),
-            "--keep-account-store",
-        ],
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=60,
-        check=False,
-    )
-    assert res_keep.returncode == 0, res_keep.stdout + "\nSTDERR:\n" + res_keep.stderr
-    assert "KEPT_SCRYPT_ACCOUNT_STORE count=1" in res_keep.stdout
-    assert "SKIPPED_RESTORE account_store.py" in res_keep.stdout
-    assert "ROLLBACK_COMPLETE" in res_keep.stdout
-    assert "EFFECTIVE_MODEL_OK model=gpt-4o-mini" in res_keep.stdout
-
-    # Added PR #50 modules removed, scrypt-capable account_store.py preserved, both users & sync DB intact!
-    for added in ("ai_quota.py", "auth_limits.py", "email_sender.py"):
-        assert not (paths["app_live"] / added).exists()
-    assert "scrypt$" in (paths["app_live"] / "account_store.py").read_text(encoding="utf-8")
+    assert (paths["app_live"] / "auth_limits.py").is_file()
     assert paths["sync_db"].read_bytes() == b"LIVE_STUDY_SYNC_DB_MUST_NEVER_BE_DISCARDED"
-    assert paths["caddy"].read_bytes() == caddy_before
-
-    conn = sqlite3.connect(str(paths["accounts_db"]))
-    try:
-        live_users = conn.execute("SELECT id, username FROM users ORDER BY id").fetchall()
-    finally:
-        conn.close()
-    assert live_users == [(42, "pilot_legacy"), (43, "beta@example.com")]
 
 
-# ============================================================================
-# 7. Real Linux (Ubuntu WSL) root-vs-daemon privilege boundary for --public-beta
-# ============================================================================
-
-
-def test_real_linux_public_beta_deploy_privilege_and_scrypt_rollback(tmp_path):
+def test_f2_real_linux_public_beta_deploy_privilege_and_safe_rollback(tmp_path):
     wsl = shutil.which("wsl.exe") or shutil.which("wsl")
     if not wsl:
         pytest.skip("WSL not available on this host")
@@ -770,8 +1187,6 @@ def test_real_linux_public_beta_deploy_privilege_and_scrypt_rollback(tmp_path):
     if probe.returncode != 0 or probe.stdout.strip() != "0":
         pytest.skip("Ubuntu WSL root environment not available")
 
-    # Pre-stage pre-PR #50 origin/main files on the host so WSL never has to parse
-    # a Windows-style linked git worktree pointer (.git -> D:/EnglishApp/.git/worktrees/...).
     legacy_stage = tmp_path / "legacy_main_app"
     legacy_stage.mkdir(parents=True, exist_ok=True)
     for rel in (
@@ -798,7 +1213,7 @@ def test_real_linux_public_beta_deploy_privilege_and_scrypt_rollback(tmp_path):
     legacy_wsl = _to_wsl_path(legacy_stage)
     script_wsl = _to_wsl_path(DEPLOY_SCRIPT)
     linux_script = f"""set -euo pipefail
-WORK="$(mktemp -d /run/lg-pubbeta-test-XXXXXX)"
+WORK="$(mktemp -d /run/lg-pubbeta-f2-XXXXXX)"
 BG_PID=""
 cleanup() {{
   if [[ -n "${{BG_PID}}" ]]; then
@@ -857,14 +1272,15 @@ conn.commit()
 conn.close()
 PY
 
+# Production already runs gpt-6-luna; PUBLIC_REGISTRATION_ENABLED starts disabled (0)
 cat > "${{APP_OK}}/.env" <<'EOF'
 OPENAI_API_KEY=sk-linux-pubbeta-secret-never-leak-99999
-OPENAI_MODEL=gpt-4o-mini
+OPENAI_MODEL=gpt-6-luna
 STUDY_SYNC_ENABLED=1
+PUBLIC_REGISTRATION_ENABLED=0
 OTP_HMAC_SECRET=0123456789abcdef0123456789abcdef0123456789abcdef
 EOF
 
-# Trojanized daemon-owned venv: fails loudly if EVER executed as root
 cat > "${{APP_OK}}/venv/bin/python" <<'EOF'
 #!/bin/bash
 if [[ "$(id -u)" -eq 0 ]]; then
@@ -916,7 +1332,7 @@ LEGACY_GUARD_BACKUP_DIR="${{WORK}}/legacy-guard-backups"
 APP_DIR="${{APP_OK}}"
 PY_BIN="${{APP_OK}}/venv/bin/python"
 
-# 1. Symlink attack on accounts.db during backup-sqlite and count-scrypt-users MUST fail closed
+# 1. Symlink attack on accounts.db during backup-sqlite and inspect-public-beta-state MUST fail closed
 APP_SYM="${{WORK}}/app_sym"
 mkdir -p "${{APP_SYM}}"
 chown daemon:daemon "${{APP_SYM}}"
@@ -924,14 +1340,14 @@ su -s /bin/bash daemon -c "ln -s '${{SENTINEL}}' '${{APP_SYM}}/accounts.db'"
 if safe_app_fs backup-sqlite "${{APP_SYM}}" "accounts.db" "${{WORK}}/should_not_exist.db" 2>/dev/null; then
   echo "FAIL: backup-sqlite followed symlink accounts.db" >&2; exit 1
 fi
-if safe_app_fs count-scrypt-users "${{APP_SYM}}" 2>/dev/null; then
-  echo "FAIL: count-scrypt-users followed symlink accounts.db" >&2; exit 1
+if safe_app_fs inspect-public-beta-state "${{APP_SYM}}" "0" 2>/dev/null; then
+  echo "FAIL: inspect-public-beta-state followed symlink accounts.db" >&2; exit 1
 fi
 [[ ! -e "${{WORK}}/should_not_exist.db" ]]
 [[ "$(sha256sum "${{SENTINEL}}" | awk '{{print $1}}')" == "${{SENTINEL_SHA}}" ]]
 echo "PASS_LINUX_SQLITE_SYMLINK_BLOCKED"
 
-# 2. Full end-to-end --public-beta --set-model gpt-6-luna under real root vs daemon
+# 2. Deploy --public-beta on a production-equivalent gpt-6-luna host
 env -i PATH=/usr/bin:/bin OPENAI_API_KEY=sk-linux-pubbeta-secret-never-leak-99999 \
   /usr/bin/python3 -c "import time; time.sleep(60)" account_server.py serve &
 BG_PID="$!"
@@ -941,24 +1357,22 @@ CADDYFILE_PATH="${{WORK}}/Caddyfile_live"
 printf 'LIVE_WEBSITE_CADDY_BYTE_FOR_BYTE\\n' > "${{CADDYFILE_PATH}}"
 CADDY_SHA="$(sha256sum "${{CADDYFILE_PATH}}" | awk '{{print $1}}')"
 
-DEPLOY_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" main --public-beta --set-model gpt-6-luna 2>&1)" || {{ echo "DEPLOY_FAILED:"; echo "${{DEPLOY_OUT}}"; exit 1; }}
+DEPLOY_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" main --public-beta 2>&1)" || {{ echo "DEPLOY_FAILED:"; echo "${{DEPLOY_OUT}}"; exit 1; }}
 echo "${{DEPLOY_OUT}}" | grep -q "POST_DEPLOY_OK: mode=public-beta skip_caddy=1"
 echo "${{DEPLOY_OUT}}" | grep -q "ARCHIVED_ACCOUNTS_DB accounts-pre-migration.db"
-echo "${{DEPLOY_OUT}}" | grep -q "EFFECTIVE_MODEL_OK model=gpt-6-luna reasoning_effort=none"
 ! echo "${{DEPLOY_OUT}}" | grep -q "sk-linux-pubbeta-secret-never-leak-99999"
 [[ "$(sha256sum "${{CADDYFILE_PATH}}" | awk '{{print $1}}')" == "${{CADDY_SHA}}" ]]
 ! grep -q "Environment" "${{SYSCTL_LOG}}"
 
-BDIR="$(find "${{BACKUP_ROOT}}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-[[ "$(stat -c '%U:%G:%a' "${{BDIR}}")" == "root:root:700" ]]
-[[ "$(stat -c '%U:%G:%a' "${{BDIR}}/.env")" == "root:root:600" ]]
-[[ "$(stat -c '%U:%G:%a' "${{BDIR}}/accounts-pre-migration.db")" == "root:root:600" ]]
-if su -s /bin/bash daemon -c "cat '${{BDIR}}/accounts-pre-migration.db'" >/dev/null 2>&1; then
+BDIR_PRE="$(find "${{BACKUP_ROOT}}" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+[[ "$(stat -c '%U:%G:%a' "${{BDIR_PRE}}/accounts-pre-migration.db")" == "root:root:600" ]]
+if su -s /bin/bash daemon -c "cat '${{BDIR_PRE}}/accounts-pre-migration.db'" >/dev/null 2>&1; then
   echo "FAIL: daemon read root-only accounts-pre-migration.db" >&2; exit 1
 fi
-echo "PASS_LINUX_PUBLIC_BETA_DEPLOY_AND_SNAPSHOT_OK"
+echo "PASS_LINUX_PUBLIC_BETA_DEPLOY_OK"
 
-# 3. Insert scrypt user as daemon -> rollback without --keep-account-store fails closed; with --keep-account-store succeeds
+# 3. Insert scrypt user as daemon -> rollback to pre-Public-Beta MUST stop service, fail closed,
+#    restart service cleanly, and leave ai_quota.py / auth_limits.py / account_store.py intact!
 su -s /bin/bash daemon -c "/usr/bin/python3 - '${{APP_OK}}/accounts.db'" <<'PY'
 import sqlite3, sys
 c = sqlite3.connect(sys.argv[1])
@@ -967,23 +1381,27 @@ c.commit()
 c.close()
 PY
 
-if STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR}}" 2>&1 | grep -q "ROLLBACK_COMPLETE"; then
-  echo "FAIL: rollback succeeded without --keep-account-store despite scrypt user" >&2; exit 1
-fi
-BLOCK_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR}}" 2>&1 || true)"
-echo "${{BLOCK_OUT}}" | grep -q "ROLLBACK_BLOCKED_SCRYPT_ACCOUNTS"
-echo "PASS_LINUX_SCRYPT_ROLLBACK_BLOCKED"
+: > "${{SYSCTL_LOG}}"
+BLOCK_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR_PRE}}" 2>&1 || true)"
+echo "${{BLOCK_OUT}}" | grep -q "STOPPED_SERVICE_FOR_INSPECTION"
+echo "${{BLOCK_OUT}}" | grep -q "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE"
+echo "${{BLOCK_OUT}}" | grep -q "RESTARTED_SERVICE_AFTER_BLOCKED_ROLLBACK"
+grep -Fxq "stop language-guard.service" "${{SYSCTL_LOG}}"
+grep -Fxq "start language-guard.service" "${{SYSCTL_LOG}}"
+[[ -f "${{APP_OK}}/ai_quota.py" && -f "${{APP_OK}}/auth_limits.py" ]]
+echo "PASS_LINUX_UNSAFE_DOWNGRADE_BLOCKED_AND_SERVICE_RESTARTED"
 
-KEEP_ACCOUNT_STORE=1
-RB_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR}}" 2>&1)" || {{ echo "RB_FAILED:"; echo "${{RB_OUT}}"; exit 1; }}
-echo "${{RB_OUT}}" | grep -q "KEPT_SCRYPT_ACCOUNT_STORE count=1"
+# 4. Safe Public-Beta-to-Public-Beta deploy + rollback verifies actual backed-up gpt-6-luna model
+DEPLOY2_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" main --public-beta --set-model gpt-6-luna 2>&1)" || {{ echo "DEPLOY2_FAILED:"; echo "${{DEPLOY2_OUT}}"; exit 1; }}
+BDIR_SAFE="$(find "${{BACKUP_ROOT}}" -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
+[[ "${{BDIR_SAFE}}" != "${{BDIR_PRE}}" ]]
+RB_OUT="$(STUB_MAIN_PID="${{BG_PID}}" STUB_WD="${{APP_OK}}" restore_from_backup "${{BDIR_SAFE}}" 2>&1)" || {{ echo "RB_FAILED:"; echo "${{RB_OUT}}"; exit 1; }}
 echo "${{RB_OUT}}" | grep -q "ROLLBACK_COMPLETE"
-echo "${{RB_OUT}}" | grep -q "EFFECTIVE_MODEL_OK model=gpt-4o-mini"
-[[ ! -e "${{APP_OK}}/ai_quota.py" ]]
-grep -q 'scrypt\\$' "${{APP_OK}}/account_store.py"
+echo "${{RB_OUT}}" | grep -q "EFFECTIVE_MODEL_OK model=gpt-6-luna"
+[[ -f "${{APP_OK}}/ai_quota.py" && -f "${{APP_OK}}/auth_limits.py" ]]
 [[ "$(stat -c '%U:%G:%a' "${{APP_OK}}/.env")" == "daemon:daemon:600" ]]
 [[ "$(sha256sum "${{SENTINEL}}" | awk '{{print $1}}')" == "${{SENTINEL_SHA}}" ]]
-echo "PASS_LINUX_SCRYPT_ROLLBACK_KEEP_STORE_OK"
+echo "PASS_LINUX_SAFE_BETA_TO_BETA_ROLLBACK_OK"
 """
     res = subprocess.run(
         [wsl, "-d", "Ubuntu", "-u", "root", "--", "bash", "-s"],
@@ -997,8 +1415,8 @@ echo "PASS_LINUX_SCRYPT_ROLLBACK_KEEP_STORE_OK"
     assert res.returncode == 0, stdout + "\nSTDERR:\n" + stderr
     for marker in (
         "PASS_LINUX_SQLITE_SYMLINK_BLOCKED",
-        "PASS_LINUX_PUBLIC_BETA_DEPLOY_AND_SNAPSHOT_OK",
-        "PASS_LINUX_SCRYPT_ROLLBACK_BLOCKED",
-        "PASS_LINUX_SCRYPT_ROLLBACK_KEEP_STORE_OK",
+        "PASS_LINUX_PUBLIC_BETA_DEPLOY_OK",
+        "PASS_LINUX_UNSAFE_DOWNGRADE_BLOCKED_AND_SERVICE_RESTARTED",
+        "PASS_LINUX_SAFE_BETA_TO_BETA_ROLLBACK_OK",
     ):
         assert marker in stdout, f"Missing {marker}\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}"

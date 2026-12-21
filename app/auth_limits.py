@@ -218,6 +218,52 @@ class PersistentAuthAbuseGuard:
                 except sqlite3.Error:
                     pass
 
+    def check_email_quota(
+        self,
+        purpose: str,
+        *,
+        now: Optional[float] = None,
+    ) -> tuple[bool, int, str]:
+        """Read-only check whether the segregated daily email budget still has capacity.
+
+        Called BEFORE account lookup so exhausted email quota fails uniformly for
+        existing and non-existing accounts (no account-existence oracle) and without
+        mutating or invalidating any previously issued OTP.
+        """
+        norm = (purpose or "").strip().lower()
+        if norm == "register":
+            cap = self.email_daily_limit_register
+        elif norm == "password_reset":
+            cap = self.email_daily_limit_recovery
+        else:
+            return False, 503, "Email delivery unavailable."
+
+        ts = time.time() if now is None else float(now)
+        day = _utc_day(ts)
+        conn = None
+        try:
+            conn = self._connect()
+            row = conn.execute(
+                "SELECT count FROM email_daily_usage WHERE purpose = ? AND utc_day = ?",
+                (norm, day),
+            ).fetchone()
+            used = int(row[0] if row else 0)
+            if used >= cap:
+                return (
+                    False,
+                    429,
+                    "Daily email capacity reached. Please try again tomorrow.",
+                )
+            return True, 200, ""
+        except (sqlite3.Error, OSError):
+            return False, 503, "Email capacity store unavailable."
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+
     def try_consume_email_quota(
         self,
         purpose: str,

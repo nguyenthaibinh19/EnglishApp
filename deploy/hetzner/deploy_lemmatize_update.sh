@@ -19,8 +19,9 @@
 #   or passing/printing secrets.
 #
 # Production usage on the Hetzner VPS (from a clean checkout of canonical main):
-#   # 1. Public-beta backend deployment (accounts, OTP email, quotas, GPT-6 Luna; preserves /etc/caddy/Caddyfile byte-for-byte):
-#   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --public-beta --set-model gpt-6-luna
+#   # 1. Public-beta backend deployment (accounts, OTP email, quotas; preserves /etc/caddy/Caddyfile byte-for-byte;
+#   #    production already runs gpt-6-luna, so omit --set-model unless explicitly changing OPENAI_MODEL):
+#   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --public-beta
 #
 #   # 2. Isolated AI/model migration ONLY (preserves /etc/caddy/Caddyfile & website routing byte-for-byte):
 #   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --ai-only --set-model gpt-6-luna
@@ -33,8 +34,8 @@
 #
 # Manual rollback to a previously recorded backup directory (scoped strictly to changed files):
 #   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard-admin/updates/<backup-id>
-#   # If scrypt users already exist in accounts.db and backup account_store.py only supports PBKDF2:
-#   sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard-admin/updates/<backup-id> --keep-account-store
+#   # Note: downgrading to a pre-Public-Beta backend is refused after public activation (fail closed).
+#   # After activation, prefer PUBLIC_REGISTRATION_ENABLED=0, AI_EMERGENCY_DISABLE=1, or forward recovery.
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -54,7 +55,6 @@ ROLLBACK_DIR=""
 TARGET_MODEL=""
 AI_ONLY=0
 PUBLIC_BETA=0
-KEEP_ACCOUNT_STORE=0
 SKIP_CADDY=0
 
 # Exact bounded Python closure updated for full / public-beta backend deployment:
@@ -217,12 +217,12 @@ run_as_app_user() {
 
 # Descriptor-safe, drop-privilege filesystem helper for all operations on guard-writable APP_DIR.
 # Subcommands:
-#   stage-py           <app_dir> <stage_dir> <app_user> <drop_privs>
-#   backup-file        <app_dir> <rel> <dest_file> <dest_mode_oct> <app_user> <drop_privs>
-#   backup-sqlite      <app_dir> <rel> <dest_file> <app_user> <drop_privs>
-#   count-scrypt-users <app_dir> <app_user> <drop_privs>
-#   write-file         <src_file> <app_dir> <rel> <dest_mode_oct> <app_user> <drop_privs>
-#   remove-file        <app_dir> <rel> <app_user> <drop_privs>
+#   stage-py                 <app_dir> <stage_dir> <app_user> <drop_privs>
+#   backup-file              <app_dir> <rel> <dest_file> <dest_mode_oct> <app_user> <drop_privs>
+#   backup-sqlite            <app_dir> <rel> <dest_file> <app_user> <drop_privs>
+#   inspect-public-beta-state <app_dir> <allow_stub_non_sqlite> <app_user> <drop_privs>
+#   write-file               <src_file> <app_dir> <rel> <dest_mode_oct> <app_user> <drop_privs>
+#   remove-file              <app_dir> <rel> <app_user> <drop_privs>
 safe_app_fs() {
   local subcmd="$1"
   shift
@@ -683,27 +683,92 @@ elif subcmd == "backup-sqlite":
         _write_root_backup_file(dest_file, data, 0o600)
         print("BACKED_UP")
 
-elif subcmd == "count-scrypt-users":
-    (app_dir,) = args
+elif subcmd == "inspect-public-beta-state":
+    app_dir, allow_stub_flag = args
+    allow_stub = allow_stub_flag == "1"
     _drop_permanently()
+
+    # 1. Inspect live .env (O_NOFOLLOW) for PUBLIC_REGISTRATION_ENABLED=1|true
+    reg_enabled = 0
+    env_bytes = _read_app_file_nofollow(app_dir, ".env")
+    if env_bytes is not None:
+        import re as _re
+        kv_pat = _re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+        for raw_line in env_bytes.decode("utf-8", errors="replace").splitlines():
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            m = kv_pat.match(raw_line)
+            if m and m.group(1) == "PUBLIC_REGISTRATION_ENABLED":
+                val = m.group(2).strip().strip("'\"").strip().lower()
+                reg_enabled = 1 if val in ("1", "true") else 0
+
+    scrypt_users = 0
+    verified_email_users = 0
+    pending_regs = 0
+    reset_codes = 0
+    data_requests = 0
+
+    # 2. Inspect live accounts.db (O_NOFOLLOW, rejecting symlink DB/WAL/SHM)
     db_path = _validate_sqlite_target_nofollow(app_dir, "accounts.db")
-    if db_path is None:
-        print("0")
-        sys.exit(0)
-    conn = _open_sqlite_readonly_safe(db_path)
-    try:
-        has_users = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'"
-        ).fetchone()
-        if not has_users:
-            print("0")
-            sys.exit(0)
-        row = conn.execute(
-            "SELECT COUNT(*) FROM users WHERE password_hash LIKE 'scrypt$%'"
-        ).fetchone()
-        print(str(int(row[0] if row else 0)))
-    finally:
-        conn.close()
+    if db_path is not None:
+        header = b""
+        with open(db_path, "rb") as _fh:
+            header = _fh.read(16)
+        if header != b"SQLite format 3\x00":
+            if not allow_stub:
+                _fail("live accounts.db is not a valid SQLite database")
+        else:
+            conn = _open_sqlite_readonly_safe(db_path)
+            try:
+                tables = {
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+                if "users" in tables:
+                    cols = {
+                        r[1]
+                        for r in conn.execute("PRAGMA table_info(users)").fetchall()
+                    }
+                    row = conn.execute(
+                        "SELECT COUNT(*) FROM users WHERE password_hash LIKE 'scrypt$%'"
+                    ).fetchone()
+                    scrypt_users = int(row[0] if row else 0)
+                    if "email_verified" in cols:
+                        row2 = conn.execute(
+                            "SELECT COUNT(*) FROM users WHERE email_verified = 1"
+                        ).fetchone()
+                        verified_email_users = int(row2[0] if row2 else 0)
+                if "pending_registrations" in tables:
+                    pending_regs = int(
+                        conn.execute("SELECT COUNT(*) FROM pending_registrations").fetchone()[0]
+                    )
+                if "password_reset_codes" in tables:
+                    reset_codes = int(
+                        conn.execute("SELECT COUNT(*) FROM password_reset_codes").fetchone()[0]
+                    )
+                if "data_requests" in tables:
+                    data_requests = int(
+                        conn.execute("SELECT COUNT(*) FROM data_requests").fetchone()[0]
+                    )
+            finally:
+                conn.close()
+
+    active = int(
+        reg_enabled > 0
+        or scrypt_users > 0
+        or verified_email_users > 0
+        or pending_regs > 0
+        or reset_codes > 0
+        or data_requests > 0
+    )
+    print(
+        f"ACTIVE={active} reg_enabled={reg_enabled} scrypt_users={scrypt_users} "
+        f"verified_email_users={verified_email_users} pending_regs={pending_regs} "
+        f"reset_codes={reset_codes} data_requests={data_requests}"
+    )
 
 elif subcmd == "write-file":
     src_file, app_dir, rel, mode_oct = args
@@ -976,6 +1041,35 @@ validate_caddyfile() {
     return 0
   fi
   caddy validate --config "${candidate}" --adapter caddyfile || return 1
+  return 0
+}
+
+stop_account_service_for_inspection() {
+  # Stop language-guard.service BEFORE inspecting accounts.db / .env for pre-Public-Beta
+  # downgrade eligibility so no concurrent registration or password write can race with inspection.
+  if [[ "${TEST_MODE}" -eq 1 ]]; then
+    if [[ "${FAIL_STAGE}" == "rollback_stop" ]]; then
+      echo "Injected rollback service stop failure"
+      return 1
+    fi
+    echo "STOPPED_SERVICE_FOR_INSPECTION"
+    return 0
+  fi
+  systemctl stop language-guard.service || return 1
+  echo "STOPPED_SERVICE_FOR_INSPECTION"
+  return 0
+}
+
+start_account_service_after_blocked_rollback() {
+  if [[ "${TEST_MODE}" -eq 1 ]]; then
+    echo "RESTARTED_SERVICE_AFTER_BLOCKED_ROLLBACK"
+    return 0
+  fi
+  systemctl start language-guard.service || {
+    echo "WARNING: failed to restart language-guard.service after refusing unsafe rollback" >&2
+    return 1
+  }
+  echo "RESTARTED_SERVICE_AFTER_BLOCKED_ROLLBACK"
   return 0
 }
 
@@ -1701,29 +1795,54 @@ restore_from_backup() {
   local py_app_dir
   py_app_dir="$(to_py_path "${APP_DIR}")"
 
-  # Guard against silent scrypt lockout: never overwrite a scrypt-capable account_store.py
-  # with a legacy PBKDF2-only backup when live accounts.db already contains scrypt users,
-  # unless the operator explicitly passes --keep-account-store.
-  local skip_account_store_restore=0
+  # Determine whether this backup target would downgrade away from Public Beta security,
+  # spending, or scrypt authentication safeguards (e.g. removing ai_quota.py / auth_limits.py,
+  # restoring a PBKDF2-only account_store.py, or restoring a pre-Public-Beta account_server.py).
+  local downgrades_public_beta=0
+  local downgrade_reasons=""
+  if grep -Fxq "ADDED ai_quota.py" "${manifest}"; then
+    downgrades_public_beta=1
+    downgrade_reasons+=" removes_ai_quota"
+  fi
+  if grep -Fxq "ADDED auth_limits.py" "${manifest}"; then
+    downgrades_public_beta=1
+    downgrade_reasons+=" removes_auth_limits"
+  fi
+  if grep -Fxq "ADDED email_sender.py" "${manifest}"; then
+    downgrades_public_beta=1
+    downgrade_reasons+=" removes_email_sender"
+  fi
   if grep -Fxq "REPLACED account_store.py" "${manifest}"; then
     if ! grep -q 'scrypt\$' "${bdir}/files/account_store.py"; then
-      local scrypt_count
-      scrypt_count="$(safe_app_fs count-scrypt-users "${py_app_dir}")" || {
-        echo "ROLLBACK_FAILED: unable to inspect live accounts.db for scrypt users"
-        return 1
-      }
-      if ! [[ "${scrypt_count}" =~ ^[0-9]+$ ]]; then
-        echo "ROLLBACK_FAILED: unexpected scrypt user count output (${scrypt_count})"
-        return 1
-      fi
-      if (( scrypt_count > 0 )); then
-        if [[ "${KEEP_ACCOUNT_STORE}" -eq 0 ]]; then
-          echo "ROLLBACK_BLOCKED_SCRYPT_ACCOUNTS: live accounts.db has ${scrypt_count} scrypt user(s), and backup account_store.py lacks scrypt support. Re-run with --keep-account-store to roll back other files while preserving scrypt login, or set PUBLIC_REGISTRATION_ENABLED=0 to pause new signups without rollback."
-          return 1
-        fi
-        skip_account_store_restore=1
-        echo "KEPT_SCRYPT_ACCOUNT_STORE count=${scrypt_count}"
-      fi
+      downgrades_public_beta=1
+      downgrade_reasons+=" lacks_scrypt_account_store"
+    fi
+  fi
+  if grep -Fxq "REPLACED account_server.py" "${manifest}"; then
+    if ! grep -q '_AI_QUOTA_GUARD' "${bdir}/files/account_server.py" || ! grep -q '_AUTH_ABUSE_GUARD' "${bdir}/files/account_server.py"; then
+      downgrades_public_beta=1
+      downgrade_reasons+=" lacks_server_beta_guards"
+    fi
+  fi
+
+  # If rolling back to a pre-Public-Beta target, stop language-guard.service FIRST so no
+  # concurrent credential writes can race with inspection, then fail closed if Public Beta
+  # has been activated or any Public Beta account/OTP state exists.
+  if [[ "${downgrades_public_beta}" -eq 1 ]]; then
+    if ! stop_account_service_for_inspection; then
+      echo "ROLLBACK_FAILED: unable to stop language-guard.service before downgrade safety inspection"
+      return 1
+    fi
+    local pb_state
+    pb_state="$(safe_app_fs inspect-public-beta-state "${py_app_dir}" "${TEST_MODE}")" || {
+      echo "ROLLBACK_FAILED: unable to inspect live Public Beta state"
+      start_account_service_after_blocked_rollback || true
+      return 1
+    }
+    if [[ "${pb_state}" != ACTIVE=0* ]]; then
+      echo "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE: refusing downgrade to pre-Public-Beta backend (${downgrade_reasons# }; ${pb_state}). After public activation, preserve authentication and AI spending safeguards by using PUBLIC_REGISTRATION_ENABLED=0, AI_EMERGENCY_DISABLE=1, or forward recovery."
+      start_account_service_after_blocked_rollback || true
+      return 1
     fi
   fi
 
@@ -1733,10 +1852,6 @@ restore_from_backup() {
     [[ -z "${line}" ]] && continue
     read -r action rel <<< "${line}"
     if [[ "${action}" == "REPLACED" ]]; then
-      if [[ "${rel}" == "account_store.py" && "${skip_account_store_restore}" -eq 1 ]]; then
-        echo "SKIPPED_RESTORE account_store.py (preserving scrypt login compatibility)"
-        continue
-      fi
       py_bak_file="$(to_py_path "${bdir}/files/${rel}")"
       safe_app_fs write-file "${py_bak_file}" "${py_app_dir}" "${rel}" "0644" >/dev/null || {
         echo "ROLLBACK_FAILED: safe restore failed for ${rel}"
@@ -1844,8 +1959,8 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --keep-account-store)
-      KEEP_ACCOUNT_STORE=1
-      shift
+      echo "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE: --keep-account-store has been removed because partial rollback strips ai_quota.py/auth_limits.py safeguards. Use PUBLIC_REGISTRATION_ENABLED=0, AI_EMERGENCY_DISABLE=1, or forward recovery instead."
+      exit 1
       ;;
     --skip-caddy)
       SKIP_CADDY=1

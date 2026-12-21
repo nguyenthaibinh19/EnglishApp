@@ -453,21 +453,15 @@ def set_account_permissions(
         connection.close()
 
 
-def start_registration(
+def _stage_registration_tx(
     email: str,
     password: str,
     *,
     research_opt_in: bool = False,
+    staged: bool = False,
     folder: Optional[str] = None,
     now: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Start an email-verified registration transaction (anti-pre-hijacking).
-
-    Does NOT create an account row in ``users`` and does NOT overwrite other
-    pending transactions for the same email. If the email collides with an
-    existing account email or legacy username, returns ``status='exists'`` with
-    an opaque dummy ``tx_id`` so callers can respond without enumerating accounts.
-    """
     norm_email = normalize_email(email)
     validate_new_password(password)
     secret = _require_otp_secret()
@@ -492,10 +486,10 @@ def start_registration(
                 "resend_after": RESEND_COOLDOWN_SECONDS,
             }
 
-        # Prune stale expired pending rows older than 24h.
+        # Prune stale expired pending rows older than 24h (and abandoned staged rows older than 1h).
         connection.execute(
-            "DELETE FROM pending_registrations WHERE expires_at < ?",
-            (ts - 86400,),
+            "DELETE FROM pending_registrations WHERE expires_at < ? OR (consumed_at = -1 AND expires_at < ?)",
+            (ts - 86400, ts + OTP_TTL_SECONDS - 3600),
         )
 
         tx_id = secrets.token_urlsafe(24)
@@ -511,12 +505,13 @@ def start_registration(
             code_salt=code_salt,
             secret=secret,
         )
+        initial_consumed = -1 if staged else None
         connection.execute(
             """INSERT INTO pending_registrations (
                 tx_id, email, password_hash, salt, research_opt_in,
                 code_hash, code_salt, expires_at, attempts, max_attempts,
                 resend_available_at, consumed_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, NULL, ?)""",
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)""",
             (
                 tx_id,
                 norm_email,
@@ -528,6 +523,7 @@ def start_registration(
                 ts + OTP_TTL_SECONDS,
                 OTP_MAX_ATTEMPTS,
                 ts + RESEND_COOLDOWN_SECONDS,
+                initial_consumed,
                 now_str,
             ),
         )
@@ -550,14 +546,97 @@ def start_registration(
         connection.close()
 
 
-def resend_registration_code(
+def start_registration(
+    email: str,
+    password: str,
+    *,
+    research_opt_in: bool = False,
+    folder: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Start an email-verified registration transaction (anti-pre-hijacking).
+
+    Does NOT create an account row in ``users`` and does NOT overwrite other
+    pending transactions for the same email. If the email collides with an
+    existing account email or legacy username, returns ``status='exists'`` with
+    an opaque dummy ``tx_id`` so callers can respond without enumerating accounts.
+    """
+    return _stage_registration_tx(
+        email,
+        password,
+        research_opt_in=research_opt_in,
+        staged=False,
+        folder=folder,
+        now=now,
+    )
+
+
+def stage_registration(
+    email: str,
+    password: str,
+    *,
+    research_opt_in: bool = False,
+    folder: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Stage a pending registration row (consumed_at=-1) until email delivery succeeds."""
+    return _stage_registration_tx(
+        email,
+        password,
+        research_opt_in=research_opt_in,
+        staged=True,
+        folder=folder,
+        now=now,
+    )
+
+
+def activate_registration(tx_id: str, *, folder: Optional[str] = None) -> bool:
+    """Activate a staged pending registration after email delivery succeeds."""
+    tx = (tx_id or "").strip()
+    if not tx:
+        return False
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        cur = connection.execute(
+            "UPDATE pending_registrations SET consumed_at = NULL WHERE tx_id = ? AND consumed_at = -1",
+            (tx,),
+        )
+        connection.commit()
+        return cur.rowcount > 0
+    finally:
+        connection.close()
+
+
+def abort_registration(tx_id: str, *, folder: Optional[str] = None) -> None:
+    """Remove an undelivered staged registration row so failed sends leave no orphan."""
+    tx = (tx_id or "").strip()
+    if not tx:
+        return
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            "DELETE FROM pending_registrations WHERE tx_id = ? AND consumed_at = -1",
+            (tx,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def prepare_resend_registration_code(
     email: str,
     tx_id: str,
     *,
     folder: Optional[str] = None,
     now: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Issue a fresh single-use OTP for an existing unconsumed registration tx."""
+    """Prepare a fresh OTP for a pending registration WITHOUT invalidating the existing code yet.
+
+    Call ``commit_resend_registration_code`` only after email delivery succeeds so
+    delivery failures or quota exhaustion never silently destroy a usable OTP.
+    """
     norm_email = normalize_email(email)
     tx = (tx_id or "").strip()
     secret = _require_otp_secret()
@@ -567,13 +646,11 @@ def resend_registration_code(
 
     connection = connect(folder)
     try:
-        connection.execute("BEGIN IMMEDIATE")
         existing = connection.execute(
             "SELECT id FROM users WHERE username = ? OR email = ?",
             (norm_email, norm_email),
         ).fetchone()
         if existing is not None:
-            connection.rollback()
             return {"status": "ignored"}
 
         row = connection.execute(
@@ -582,12 +659,10 @@ def resend_registration_code(
             (tx, norm_email),
         ).fetchone()
         if row is None or row["consumed_at"] is not None:
-            connection.rollback()
             return {"status": "ignored"}
 
         if ts < int(row["resend_available_at"]):
             retry_after = int(row["resend_available_at"]) - ts
-            connection.rollback()
             raise CooldownError(retry_after)
 
         code = _generate_otp()
@@ -600,28 +675,55 @@ def resend_registration_code(
             code_salt=code_salt,
             secret=secret,
         )
-        connection.execute(
-            """UPDATE pending_registrations
-               SET code_hash = ?, code_salt = ?, expires_at = ?, attempts = 0,
-                   resend_available_at = ?
-               WHERE tx_id = ? AND consumed_at IS NULL""",
-            (
-                code_hash,
-                code_salt,
-                ts + OTP_TTL_SECONDS,
-                ts + RESEND_COOLDOWN_SECONDS,
-                tx,
-            ),
-        )
-        connection.commit()
         return {
             "status": "resent",
             "tx_id": tx,
             "email": norm_email,
             "code": code,
+            "code_salt": code_salt,
+            "code_hash": code_hash,
+            "ts": ts,
             "expires_in": OTP_TTL_SECONDS,
             "resend_after": RESEND_COOLDOWN_SECONDS,
         }
+    finally:
+        connection.close()
+
+
+def commit_resend_registration_code(
+    email: str,
+    tx_id: str,
+    code_hash: str,
+    code_salt: str,
+    *,
+    ts: Optional[int] = None,
+    folder: Optional[str] = None,
+) -> bool:
+    """Atomically activate a prepared registration OTP resend after email delivery succeeds."""
+    norm_email = normalize_email(email)
+    tx = (tx_id or "").strip()
+    now_ts = int(time.time() if ts is None else ts)
+    if not tx:
+        return False
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        cur = connection.execute(
+            """UPDATE pending_registrations
+               SET code_hash = ?, code_salt = ?, expires_at = ?, attempts = 0,
+                   resend_available_at = ?
+               WHERE tx_id = ? AND email = ? AND consumed_at IS NULL""",
+            (
+                code_hash,
+                code_salt,
+                now_ts + OTP_TTL_SECONDS,
+                now_ts + RESEND_COOLDOWN_SECONDS,
+                tx,
+                norm_email,
+            ),
+        )
+        connection.commit()
+        return cur.rowcount > 0
     except Exception:
         try:
             connection.rollback()
@@ -630,6 +732,35 @@ def resend_registration_code(
         raise
     finally:
         connection.close()
+
+
+def resend_registration_code(
+    email: str,
+    tx_id: str,
+    *,
+    folder: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Issue a fresh single-use OTP for an existing unconsumed registration tx."""
+    prepared = prepare_resend_registration_code(email, tx_id, folder=folder, now=now)
+    if prepared["status"] != "resent":
+        return prepared
+    commit_resend_registration_code(
+        prepared["email"],
+        prepared["tx_id"],
+        prepared["code_hash"],
+        prepared["code_salt"],
+        ts=prepared["ts"],
+        folder=folder,
+    )
+    return {
+        "status": "resent",
+        "tx_id": prepared["tx_id"],
+        "email": prepared["email"],
+        "code": prepared["code"],
+        "expires_in": OTP_TTL_SECONDS,
+        "resend_after": RESEND_COOLDOWN_SECONDS,
+    }
 
 
 def verify_registration(
@@ -754,7 +885,12 @@ def verify_registration(
 
 
 def login(username: str, password: str, folder: Optional[str] = None) -> str:
-    """Authenticate by legacy username OR verified email. Backward-compatible with v1.6.1."""
+    """Authenticate by legacy username OR verified email. Backward-compatible with v1.6.1.
+
+    Serializes session issuance against concurrent password changes, password resets,
+    and account deactivation via BEGIN IMMEDIATE + credential-snapshot revalidation so
+    a paused login can never issue a valid session token against superseded credentials.
+    """
     ident = (username or "").strip().lower()
     if not ident or not password:
         raise ValueError("Sai tên tài khoản hoặc mật khẩu.")
@@ -772,16 +908,45 @@ def login(username: str, password: str, folder: Optional[str] = None) -> str:
         row = rows[0]
         if not row["active"]:
             raise ValueError("Sai tên tài khoản hoặc mật khẩu.")
-        if not _verify_password(password, str(row["salt"]), str(row["password_hash"])):
+        uid = int(row["id"])
+        expected_salt = str(row["salt"])
+        expected_hash = str(row["password_hash"])
+        if not _verify_password(password, expected_salt, expected_hash):
             raise ValueError("Sai tên tài khoản hoặc mật khẩu.")
+
+        # Revalidate active status and exact credential snapshot inside BEGIN IMMEDIATE
+        # before inserting a session so concurrent change_password / confirm_password_reset /
+        # set_password / set_active(False) can never be raced by a paused login.
+        connection.execute("BEGIN IMMEDIATE")
+        fresh = connection.execute(
+            "SELECT id, password_hash, salt, active FROM users WHERE id = ?",
+            (uid,),
+        ).fetchone()
+        if (
+            fresh is None
+            or not fresh["active"]
+            or not hmac.compare_digest(str(fresh["password_hash"]), expected_hash)
+            or not hmac.compare_digest(str(fresh["salt"]), expected_salt)
+        ):
+            connection.rollback()
+            raise ValueError("Sai tên tài khoản hoặc mật khẩu.")
+
         token = secrets.token_urlsafe(32)
         expires = int(time.time()) + TOKEN_DAYS * 24 * 3600
         connection.execute(
             "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
-            (token, int(row["id"]), expires),
+            (token, uid, expires),
         )
         connection.commit()
         return token
+    except ValueError:
+        raise
+    except Exception:
+        try:
+            connection.rollback()
+        except sqlite3.Error:
+            pass
+        raise
     finally:
         connection.close()
 
@@ -868,13 +1033,18 @@ def change_password(
         connection.close()
 
 
-def request_password_reset(
+def stage_password_reset(
     email: str,
     *,
     folder: Optional[str] = None,
     now: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Create a single-use password reset OTP for an active, email-verified account."""
+    """Stage a single-use password reset OTP (consumed_at=-1) WITHOUT invalidating existing codes yet.
+
+    Call ``activate_password_reset`` only after email delivery succeeds, or
+    ``abort_password_reset`` if delivery/quota fails, so a failed send never
+    silently invalidates a previously usable recovery code.
+    """
     norm_email = normalize_email(email)
     secret = _require_otp_secret()
     ts = int(time.time() if now is None else now)
@@ -892,10 +1062,10 @@ def request_password_reset(
             return None
 
         uid = int(user_row["id"])
+        # Prune stale abandoned staged rows older than 1h.
         connection.execute(
-            "UPDATE password_reset_codes SET consumed_at = ? "
-            "WHERE user_id = ? AND consumed_at IS NULL",
-            (ts, uid),
+            "DELETE FROM password_reset_codes WHERE user_id = ? AND consumed_at = -1 AND expires_at < ?",
+            (uid, ts + OTP_TTL_SECONDS - 3600),
         )
         reset_id = secrets.token_urlsafe(24)
         code = _generate_otp()
@@ -912,7 +1082,7 @@ def request_password_reset(
             """INSERT INTO password_reset_codes (
                 reset_id, user_id, email, code_hash, code_salt,
                 expires_at, attempts, max_attempts, consumed_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, ?)""",
+            ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, -1, ?)""",
             (
                 reset_id,
                 uid,
@@ -927,9 +1097,11 @@ def request_password_reset(
         connection.commit()
         return {
             "reset_id": reset_id,
+            "user_id": uid,
             "email": norm_email,
             "code": code,
             "expires_in": OTP_TTL_SECONDS,
+            "ts": ts,
         }
     except Exception:
         try:
@@ -939,6 +1111,86 @@ def request_password_reset(
         raise
     finally:
         connection.close()
+
+
+def activate_password_reset(
+    reset_id: str,
+    *,
+    folder: Optional[str] = None,
+    now: Optional[float] = None,
+) -> bool:
+    """Atomically supersede prior unconsumed reset codes and activate a delivered reset code."""
+    rid = (reset_id or "").strip()
+    if not rid:
+        return False
+    ts = int(time.time() if now is None else now)
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT user_id FROM password_reset_codes WHERE reset_id = ? AND consumed_at = -1",
+            (rid,),
+        ).fetchone()
+        if row is None:
+            connection.rollback()
+            return False
+        uid = int(row["user_id"])
+        connection.execute(
+            "UPDATE password_reset_codes SET consumed_at = ? "
+            "WHERE user_id = ? AND consumed_at IS NULL",
+            (ts, uid),
+        )
+        cur = connection.execute(
+            "UPDATE password_reset_codes SET consumed_at = NULL "
+            "WHERE reset_id = ? AND consumed_at = -1",
+            (rid,),
+        )
+        connection.commit()
+        return cur.rowcount > 0
+    except Exception:
+        try:
+            connection.rollback()
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        connection.close()
+
+
+def abort_password_reset(reset_id: str, *, folder: Optional[str] = None) -> None:
+    """Delete an undelivered staged reset code without affecting previously usable codes."""
+    rid = (reset_id or "").strip()
+    if not rid:
+        return
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            "DELETE FROM password_reset_codes WHERE reset_id = ? AND consumed_at = -1",
+            (rid,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def request_password_reset(
+    email: str,
+    *,
+    folder: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """Create and immediately activate a single-use password reset OTP for an active, verified account."""
+    staged = stage_password_reset(email, folder=folder, now=now)
+    if staged is None:
+        return None
+    activate_password_reset(staged["reset_id"], folder=folder, now=staged["ts"])
+    return {
+        "reset_id": staged["reset_id"],
+        "email": staged["email"],
+        "code": staged["code"],
+        "expires_in": OTP_TTL_SECONDS,
+    }
 
 
 def confirm_password_reset(
