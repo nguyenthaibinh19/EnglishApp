@@ -18,6 +18,7 @@ Free Public Beta identity & security architecture (F1, F3, F4):
 
 from __future__ import annotations
 
+import calendar
 import hashlib
 import hmac
 import json
@@ -76,6 +77,10 @@ def db_path(folder: Optional[str] = None) -> str:
 
 def _utc_now_str(ts: Optional[float] = None) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(ts if ts is not None else time.time()))
+
+
+def _utc_timestamp(text: str) -> int:
+    return calendar.timegm(time.strptime(text, "%Y-%m-%d %H:%M:%S"))
 
 
 def _ensure_schema(connection: sqlite3.Connection) -> None:
@@ -374,7 +379,7 @@ def _read_identity_ledger(folder: Optional[str]) -> Dict[str, Any]:
             and type(ledger["high_water_mark"]) is int
             and ledger["high_water_mark"] >= 0
             and all(
-                1 <= int(uid) <= ledger["high_water_mark"] and isinstance(entry["started_at"], str)
+                1 <= int(uid) <= ledger["high_water_mark"] and _utc_timestamp(entry["started_at"]) > 0
                 for uid, entry in ledger["erased"].items()
             )
         )
@@ -491,6 +496,26 @@ def _trusted_identity_ledger(
         if str(row["user_id"]) not in ledger["erased"]:
             raise IdentityRecoveryError("Identity ledger is missing an erased user_id.")
     return ledger
+
+
+def _require_companion_agreement(
+    ledger: Dict[str, Any], folder: Optional[str], supplied: Optional[Dict[str, str]] = None
+) -> None:
+    """Fail closed when surviving companion data belongs to an ID the ledger never allocated.
+
+    An old accounts.db restored together with its equally old ledger looks consistent; only the
+    companion databases can contradict it. Runs for account creation, erasure and recovery, never
+    for sign-in or study requests. The ledger is not advanced: that would hide the conflict.
+    """
+    for name, path in {**_default_companion_paths(folder), **(supplied or {})}.items():
+        if not os.path.isfile(path):
+            continue
+        try:
+            highest = _companion_max_user_id(name, path)
+        except sqlite3.Error as error:
+            raise IdentityRecoveryError(f"{name} database could not be read: {error}") from error
+        if highest > ledger["high_water_mark"]:
+            raise IdentityRecoveryError(f"Identity ledger is older than the {name} database.")
 
 
 def _resurrected_user_ids(connection: sqlite3.Connection, folder: Optional[str]) -> list[int]:
@@ -640,6 +665,7 @@ def _allocate_next_user_id(connection: sqlite3.Connection, folder: Optional[str]
     The ledger advances first: if this transaction then fails, the ID is skipped, not reused.
     """
     ledger = _trusted_identity_ledger(connection, folder)
+    _require_companion_agreement(ledger, folder)
     next_id = int(ledger["high_water_mark"]) + 1
     ledger["high_water_mark"] = next_id
     _write_identity_ledger(folder, ledger)
@@ -1707,6 +1733,8 @@ _COMPANION_TABLES: Dict[str, Tuple[str, ...]] = {
     "auth_limits": ("auth_hits",),
 }
 _SYNC_PREFS_PREFIX = "user_preferences_v1:"
+# Longest rate-limit window account_server.py uses (data_req_uid). Older hits limit nothing.
+AUTH_HIT_MAX_WINDOW_SECONDS = 24 * 60 * 60
 
 
 def _default_companion_paths(folder: Optional[str]) -> Dict[str, str]:
@@ -1847,6 +1875,45 @@ def _count_companion_rows(name: str, path: str, user_id: int, buckets: Tuple[str
         connection.close()
 
 
+def _settle_auth_limits(
+    path: str, user_id: int, *, identifiers_known: bool, erased_ts: int, now_ts: float
+) -> Optional[float]:
+    """Prove auth_limits.db holds nothing of an erased user. Return None, or when to try again.
+
+    Its rows carry only hashes of the username/email, which are not kept after an erasure. So each
+    finished cleanup leaves a receipt (user_id only) in the database it cleaned. A restored older
+    file lacks the receipt. Its rows from before the erasure might then be the erased user's; they
+    are not guessed at or bulk-deleted. Hits past the longest rate-limit window are removed because
+    they no longer limit anything, and the cleanup waits until every such row has expired.
+    """
+    receipt = f"erased_user:{user_id}"
+    connection = _open_companion(path)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        proven = identifiers_known or connection.execute(
+            "SELECT 1 FROM meta WHERE key = ?", (receipt,)
+        ).fetchone()
+        latest = None
+        if not proven:
+            connection.execute(
+                "DELETE FROM auth_hits WHERE ts <= ?", (now_ts - AUTH_HIT_MAX_WINDOW_SECONDS,)
+            )
+            # erased_ts has whole-second resolution, so include the rest of that second.
+            latest = connection.execute(
+                "SELECT MAX(ts) FROM auth_hits WHERE ts < ?", (erased_ts + 1,)
+            ).fetchone()[0]
+        if latest is None:
+            connection.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                (receipt, _utc_now_str(erased_ts)),
+            )
+        connection.commit()
+        return None if latest is None else float(latest) + AUTH_HIT_MAX_WINDOW_SECONDS
+    finally:
+        connection.close()
+
+
 def _resolve_companions(
     folder: Optional[str], paths: Dict[str, Optional[str]], absent_databases: Tuple[str, ...]
 ) -> Tuple[Dict[str, str], list[str]]:
@@ -1881,7 +1948,8 @@ def erase_account_records(
     Stop ``language-guard.service`` first. The databases are separate files, so this is NOT
     atomic across them. Instead it is ordered so that every interruption can be retried:
 
-    1. Check every supplied database. A missing, wrong or corrupt one stops here, before
+    1. Check every supplied database and the identity ledger. A missing, wrong or corrupt
+       database, or a ledger that is missing, corrupt, foreign or stale, stops here, before
        anything is deleted.
     2. In one accounts.db transaction, delete the account and its sessions, codes and requests,
        and journal the hashed auth_limits bucket keys a retry will need.
@@ -1889,14 +1957,15 @@ def erase_account_records(
     4. Record completion in the identity ledger and drop the journal row.
 
     A failure raises and leaves the journal row. ``complete`` is True only when all four companion
-    databases were supplied (or named in ``absent_databases`` and really absent) and the identity
-    ledger recorded the erasure; otherwise ``pending`` lists what is missing. The ID is never
-    reused. ``expected_identifier`` (username or email) guards against a mistyped ``user_id``.
+    databases were supplied (or named in ``absent_databases`` and really absent) and proven clean;
+    otherwise ``pending`` lists what is missing, and ``auth_limits_retry_after`` (UTC) says when a
+    restored auth_limits.db can be proven clean. The ID is never reused. ``expected_identifier`` (username or email) guards against a mistyped ``user_id``.
     """
     uid = int(user_id)
     if uid < 1:
         raise ValueError("Invalid user_id.")
-    now_str = _utc_now_str(time.time() if now is None else now)
+    now_ts = time.time() if now is None else float(now)
+    now_str = _utc_now_str(now_ts)
     companions, pending = _resolve_companions(
         folder,
         {
@@ -1938,15 +2007,15 @@ def erase_account_records(
                 matches = already_erased is not None
             if not matches:
                 raise ValueError(f"user_id {uid} does not belong to the expected account.")
-        try:
-            ledger: Optional[Dict[str, Any]] = _trusted_identity_ledger(connection, folder)
-        except IdentityRecoveryError:
-            # Deleting is still safe, but without the ledger it cannot be called complete.
-            ledger = None
-            pending.append("identity_ledger")
-        if ledger is not None and uid > ledger["high_water_mark"]:
+        # Before any deletion: an erasure the ledger cannot record could never be completed.
+        ledger = _trusted_identity_ledger(connection, folder)
+        _require_companion_agreement(ledger, folder, companions)
+        if uid > ledger["high_water_mark"]:
             raise ValueError(f"user_id {uid} was never allocated.")
 
+        identifiers_known = bool(identifiers) or any(
+            bucket.startswith("login_id:") for bucket in journaled
+        )
         buckets = tuple(sorted(journaled | _auth_buckets_for(uid, identifiers)))
         connection.execute(
             "INSERT INTO erasure_journal(user_id, started_at, auth_buckets) VALUES (?, ?, ?) "
@@ -1983,10 +2052,9 @@ def erase_account_records(
         counts["users"] = int(
             connection.execute("DELETE FROM users WHERE id = ?", (uid,)).rowcount or 0
         )
-        if ledger is not None:
-            entry = ledger["erased"].setdefault(str(uid), {"started_at": now_str})
-            entry["completed_at"] = None
-            _write_identity_ledger(folder, ledger)
+        entry = ledger["erased"].setdefault(str(uid), {"started_at": now_str})
+        entry["completed_at"] = None
+        _write_identity_ledger(folder, ledger)
         connection.commit()
 
         for name in _COMPANION_TABLES:
@@ -2024,6 +2092,22 @@ def erase_account_records(
                 f"Erasure of user_id {uid} is incomplete: rows remain in {', '.join(leftovers)}. "
                 "Make sure the service is stopped and run the erasure again."
             )
+        retry_after = None
+        if "auth_limits" in companions:
+            try:
+                retry_after = _settle_auth_limits(
+                    companions["auth_limits"],
+                    uid,
+                    identifiers_known=identifiers_known,
+                    erased_ts=_utc_timestamp(entry["started_at"]),
+                    now_ts=now_ts,
+                )
+            except sqlite3.Error as error:
+                raise ErasureIncompleteError(
+                    f"Erasure of user_id {uid} is incomplete: auth_limits could not be verified ({error})."
+                ) from error
+            if retry_after is not None:
+                pending.append("auth_limits")
         if not pending:
             ledger = _trusted_identity_ledger(connection, folder)
             ledger["erased"][str(uid)]["completed_at"] = now_str
@@ -2039,6 +2123,7 @@ def erase_account_records(
         **counts,
         "complete": not pending,
         "pending": pending,
+        "auth_limits_retry_after": None if retry_after is None else _utc_now_str(retry_after + 1),
     }
 
 
@@ -2050,6 +2135,7 @@ def reconcile_after_restore(
     lemmatize_quota_db_path: Optional[str] = None,
     auth_limits_db_path: Optional[str] = None,
     absent_databases: Tuple[str, ...] = (),
+    now: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Offline maintenance: make a restored snapshot safe before the service starts again.
 
@@ -2057,6 +2143,8 @@ def reconcile_after_restore(
     Fails closed when the ledger is missing, unreadable, foreign, or older than anything the
     restored or surviving databases show. A stale ledger that nothing contradicts cannot be
     detected, so never restore an old ledger copy together with an old accounts.db.
+
+    Returns only when every recorded erasure is complete; otherwise raises ErasureIncompleteError.
     """
     paths = {
         "study_sync": sync_db_path,
@@ -2075,17 +2163,16 @@ def reconcile_after_restore(
         connection.execute("BEGIN IMMEDIATE")
         ledger = _trusted_identity_ledger(connection, folder)
         high_water_mark = int(ledger["high_water_mark"])
-        for name, path in companions.items():
-            if _companion_max_user_id(name, path) > high_water_mark:
-                raise IdentityRecoveryError(f"Identity ledger is older than the {name} database.")
+        _require_companion_agreement(ledger, folder, companions)
         _set_meta(connection, "last_allocated_user_id", str(high_water_mark))
         connection.commit()
     finally:
         connection.close()
 
     erased = sorted(int(key) for key in ledger["erased"])
+    incomplete = []
     for uid in erased:
-        erase_account_records(
+        result = erase_account_records(
             uid,
             folder=folder,
             sync_db_path=sync_db_path,
@@ -2093,6 +2180,16 @@ def reconcile_after_restore(
             lemmatize_quota_db_path=lemmatize_quota_db_path,
             auth_limits_db_path=auth_limits_db_path,
             absent_databases=absent_databases,
+            now=now,
+        )
+        if result["complete"] is not True:
+            detail = f"user_id {uid}: {', '.join(result['pending'])}"
+            if result["auth_limits_retry_after"]:
+                detail += f" (run again after {result['auth_limits_retry_after']} UTC)"
+            incomplete.append(detail)
+    if incomplete:
+        raise ErasureIncompleteError(
+            "Recovery is incomplete; keep the service stopped. " + "; ".join(incomplete)
         )
     connect(folder).close()
     return {"high_water_mark": high_water_mark, "erased_user_ids": erased, "complete": True}

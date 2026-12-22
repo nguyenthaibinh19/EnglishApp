@@ -901,6 +901,11 @@ def test_f1_account_id_never_reused_full_erasure_and_cross_account_isolation(
     restored_dir = tmp_path / "disaster_restored"
     restored_dir.mkdir()
     shutil.copyfile(pre_erasure_dir / account_store.DB_FILE, restored_dir / account_store.DB_FILE)
+    # The restore procedure keeps the live identity ledger; erasure refuses to run without it.
+    shutil.copyfile(
+        account_store.identity_ledger_path(str(accounts_dir)),
+        account_store.identity_ledger_path(str(restored_dir)),
+    )
     restored_sync = restored_dir / "study_sync.db"
     shutil.copyfile(pre_erasure_dir / "study_sync.db", restored_sync)
     for erased_uid in erased_ledger:
@@ -1296,9 +1301,8 @@ def test_f2_recovery_fails_closed_without_trustworthy_ledger(tmp_path, damage):
     users_before = _users(tmp_path)
     with pytest.raises(account_store.IdentityRecoveryError):
         account_store.reconcile_after_restore(**_erase_paths(tmp_path))
-    if damage != "older-than-companion":  # Only reconciliation reads the companion databases.
-        with pytest.raises(account_store.IdentityRecoveryError):
-            account_store.add_user("stranger", "password-3", folder=folder)
+    with pytest.raises(account_store.IdentityRecoveryError):
+        account_store.add_user("stranger", "password-3", folder=folder)
     assert _users(tmp_path) == users_before
     # Existing accounts are not locked out by a ledger problem.
     assert account_store.login("first", "password-1", folder=folder)
@@ -1500,3 +1504,266 @@ def test_f3_erasure_never_reports_completion_when_cleanup_is_unproven(tmp_path, 
         2, absent_databases=("lemmatize_quota",), **{**paths, "lemmatize_quota_db_path": None}
     )
     assert done["complete"] is True
+
+
+# ============================================================================
+# Recovery closure R1-R3: allocation boundary, erasure preflight, auth_limits restore
+# ============================================================================
+
+
+@pytest.mark.parametrize("evidence", ["study_sync", "ai_quota", "lemmatize_quota", "unreadable"])
+def test_r1_old_accounts_db_with_matching_old_ledger_cannot_reuse_a_surviving_id(
+    privacy_server, monkeypatch, evidence
+):
+    import sync_store
+
+    base, mailer = privacy_server["base"], privacy_server["mailer"]
+    accounts_dir, companion_dir = privacy_server["accounts_dir"], privacy_server["tmp_path"]
+    monkeypatch.setenv("STUDY_SYNC_DIR", str(companion_dir))
+    ledger_path = Path(account_store.identity_ledger_path())
+    account_store.add_user("first", "password-1")
+    old_backup = _snapshot(accounts_dir, companion_dir / "old.bak")
+    old_ledger = ledger_path.read_bytes()
+    account_store.add_user("second", "password-2")
+
+    # Account 2 leaves data through the real store of one companion database.
+    if evidence == "study_sync":
+        sync = sync_store.connect(str(companion_dir / "study_sync.db"))
+        sync_store.put_vocabulary(
+            sync,
+            user_id=2,
+            language_code="nl",
+            vocab_id="aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa",
+            expected_revision=0,
+            operation_id="op-1",
+            payload={"id": "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "word": "het huis", "meaning": "house"},
+        )
+        sync.close()
+    elif evidence == "ai_quota":
+        assert ai_quota.PersistentAIQuotaGuard(
+            db_path=str(companion_dir / "ai_quota.db")
+        ).try_acquire(2, "grade")[0]
+    elif evidence == "lemmatize_quota":
+        assert lemmatize_quota.PersistentLemmatizeGuard(
+            db_path=str(companion_dir / "lemmatize_quota.db")
+        ).try_acquire(2)[0]
+    else:
+        (companion_dir / "study_sync.db").write_bytes(b"not a database" * 100)
+    _restore(old_backup, accounts_dir)
+    ledger_path.write_bytes(old_ledger)
+
+    # The operator skipped reconciliation. Admin creation and web signup both refuse.
+    with pytest.raises(account_store.IdentityRecoveryError):
+        account_store.add_user("stranger", "password-3")
+    email = "stranger@example.com"
+    st, reg = _post(
+        f"{base}/api/register",
+        {"email": email, "password": "ValidPassword123", "age_confirmed_18_plus": True},
+    )
+    assert st == 200
+    st, _ = _post(
+        f"{base}/api/verify-email",
+        {"email": email, "tx_id": reg["tx_id"], "code": _extract_otp(mailer.messages[-1])},
+    )
+    assert st == 503
+    assert _users(accounts_dir) == [(1, "first")]
+    assert ledger_path.read_bytes() == old_ledger  # Never advanced or recreated.
+    # Sign-in and sessions keep working.
+    st, session = _post(f"{base}/api/login", {"username": "first", "password": "password-1"})
+    assert st == 200
+    assert _post(f"{base}/api/session", {}, token=session["token"])[0] == 200
+
+
+def test_r1_concurrent_creation_stays_monotonic_and_sign_in_skips_companions(tmp_path, monkeypatch):
+    folder = str(tmp_path)
+    account_store.add_user("first", "password-1", folder=folder)
+    _seed_companions(tmp_path, {1: "first"})
+    errors = []
+
+    def _create(index: int) -> None:
+        try:
+            account_store.add_user(f"user-{index}", "password-x", folder=folder)
+        except Exception as error:  # Reported below; a thread cannot fail the test itself.
+            errors.append(error)
+
+    threads = [threading.Thread(target=_create, args=(index,)) for index in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert errors == []
+    assert [uid for uid, _ in _users(tmp_path)] == list(range(1, 10))
+    assert _ledger(tmp_path)["high_water_mark"] == 9
+
+    def _unexpected(*_args):
+        raise AssertionError("sign-in must not scan companion databases")
+
+    monkeypatch.setattr(account_store, "_companion_max_user_id", _unexpected)
+    token = account_store.login("first", "password-1", folder=folder)
+    assert account_store.user_for_token(token, folder=folder)["id"] == 1
+
+
+@pytest.mark.parametrize("damage", ["missing", "corrupt", "foreign", "stale"])
+def test_r2_erasure_changes_nothing_until_the_ledger_is_trustworthy(tmp_path, damage):
+    folder = str(tmp_path)
+    ledger_path = Path(account_store.identity_ledger_path(folder))
+    account_store.add_user("first", "password-1", folder=folder)
+    stale_ledger = ledger_path.read_bytes()
+    account_store.add_user("victim", "password-2", folder=folder)
+    _seed_companions(tmp_path, {1: "first", 2: "victim"})
+    token = account_store.login("victim", "password-2", folder=folder)
+    account_store.create_data_request(2, "deletion", folder=folder)
+    good_ledger = ledger_path.read_bytes()
+    if damage == "missing":
+        ledger_path.unlink()
+    elif damage == "corrupt":
+        ledger_path.write_bytes(b"{")
+    elif damage == "foreign":
+        ledger_path.write_text(
+            json.dumps({**json.loads(good_ledger), "ledger_id": "0" * 32}), encoding="utf-8"
+        )
+    else:
+        ledger_path.write_bytes(stale_ledger)
+
+    def _state() -> tuple:
+        conn = sqlite3.connect(str(tmp_path / "accounts.db"))
+        try:
+            return "\n".join(conn.iterdump()), _companion_rows(tmp_path, 2, "victim")
+        finally:
+            conn.close()
+
+    damaged_ledger = ledger_path.read_bytes() if ledger_path.exists() else None
+    before = _state()
+    for _ in range(2):
+        with pytest.raises(account_store.IdentityRecoveryError):
+            account_store.erase_account_records(2, **_erase_paths(tmp_path))
+    assert _state() == before
+    assert (ledger_path.read_bytes() if ledger_path.exists() else None) == damaged_ledger
+    assert account_store.user_for_token(token, folder=folder)["id"] == 2
+
+    ledger_path.write_bytes(good_ledger)
+    result = account_store.erase_account_records(2, expected_identifier="victim", **_erase_paths(tmp_path))
+    assert result["complete"] is True and result["users"] == 1
+    assert _companion_rows(tmp_path, 2, "victim") == dict.fromkeys(_ALL_DBS, 0)
+    assert account_store.reconcile_after_restore(**_erase_paths(tmp_path))["complete"] is True
+
+
+def test_r3_auth_limits_only_restore_is_never_reported_clean_before_it_is(tmp_path):
+    folder = str(tmp_path)
+    victim, other = "victim@example.com", "other@example.com"
+    account_store.add_user(victim, "password-1", folder=folder)
+    account_store.add_user(other, "password-2", folder=folder)
+    _seed_companions(tmp_path, {1: victim, 2: other})
+    auth_db = tmp_path / "auth_limits.db"
+    paths = _erase_paths(tmp_path)
+    start = time.time()
+    before_erasure = _checkpointed_bytes(auth_db)
+    assert account_store.erase_account_records(1, **paths)["complete"] is True
+    after_erasure = _checkpointed_bytes(auth_db)
+    # No name, email or hash of them is kept anywhere after completion.
+    login_bucket = auth_limits._bucket_key("login_id", victim)
+    kept = json.dumps(_ledger(tmp_path)) + _checkpointed_bytes(
+        tmp_path / "accounts.db", journal_only=True
+    ).decode()
+    assert victim not in kept and login_bucket not in kept
+    assert login_bucket.encode() not in _checkpointed_rows(auth_db)
+
+    # The untouched live database, and a restore from after the erasure, are proven clean at once.
+    assert account_store.reconcile_after_restore(**paths)["complete"] is True
+    auth_db.write_bytes(after_erasure)
+    assert account_store.reconcile_after_restore(**paths)["complete"] is True
+
+    # Tech Lead reproduction: only auth_limits.db goes back to before the erasure.
+    auth_db.write_bytes(before_erasure)
+    assert login_bucket.encode() in _checkpointed_rows(auth_db)
+    with pytest.raises(account_store.ErasureIncompleteError, match=r"auth_limits \(run again after"):
+        account_store.reconcile_after_restore(**paths)
+    direct = account_store.erase_account_records(1, **paths)
+    assert direct["complete"] is False and direct["pending"] == ["auth_limits"]
+    assert direct["auth_limits_retry_after"]
+    assert account_store.list_pending_erasures(folder) == [1]
+    # Active limits are not weakened: the other account's recent hits are all still counted.
+    assert _companion_rows(tmp_path, 2, other)["auth_limits"] == 2
+    window = account_store.AUTH_HIT_MAX_WINDOW_SECONDS
+    with pytest.raises(account_store.ErasureIncompleteError):
+        account_store.reconcile_after_restore(now=start + window - 60, **paths)
+
+    # Hits made after the erasure cannot be the erased user's and must not block or be removed.
+    guard = auth_limits.PersistentAuthAbuseGuard(db_path=str(auth_db))
+    guard.check_and_record(
+        namespace="login_id", subject=other, max_hits=99, window_seconds=900, now=start + window
+    )
+    done = account_store.reconcile_after_restore(now=start + window + 60, **paths)
+    assert done["complete"] is True
+    assert login_bucket.encode() not in _checkpointed_rows(auth_db)
+    assert _companion_rows(tmp_path, 2, other)["auth_limits"] == 1
+    assert account_store.list_pending_erasures(folder) == []
+    assert _users(tmp_path) == [(2, other)]
+
+
+def _checkpointed_rows(db_file: Path) -> bytes:
+    conn = sqlite3.connect(str(db_file))
+    try:
+        return "\n".join(conn.iterdump()).encode()
+    finally:
+        conn.close()
+
+
+def test_r3_account_deleted_by_hand_is_not_reported_clean_of_auth_rows(tmp_path):
+    folder = str(tmp_path)
+    account_store.add_user("victim", "password-1", folder=folder)
+    _seed_companions(tmp_path, {1: "victim"})
+    conn = sqlite3.connect(str(tmp_path / "accounts.db"))
+    conn.execute("DELETE FROM users WHERE id = 1")
+    conn.commit()
+    conn.close()
+    result = account_store.erase_account_records(1, **_erase_paths(tmp_path))
+    assert result["complete"] is False and result["pending"] == ["auth_limits"]
+
+
+def test_r3_reconcile_never_succeeds_when_one_erasure_is_incomplete(tmp_path, monkeypatch):
+    folder = str(tmp_path)
+    for name in ("one", "two", "three"):
+        account_store.add_user(name, "password-1", folder=folder)
+    _seed_companions(tmp_path, {1: "one", 2: "two", 3: "three"})
+    for uid in (1, 2):
+        assert account_store.erase_account_records(uid, **_erase_paths(tmp_path))["complete"] is True
+    real_erase = account_store.erase_account_records
+
+    def _first_incomplete(uid, **kwargs):
+        result = real_erase(uid, **kwargs)
+        return {**result, "complete": False, "pending": ["ai_quota"]} if uid == 1 else result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(account_store, "erase_account_records", _first_incomplete)
+        with pytest.raises(account_store.ErasureIncompleteError, match="user_id 1: ai_quota"):
+            account_store.reconcile_after_restore(**_erase_paths(tmp_path))
+    assert account_store.reconcile_after_restore(**_erase_paths(tmp_path))["complete"] is True
+
+
+def test_r3_expiry_window_covers_every_rate_limit_in_account_server():
+    import ast
+
+    tree = ast.parse(Path(account_server.__file__).read_text(encoding="utf-8"))
+
+    def _number(node) -> float:
+        return eval(compile(ast.Expression(node), "<window>", "eval"), {"__builtins__": {}})
+
+    windows = {
+        node.elts[0].value: _number(node.elts[3])
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Tuple)
+        and len(node.elts) == 4
+        and isinstance(node.elts[2], ast.Constant)
+        and isinstance(node.elts[2].value, int)
+    }
+    keyword_windows = [
+        _number(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.keyword)
+        and node.arg == "window_seconds"
+        and not isinstance(node.value, ast.Name)
+    ]
+    assert windows["data_req_uid"] == account_store.AUTH_HIT_MAX_WINDOW_SECONDS
+    assert len(windows) >= 12 and keyword_windows
+    assert max([*windows.values(), *keyword_windows]) <= account_store.AUTH_HIT_MAX_WINDOW_SECONDS
