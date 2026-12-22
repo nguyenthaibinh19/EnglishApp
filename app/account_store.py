@@ -318,12 +318,24 @@ def _open_accounts_db(folder: Optional[str] = None) -> sqlite3.Connection:
     connection = sqlite3.connect(path, timeout=5.0)
     connection.row_factory = sqlite3.Row
     try:
+        connection.execute("PRAGMA secure_delete=ON")
         _ensure_schema(connection)
         _link_identity_ledger(connection, folder)
     except Exception:
         connection.close()
         raise
     return connection
+
+
+def _require_secure_delete(connection: sqlite3.Connection) -> None:
+    """Refuse to delete personal data that SQLite would leave readable in free space.
+
+    The setting belongs to one connection and its default depends on how SQLite was built,
+    so it is read back. ``2`` (FAST) does not overwrite freed pages and is not enough.
+    """
+    row = connection.execute("PRAGMA secure_delete").fetchone()
+    if row is None or int(row[0]) != 1:
+        raise ConfigurationError("SQLite secure_delete is off; nothing was deleted.")
 
 
 def connect(folder: Optional[str] = None) -> sqlite3.Connection:
@@ -1763,6 +1775,7 @@ def _open_companion(path: str) -> sqlite3.Connection:
         Path(os.path.abspath(path)).as_uri() + "?mode=rw", timeout=5.0, uri=True
     )
     connection.execute("PRAGMA busy_timeout=5000")
+    connection.execute("PRAGMA secure_delete=ON")
     return connection
 
 
@@ -1793,6 +1806,7 @@ def _check_companion(name: str, path: str) -> None:
     try:
         connection = _open_companion(path)
         try:
+            _require_secure_delete(connection)
             if _COMPANION_TABLES[name][0] not in _table_names(connection):
                 raise ErasureIncompleteError(f"{path} is not a {name} database.")
             result = connection.execute("PRAGMA quick_check").fetchone()[0]
@@ -1982,6 +1996,7 @@ def erase_account_records(
     counts: Dict[str, int] = {}
     connection = _open_accounts_db(folder)
     try:
+        _require_secure_delete(connection)
         connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
             "SELECT id, username, email FROM users WHERE id = ?", (uid,)

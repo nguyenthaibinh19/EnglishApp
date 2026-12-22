@@ -232,6 +232,8 @@ def handle_request(path: str, headers, rfile) -> Tuple[int, Dict[str, Any]]:
     connection = None
     try:
         connection = sync_store.connect(sync_db_path())
+        # Replaced learning text must not stay readable in the free space of the file.
+        connection.execute("PRAGMA secure_delete=ON")
         if route == SYNC_PUT:
             record = sync_store.put_vocabulary(connection, user_id=user_id, **prepared)
             return 200, _public_record(record)
