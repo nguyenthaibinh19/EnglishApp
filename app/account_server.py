@@ -15,6 +15,7 @@ from __future__ import annotations
 import getpass
 import json
 import os
+import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -719,7 +720,9 @@ class Handler(BaseHTTPRequestHandler):
             _AI_QUOTA_GUARD.release(uid, "lemmatize")
 
     def log_message(self, fmt, *args):
-        sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+        # No route uses a query string, but a visitor can put personal data in one.
+        line = re.sub(r'\?[^\s"]*', "?[removed]", fmt % args)
+        sys.stderr.write("%s - %s\n" % (self.address_string(), line))
 
     def _send(self, status: int, payload: dict):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
