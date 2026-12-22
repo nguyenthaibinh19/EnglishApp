@@ -163,6 +163,27 @@ def snapshot_integrity(path: str, live_db: str) -> str:
     read-only directory does not allow, and ``immutable=1`` would hide a
     writer or a required ``-wal``.
     """
+    return _check_snapshot_bytes(_read_checked_snapshot(path, live_db))
+
+
+def snapshot_still_verified(path: str, live_db: str, identity: str) -> str:
+    """Confirm an earlier pass for the file with this ``identity``.
+
+    A pass says that the content was sound. It says nothing about a sidecar, a
+    writer, the path or the permissions now, so this runs every condition of
+    ``snapshot_integrity`` again and raises the same errors. Only reading and
+    checking the unchanged content is skipped.
+    """
+    _read_checked_snapshot(path, live_db, verified_identity=identity)
+    return VERIFIED
+
+
+def _read_checked_snapshot(path: str, live_db: str, verified_identity: str = "") -> bytearray:
+    """The content of a snapshot that is safe to check, or ``SnapshotError``.
+
+    With ``verified_identity`` the file must still have that identity, and its
+    content is not read.
+    """
     _refuse_symlink(path)
     _refuse_symlink(live_db)
     if os.path.abspath(path) == os.path.abspath(live_db):
@@ -182,14 +203,15 @@ def snapshot_integrity(path: str, live_db: str) -> str:
         live_identity = _live_file_identity(live_db)
         if live_identity is not None and (info.st_dev, info.st_ino) == live_identity:
             raise SnapshotError("live-path", "refusing to open the live accounts database")
-        content = _read_frozen_snapshot(descriptor, path, info)
+        if verified_identity and _stat_identity(info) != verified_identity:
+            raise SnapshotError("changed")
+        return _read_frozen_snapshot(descriptor, path, info, read=not verified_identity)
     except SnapshotError:
         raise
     except OSError as error:
         raise SnapshotError("unreadable") from error
     finally:
         os.close(descriptor)
-    return _check_snapshot_bytes(content)
 
 
 def _refuse_symlink(path: str) -> None:
@@ -199,11 +221,14 @@ def _refuse_symlink(path: str) -> None:
         raise SnapshotError("symlink") from error
 
 
-def _read_frozen_snapshot(descriptor: int, path: str, info: os.stat_result) -> bytearray:
+def _read_frozen_snapshot(
+    descriptor: int, path: str, info: os.stat_result, read: bool = True
+) -> bytearray:
     """Read the whole file, or refuse if it is not one finished standalone file.
 
     The writer locks and sidecars are looked at before and after the read, and
     the file must be the same unchanged file at the same path afterwards.
+    Without ``read`` only those conditions are checked.
     """
     if info.st_size > SNAPSHOT_MAX_BYTES:
         raise SnapshotError("too-large")
@@ -211,7 +236,7 @@ def _read_frozen_snapshot(descriptor: int, path: str, info: os.stat_result) -> b
     if info.st_size == 0:
         raise SnapshotError("incomplete")
     content = bytearray()
-    while len(content) <= info.st_size:
+    while read and len(content) <= info.st_size:
         piece = os.read(descriptor, 1024 * 1024)
         if not piece:
             break
@@ -223,7 +248,7 @@ def _read_frozen_snapshot(descriptor: int, path: str, info: os.stat_result) -> b
         raise SnapshotError("changed") from error
     expected = _stat_identity(info)
     if (
-        len(content) != info.st_size
+        (read and len(content) != info.st_size)
         or _stat_identity(os.fstat(descriptor)) != expected
         or _stat_identity(published) != expected
     ):
@@ -544,24 +569,25 @@ def _accounts_once(
     identity = _stat_identity(info)
     cached = state.get("integrity") or {}
     reason = ""
-    # Only a pass is reused. Every other result is checked again on the next
-    # scheduled run, so a repaired permission clears without editing the state.
-    if cached.get("identity") == identity and cached.get("status") == VERIFIED:
-        integrity = VERIFIED
-    else:
-        try:
+    # Only a pass is reused, and only while the snapshot still meets every safety
+    # condition. Every other result is checked again on the next scheduled run,
+    # so a repaired permission clears without editing the state.
+    try:
+        if cached.get("identity") == identity and cached.get("status") == VERIFIED:
+            integrity = snapshot_still_verified(path, config.accounts_live_db, identity)
+        else:
             integrity = snapshot_integrity(path, config.accounts_live_db)
-            if integrity != VERIFIED:
-                reason = "integrity-failed"
-        except SnapshotError as error:
-            integrity = FAILED
-            reason = error.reason
-        except Exception:
-            integrity = FAILED
-            reason = "check-error"
-        state["integrity"] = {"identity": identity, "status": integrity, "name": newest}
-        if reason:
-            state["integrity"]["reason"] = reason
+        if integrity != VERIFIED:
+            reason = "integrity-failed"
+    except SnapshotError as error:
+        integrity = FAILED
+        reason = error.reason
+    except Exception:
+        integrity = FAILED
+        reason = "check-error"
+    state["integrity"] = {"identity": identity, "status": integrity, "name": newest}
+    if reason:
+        state["integrity"]["reason"] = reason
     hours = int(age.total_seconds() // 3600)
     return [
         Check("accounts_backup_age", age_status, f"utc_age_hours={hours}"),

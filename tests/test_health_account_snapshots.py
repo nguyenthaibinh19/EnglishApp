@@ -432,3 +432,174 @@ def test_every_code_passes_the_deployed_notifier_allowlist(reason):
         "lines": [{"name": "accounts_integrity", "status": FAILED, "detail": reason}],
     }
     assert health_handoff.validate_request(request)["lines"][0]["detail"] == reason
+
+
+# --- A retained VERIFIED result must not hide a snapshot that is unsafe now ---
+
+
+def _kept_and_empty(config: HealthConfig, kept: dict) -> list:
+    """The answers with the retained pass and with no retained result."""
+    moment = datetime.now(timezone.utc)
+    answers = []
+    for state in ({"integrity": dict(kept)}, {}):
+        found = health_monitor._accounts(config, state, moment)
+        answers.append(next(item for item in found if item.name == "accounts_integrity"))
+    return answers
+
+
+def _verified_state(config: HealthConfig) -> dict:
+    state = {}
+    checks, _transient = health_monitor._accounts_once(config, state, datetime.now(timezone.utc))
+    assert checks[1].status == VERIFIED
+    assert state["integrity"]["status"] == VERIFIED
+    return state["integrity"]
+
+
+def _refused(reason: str) -> list:
+    return [health_monitor.Check("accounts_integrity", FAILED, reason)] * 2
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-journal"])
+def test_retained_pass_does_not_hide_a_sidecar_and_recovers(tmp_path, suffix):
+    live, snapshot = _published(tmp_path)
+    config = _config(tmp_path, live, snapshot)
+    kept = _verified_state(config)
+    sidecar = Path(str(snapshot) + suffix)
+    sidecar.write_bytes(b"pending frames")
+    # The main file is untouched, so the retained identity still matches.
+    assert health_monitor._stat_identity(snapshot.stat()) == kept["identity"]
+    assert _kept_and_empty(config, kept) == _refused("sidecar")
+    assert _check(config).detail == "sidecar"
+    sidecar.write_bytes(b"")
+    assert [item.status for item in _kept_and_empty(config, kept)] == [VERIFIED, VERIFIED]
+    sidecar.unlink()
+    assert _check(config).status == VERIFIED
+
+
+@posix_only
+@pytest.mark.parametrize("statement", ["BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"])
+def test_retained_pass_does_not_hide_an_active_writer(tmp_path, statement):
+    live, snapshot = _published(tmp_path, "DELETE")
+    config = _config(tmp_path, live, snapshot)
+    kept = _verified_state(config)
+    holder = _hold(snapshot, statement)
+    try:
+        assert health_monitor._stat_identity(snapshot.stat()) == kept["identity"]
+        assert _kept_and_empty(config, kept) == _refused("locked")
+    finally:
+        holder.communicate(timeout=20)
+    assert [item.status for item in _kept_and_empty(config, kept)] == [VERIFIED, VERIFIED]
+
+
+def test_retained_pass_does_not_hide_an_unsafe_folder_path(tmp_path):
+    live, snapshot = _published(tmp_path)
+    config = _config(tmp_path, live, snapshot)
+    kept = _verified_state(config)
+    moved = tmp_path / "moved"
+    snapshot.parent.rename(moved)
+    try:
+        os.symlink(moved, snapshot.parent, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not available")
+    assert health_monitor._stat_identity(snapshot.stat()) == kept["identity"]
+    assert _kept_and_empty(config, kept) == _refused("symlink")
+
+
+def test_retained_pass_does_not_hide_the_live_file(tmp_path):
+    """The live path now names the same file as the snapshot."""
+    live, snapshot = _published(tmp_path)
+    config = _config(tmp_path, live, snapshot)
+    live.unlink()
+    os.link(snapshot, live)
+    # A link changes ctime. The pass is given the current identity, so that only
+    # the live-file rule can refuse it.
+    kept = {
+        "identity": health_monitor._stat_identity(snapshot.stat()),
+        "status": VERIFIED,
+        "name": snapshot.name,
+    }
+    assert _kept_and_empty(config, kept) == _refused("live-path")
+
+
+@posix_only
+@pytest.mark.parametrize("target", ["file", "folder"])
+def test_retained_pass_does_not_hide_a_lost_permission(public_dir, target):
+    live, snapshot = _published(public_dir)
+    config = _config(public_dir, live, snapshot)
+    with open(snapshot, "rb") as handle:
+        os.chmod(snapshot if target == "file" else snapshot.parent, 0o000)
+        identity = health_monitor._stat_identity(os.fstat(handle.fileno()))
+    out = _as_other_user(
+        public_dir,
+        f"""
+        import health_monitor
+        from datetime import datetime, timezone
+        config = health_monitor.HealthConfig(**{ {**config.__dict__, 'now': None}!r})
+        kept = {{"identity": {identity!r}, "status": "VERIFIED"}}
+        for state in ({{"integrity": kept}}, {{}}):
+            found = health_monitor._accounts_once(config, state, datetime.now(timezone.utc))[0][1]
+            print(found.status, found.detail)
+        """,
+    )
+    assert out.splitlines() == ["FAILED unreadable"] * 2
+
+
+def test_file_replaced_after_the_listing_is_not_covered_by_the_retained_pass(tmp_path, monkeypatch):
+    live, snapshot = _published(tmp_path)
+    config = _config(tmp_path, live, snapshot)
+    kept = _verified_state(config)
+    real = health_monitor.snapshot_still_verified
+
+    def replaced_first(path, live_db, identity):
+        content = bytearray(snapshot.read_bytes())
+        content[:16] = b"x" * 16
+        other = tmp_path / "other"
+        other.write_bytes(content)
+        os.replace(other, snapshot)
+        return real(path, live_db, identity)
+
+    monkeypatch.setattr(health_monitor, "snapshot_still_verified", replaced_first)
+    found = health_monitor._accounts(config, {"integrity": kept}, datetime.now(timezone.utc))
+    # The first try sees a changed file, and the second one reads the new content.
+    assert (found[1].status, found[1].detail) == (FAILED, "malformed")
+
+
+def test_unchanged_safe_snapshot_is_not_read_again(tmp_path, monkeypatch):
+    live, snapshot = _published(tmp_path)
+    config = _config(tmp_path, live, snapshot)
+    kept = _verified_state(config)
+
+    def no_read(*_args):
+        raise AssertionError("the content was read")
+
+    monkeypatch.setattr(health_monitor.os, "read", no_read)
+    monkeypatch.setattr(health_monitor, "_check_snapshot_bytes", no_read)
+    checks, _transient = health_monitor._accounts_once(
+        config, {"integrity": kept}, datetime.now(timezone.utc)
+    )
+    assert checks[1].status == VERIFIED
+
+
+def test_sidecar_on_a_retained_pass_gives_one_alert_and_one_recovery(tmp_path):
+    live, snapshot = _published(tmp_path)
+    config = _config(tmp_path, live, snapshot)
+    events = []
+
+    def sender(text):
+        events.append(text)
+        return health_monitor.health_notify.HttpResponse(200, "ok", 0.0)
+
+    def run():
+        before = len(events)
+        health_monitor.run_health("check", config, {}, {"telegram": sender, "email": sender})
+        return len(events) - before
+
+    run()  # First run settles the checks that this fixture does not provide.
+    assert run() == 0
+    sidecar = Path(str(snapshot) + "-wal")
+    sidecar.write_bytes(b"pending frames")
+    assert run() == 2  # One message for each channel.
+    assert [run(), run()] == [0, 0]
+    sidecar.unlink()
+    assert run() == 2
+    assert [run(), run()] == [0, 0]
