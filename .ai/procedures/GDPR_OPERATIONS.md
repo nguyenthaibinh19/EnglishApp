@@ -7,7 +7,7 @@
 
 ## 1. What is really kept, and for how long
 
-Read from the source at `8f044268a8d4`. The password-reset, session, pending-registration, `auth_hits`, `ai_quota.db` and `secure_delete` behaviour was also reproduced on 2026-12-22 with synthetic data in a temporary folder. The live server was not inspected.
+Read from the source at `8f044268a8d4`. The password-reset, session, pending-registration, `auth_hits`, `ai_quota.db` and `secure_delete` behaviour was also reproduced on 2026-12-22 with synthetic data in a temporary folder. No agent inspected the live server; two live values reported by the Owner are in Section 1.3.
 
 ### 1.1 Databases
 
@@ -44,6 +44,20 @@ So "14 days" and "24 hours" are clean-up rules that run on later activity, **not
 ### 1.3 Gaps and proposed remedies
 
 Nothing below was executed. **Remedies A–C change the product or the server: STOP until the Tech Lead and Owner approve each one.**
+
+**Owner decision (2026-12-22):** deployment comes first. The remedies are deferred to the **first post-launch maintenance patch**. Deferred does not mean resolved or accepted as compliant: every gap below stays **OPEN**, and until it is fixed, public statements must describe the real behaviour in Sections 1.1 and 1.2.
+
+| Backlog item | Priority | Covers | Status | Done when |
+|---|---|---|---|---|
+| **GDPR-RET-01** Clean-up of expired codes (OTP), sessions, rate-limit and quota rows | High | G1, G3, G4, G5 and the expired rows in G2; remedy A | **OPEN, deferred** | Approved change deployed, tests pass, and old rows are shown to be gone |
+| **GDPR-ERASE-01** Explicit SQLite `secure_delete` | High | G7; remedy B | **OPEN, deferred.** Live default is on (below) | The code sets it itself, and a test proves erased data is gone from the file and a new snapshot |
+| **GDPR-LOG-01** Operational log retention | High | G6; remedy C | **OPEN, deferred** | Time limit chosen, applied and verified; live Caddy logging known |
+
+Storing session tokens only as hashes (rest of G2) is in none of these items and still needs its own decision.
+
+**Live evidence (Owner-provided, 2026-12-22; not observed by an agent)**
+- `SECURE_DELETE=1`. This lowers the present risk in G7. It is the server's default, not a guarantee by the application: repeat the check before each erasure and after any change to Python, SQLite or the operating system.
+- Journal disk usage: **2.4 GB**. This confirms that logs accumulate. It does not show how old the oldest entry is or which personal data is in it.
 
 | Gap | Finding |
 |---|---|

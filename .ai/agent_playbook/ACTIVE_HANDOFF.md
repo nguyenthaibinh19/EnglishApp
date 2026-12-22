@@ -17,7 +17,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 ## 2. Active task and scope
 
 - **Active: Public Beta GDPR documentation** (documentation only, Owner request 2026-12-22, branch `claude/project-thread-kpz4tw`, draft PR, `APP_PUBLIC_BETA_GDPR_DOCUMENTATION_READY_FOR_TECH_LEAD_REVIEW`). Deliverables: [register and assessments](../plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md), [GDPR operations](../procedures/GDPR_OPERATIONS.md). The private compliance register was given to the Owner outside Git.
-  - **For the next agent:** remedies A–C (GDPR operations Section 1.3) are proposals, **not authorized**. Do not remove archives, add automatic clean-up, change the identity ledger, or report a DPA as a completed transfer-impact assessment.
+  - **For the next agent:** GDPR-RET-01, GDPR-ERASE-01 and GDPR-LOG-01 (GDPR operations Section 1.3) are **OPEN, high priority**, deferred by the Owner to the first post-launch maintenance patch, and **not authorized** to start. Do not report them, or any legal decision, as completed. Do not remove archives, add automatic clean-up, change the identity ledger, or report a DPA as a completed transfer-impact assessment.
 - **Closed: PR #51 production closeout + Caddy signup-gate runbook correction** (documentation only, `APP_PR51_PRODUCTION_CLOSEOUT_ACCEPTED`, merged via PR #52). Corrected procedure: [PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md](../procedures/PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md) Sections 3–4. The old standalone `respond` gate must not be used.
 - **Deployed dark by the Owner on 2026-12-22 at `7994dc59f4670c6636bc13382e2fa5bbfdfa3365`** (evidence: [current_state.md](../current_state.md)): PR [#51](https://github.com/nguyenthaibinh19/EnglishApp/pull/51) on branch `feat/public-beta-privacy-and-age-closure` (off deployed canonical `main` `1bab9a279188065e33fb214b66cf3f9296d47e64`, impl `5a5e8742eca8abe8b81088790a5a2d6cc55436e3`) — **`TECH LEAD CODE ACCEPTED`**, merged at `f90176cadc05` (`APP_PUBLIC_BETA_FINAL_CANONICAL_MAIN_READY_FOR_DARK_DEPLOY`).
   - Independent Codex QA on `333c6da2ac52` (reported by Tech Lead, 2026-12-22): **378/378** mandatory regression tests + **11/11** independent boundary probes = **`389 passed / 0 failed / 0 skipped`**; native Windows Python 3.13.13, real Ubuntu 26.04.1 LTS WSL2 privilege-boundary tests (no stand-in `wsl`, no modified product tests), F1 rollback and R1–R3 recovery boundaries, Git Bash + Ubuntu Bash syntax, LF endings. Evidence is kept offline in `D:\EnglishApp\qa-evidence\PR51_FINAL_INDEPENDENT`. This closes the Windows/WSL gap of the developer runs. Not covered by that QA: live VPS and released Desktop EXE (since covered by the Owner-provided production evidence, 2026-12-22), real provider/email delivery and the coordinated website release (**still UNVERIFIED**).
@@ -33,6 +33,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 3. Latest Leader / Owner decisions
 
+- Owner (2026-12-22): prioritize deployment; defer the GDPR retention improvements (GDPR-RET-01, GDPR-ERASE-01, GDPR-LOG-01) to the first post-launch maintenance patch. This does not authorize a deployment step, opening registration or starting those items.
 - Tech Lead (2026-12-22): accepted PR [#52](https://github.com/nguyenthaibinh19/EnglishApp/pull/52) (`APP_PR51_PRODUCTION_CLOSEOUT_ACCEPTED`) at HEAD `47d25671cdebb5929363b03bf41288d18d380b21`; merged at `a590f27924c7d2ecc211c3e68bb4453e9d1e085c`. Documentation only: production still runs `7994dc59f467`, and `app/`, `tests/` and `deploy/` on `main` are identical to it.
 - Tech Lead (2026-12-22): accepted the independent Codex topology assessment (25/25 synthetic checks) and required findings T1–T3 in the runbook. Documentation only.
 - Owner (2026-12-22): completed the PR #51 dark deployment and provided the production evidence. Registration stays closed; a website deployment never authorizes registration.
@@ -46,7 +47,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 4. Remaining open gates / limitations
 
-- GDPR: decisions D1–D9, transfer-impact assessments for OpenAI and Resend, live `secure_delete`, journal and Caddy log settings are **OPEN / UNVERIFIED**.
+- GDPR: decisions D1–D8, transfer-impact assessments for OpenAI and Resend, and backlog GDPR-RET-01, GDPR-ERASE-01 and GDPR-LOG-01 are **OPEN**. Live `SECURE_DELETE=1` and a 2.4 GB journal are Owner-reported; log age limit and Caddy logging are **UNVERIFIED**.
 - PR #51: the live signup gate's complete matcher, IPv6 and behaviour while the flag is `1`, registration with real email delivery, and the coordinated 18+ website (reviewed HEAD `85e48c778583`, not deployed, final QA pending) remain **UNVERIFIED**.
 - Independent Codex QA was not executed prior to Owner-authorized `v1.6.0` release.
 - Six real Windows symlink cases + one exclusive-handle denial remain **UNVERIFIED**; Gate 3 rollback-reader closure (`APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED`) remains **UNVERIFIED**; `BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC` remains open in Personal AI Brain.

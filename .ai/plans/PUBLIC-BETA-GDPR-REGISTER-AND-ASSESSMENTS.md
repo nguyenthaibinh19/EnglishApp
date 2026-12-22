@@ -112,6 +112,8 @@ For Hetzner: confirm the `fsn1` location and the sub-processor list in the Owner
 
 ## 5. Open decisions
 
+The Owner's 2026-12-22 decision settles only the timing of D9. **D1–D8 are unanswered, and no legal obligation is closed by it.**
+
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | Approve the legal bases in Section 2 and the assessment in 3.1 | Approve after legal review |
@@ -122,4 +124,4 @@ For Hetzner: confirm the `fsn1` location and the sub-processor list in the Owner
 | D6 | Unused accounts are kept without a limit | Set a rule and publish it; no automatic deletion without a separate approval |
 | D7 | Existing accounts without an 18+ confirmation | Owner confirms their age outside the product, or asks for a confirmation flow later |
 | D8 | Complete the OpenAI and Resend checklist in Section 4 | Complete before registration opens |
-| D9 | Retention gaps in [GDPR_OPERATIONS.md](../procedures/GDPR_OPERATIONS.md) Section 1.3 | Approve remedy A as one small backend change before registration opens |
+| D9 | Retention gaps in [GDPR_OPERATIONS.md](../procedures/GDPR_OPERATIONS.md) Section 1.3 | **Timing decided (Owner, 2026-12-22):** deferred to the first post-launch maintenance patch as GDPR-RET-01, GDPR-ERASE-01 and GDPR-LOG-01. The gaps stay **OPEN**. The earlier recommendation was to fix the clean-up before registration opens. The Privacy Notice must describe the real retention meanwhile |
