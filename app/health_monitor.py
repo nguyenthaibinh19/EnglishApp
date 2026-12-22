@@ -59,6 +59,11 @@ _SQLITE_LOCK_LENGTH = 512
 # Conditions a backup that is still being written can cause. They are tried
 # again within the run. If they last, they are reported as FAILED.
 _TRANSIENT_REASONS = frozenset({"missing", "incomplete", "locked", "changed"})
+# Alert memory only. These two values are never shown as a check status.
+_PENDING = "PENDING"
+_DAMAGED = "FAILED:damaged"
+AWAITING_VERIFY = "awaiting-scheduled-verify"
+_DAMAGE_REASONS = frozenset({"integrity-failed", "malformed"})
 DISK_WARNING = 0.80
 DISK_FAILED = 0.95
 LOCK_TIMEOUT = 5.0
@@ -382,9 +387,10 @@ def run_health(
             if isinstance(view.get("integrity"), dict):
                 state["integrity"] = view["integrity"]
             checks = _merge_backup_check(config, checks, state, moment)
-            fingerprint = [[item.name, item.status] for item in checks]
-            changed = fingerprint != state.get("fingerprint")
-            recovery = _recovered(state.get("fingerprint") or [], fingerprint)
+            previous = state.get("fingerprint") or []
+            fingerprint = _fingerprint(checks, previous)
+            changed = _alertable_change(previous, fingerprint)
+            recovery = _recovered(previous, fingerprint)
             civil = amsterdam_date(moment)
             overall = _overall(checks)
             text = _render(overall, checks, recovery)
@@ -392,7 +398,8 @@ def run_health(
             incident_id = incident.get("id")
             request_heartbeat = mode == "report" and state.get("heartbeat_date") != civil
             targets = _targets(mode, state, civil, changed, recovery)
-            envelope = _envelope(mode, checks, recovery, state, civil)
+            announce_recovery = recovery and not _new_problem(previous, fingerprint)
+            envelope = _envelope(mode, checks, announce_recovery, state, civil)
             _save(config.state_path, state)
         deliveries, logs, handed_heartbeat = _send(
             targets,
@@ -409,7 +416,11 @@ def run_health(
             state = _load(config.state_path)
             _record_deliveries(state, mode, civil, fingerprint, deliveries)
             _settle_backup_incident(state, checks, deliveries, incident_id if isinstance(incident_id, str) else "")
-            state["fingerprint"] = fingerprint
+            # A repeated report for one date skips the channels that already
+            # accepted it. A change seen only by such a run stays unannounced,
+            # so the next check must still find it.
+            if not (mode == "report" and changed and set(targets) != set(CHANNELS)):
+                state["fingerprint"] = fingerprint
             heartbeat_result = "not-sent"
             if handed_heartbeat is not None:
                 heartbeat_result = handed_heartbeat
@@ -682,6 +693,8 @@ def _sync_verify(config: HealthConfig) -> Check:
         if _verify_identity_current(config, record):
             detail = f"{record.get('checked_at') or ''} {record.get('backup_name') or ''}".strip()
             return Check("sync_verify", VERIFIED, detail)
+        if _awaiting_scheduled_verify(config, record):
+            return Check("sync_verify", UNKNOWN, AWAITING_VERIFY)
         return Check("sync_verify", UNKNOWN, "stale")
     if status == SKIPPED and _skip_still_current(config, record):
         return Check("sync_verify", SKIPPED, "recorded-skip")
@@ -815,26 +828,70 @@ def _checked_at_current(config: HealthConfig, record: dict) -> bool:
 def _verify_identity_current(config: HealthConfig, record: dict) -> bool:
     if not _checked_at_current(config, record):
         return False
+    newest = _newest_sync_candidate(config)
+    return newest is not None and _record_matches(record, newest)
+
+
+def _awaiting_scheduled_verify(config: HealthConfig, record: dict) -> bool:
+    """True only for a normal new backup that the daily verifier has not reached.
+
+    The last pass must still be inside its window, and the file it covered
+    must still be there unchanged. The newer backup must have been written
+    after that pass. The window ends at the same deadline as before, so a
+    verifier that stops is reported at the same time as before.
+    """
+    if not _checked_at_current(config, record):
+        return False
+    if not _unit_installed(config.systemd_dir, "language-guard-sync-verify.timer"):
+        return False
+    newest = _newest_sync_candidate(config)
+    name = record.get("backup_name")
+    if newest is None or os.path.basename(newest) <= name:
+        return False
+    if not _record_matches(record, os.path.join(config.sync_backup_dir, name)):
+        return False
+    try:
+        info = os.lstat(newest)
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
+        return False
+    written = datetime.fromtimestamp(info.st_mtime, timezone.utc)
+    moment = config.now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return _parse_checked_at(record["checked_at"]) <= written <= moment + VERIFY_FUTURE_SKEW
+
+
+def _newest_sync_candidate(config: HealthConfig) -> Optional[str]:
     try:
         import sync_restore_verify
 
-        newest = sync_restore_verify._newest_candidate(config.sync_backup_dir)
+        return sync_restore_verify._newest_candidate(config.sync_backup_dir)
     except Exception:
-        return False
-    if not newest or not os.path.isfile(newest):
-        return False
+        return None
+
+
+def _record_matches(record: dict, path: str) -> bool:
+    """True when ``path`` is still exactly the file the record describes."""
     size = record.get("backup_bytes")
     modified = record.get("backup_mtime_ns")
     digest = record.get("backup_sha256")
     if type(size) is not int or type(modified) is not int or not _sha256_text(str(digest or "")):
         return False
-    info = os.stat(newest)
-    return (
-        record.get("backup_name") == os.path.basename(newest)
-        and size == int(info.st_size)
-        and modified == int(info.st_mtime_ns)
-        and digest == sync_restore_verify.file_sha256(newest)
-    )
+    try:
+        import sync_restore_verify
+
+        info = os.lstat(path)
+        return (
+            stat.S_ISREG(info.st_mode)
+            and record.get("backup_name") == os.path.basename(path)
+            and size == int(info.st_size)
+            and modified == int(info.st_mtime_ns)
+            and digest == sync_restore_verify.file_sha256(path)
+        )
+    except Exception:
+        return False
 
 
 def _skip_still_current(config: HealthConfig, record: dict) -> bool:
@@ -899,12 +956,52 @@ def _render(overall: str, checks: list[Check], recovery: bool) -> str:
     return "\n".join(lines)
 
 
+def _fingerprint(checks: list[Check], previous: list) -> list:
+    """Alert state of each check. It differs from the status in two cases.
+
+    A pending scheduled verification keeps the state that was last announced,
+    so an open incident stays open and a normal day stays quiet. Proven damage
+    of the accounts snapshot is a separate, worse incident than a check that
+    could not run, and it stays open until a snapshot verifies.
+    """
+    old = {name: status for name, status in previous}
+    fingerprint = []
+    for item in checks:
+        state = item.status
+        before = old.get(item.name)
+        if item.name == "sync_verify" and item.detail == AWAITING_VERIFY:
+            state = before or _PENDING
+        elif item.name == "accounts_integrity" and state == FAILED:
+            if item.detail in _DAMAGE_REASONS or before == _DAMAGED:
+                state = _DAMAGED
+        fingerprint.append([item.name, state])
+    return fingerprint
+
+
+def _alertable_change(previous: list, current: list) -> bool:
+    """A change that needs a message. A pending check that passes does not."""
+    old = {name: status for name, status in previous}
+    new = {name: status for name, status in current}
+    for name, status in new.items():
+        if old.get(name) == _PENDING and status == VERIFIED:
+            old[name] = VERIFIED
+    return old != new
+
+
+def _new_problem(previous: list, current: list) -> bool:
+    old = {name: status for name, status in previous}
+    return any(
+        status not in {VERIFIED, SKIPPED, _PENDING} and status != old.get(name)
+        for name, status in current
+    )
+
+
 def _recovered(previous: list, current: list) -> bool:
     old = {name: status for name, status in previous}
     new = {name: status for name, status in current}
     for name, status in new.items():
         before = old.get(name)
-        if before in {FAILED, WARNING} and status in {VERIFIED, SKIPPED}:
+        if before in {FAILED, WARNING, _DAMAGED} and status in {VERIFIED, SKIPPED}:
             return True
     return False
 
