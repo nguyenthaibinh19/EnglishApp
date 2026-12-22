@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
+import re
+import socket
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -240,7 +244,7 @@ def test_locked_database_does_not_stop_the_others_and_is_retried(folder, monkeyp
 
 def test_interrupted_batch_is_rolled_back_and_can_run_again(folder, monkeypatch):
     _codes(folder, "password_reset_codes", [(f"r{n}", 5, None) for n in range(3)])
-    real_connect = account_store.connect
+    real_open = account_store._open_companion
 
     class Dying:
         def __init__(self, connection):
@@ -252,16 +256,10 @@ def test_interrupted_batch_is_rolled_back_and_can_run_again(folder, monkeypatch)
         def commit(self):
             raise KeyboardInterrupt
 
-    opened = []
-
-    def connect(folder_name=None):
-        opened.append(1)
-        connection = real_connect(folder_name)
-        return Dying(connection) if len(opened) == 2 else connection
-
-    monkeypatch.setattr(account_store, "connect", connect)
-    with pytest.raises(KeyboardInterrupt):
-        _purge(folder)
+    with monkeypatch.context() as patch:
+        patch.setattr(account_store, "_open_companion", lambda path: Dying(real_open(path)))
+        with pytest.raises(KeyboardInterrupt):
+            _purge(folder)
     assert _sql(folder / "accounts.db", "SELECT COUNT(*) FROM password_reset_codes") == [(3,)]
     assert _purge(folder)["rows"]["accounts.password_reset_codes"] == 3
 
@@ -316,11 +314,347 @@ def test_unit_templates_are_not_installed_by_any_script():
         assert text.startswith("# TEMPLATE ONLY")
 
 
-def test_request_log_drops_the_query_string(capsys):
+# --- The clean-up never creates, migrates or repairs anything ---
+
+
+def _state(folder: Path) -> dict:
+    """Name, size and hash of every file, so that a new sidecar or ledger also shows."""
+    return {
+        path.name: (path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest())
+        for path in sorted(folder.iterdir())
+        if path.is_file()
+    }
+
+
+def _everything(folder: Path) -> Path:
+    """All databases as the server makes them, closed, with one expired row in each."""
+    _create_companions(folder)
+    sync_store.connect(str(folder / "study_sync.db")).close()
+    _codes(folder, "password_reset_codes", [("old", 5, None)])
+    _sql(folder / "auth_limits.db", "INSERT INTO auth_hits(bucket, ts) VALUES (?, 5)", [("k",)])
+    _sql(folder / "ai_quota.db", "INSERT INTO ai_window_hits(user_id, route, ts) VALUES (?, 'grade', 5)", [(1,)])
+    _sql(folder / "lemmatize_quota.db", "INSERT INTO window_hits(user_id, ts) VALUES (?, 5)", [(1,)])
+    return folder
+
+
+EXPIRED = {
+    "accounts.password_reset_codes": 1,
+    "auth_limits.auth_hits": 1,
+    "ai_quota.ai_window_hits": 1,
+    "lemmatize_quota.window_hits": 1,
+}
+
+
+def _found(result: dict) -> dict:
+    return {name: count for name, count in result["rows"].items() if count}
+
+
+@pytest.mark.parametrize("journal", ["WAL", "DELETE"])
+def test_count_only_leaves_every_file_exactly_as_it_was(folder, journal):
+    _everything(folder)
+    for path in folder.glob("*.db"):
+        connection = sqlite3.connect(path)
+        connection.execute(f"PRAGMA journal_mode={journal}")
+        connection.close()
+        assert path.read_bytes()[18:20] == (b"\x02\x02" if journal == "WAL" else b"\x01\x01")
+    before = _state(folder)
+    assert len(before) == 6  # Five databases and the ledger, without sidecars.
+    result = account_store.purge_expired_records(str(folder))
+    assert _found(result) == EXPIRED and result["errors"] == {}
+    assert _state(folder) == before
+
+
+def test_count_only_sees_rows_in_the_wal_and_does_not_checkpoint_it(folder):
+    _everything(folder)
+    writer = sqlite3.connect(folder / "accounts.db")
+    writer.execute("PRAGMA wal_autocheckpoint=0")
+    writer.execute("INSERT INTO sessions(token, user_id, expires_at) VALUES ('synthetic', 1, 5)")
+    writer.commit()
+    names = ("accounts.db", "accounts.db-wal")
+    before = [(folder / name).read_bytes() for name in names]
+    assert before[1]
+    try:
+        result = account_store.purge_expired_records(str(folder))
+        assert result["rows"]["accounts.sessions"] == 1
+        assert [(folder / name).read_bytes() for name in names] == before
+    finally:
+        writer.close()
+
+
+def test_count_only_opens_no_connection_that_can_write(folder, monkeypatch):
+    _everything(folder)
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("a writing or initializing function was used")
+
+    for name in ("connect", "_open_accounts_db", "_open_companion", "_link_identity_ledger", "_write_identity_ledger"):
+        monkeypatch.setattr(account_store, name, refuse)
+    opened = []
+    real_open = account_store._open_read_only
+
+    def record(path):
+        connection = real_open(path)
+        with pytest.raises(sqlite3.OperationalError):
+            connection.execute("CREATE TABLE should_not_exist(a)")
+        opened.append(Path(path).name)
+        return connection
+
+    monkeypatch.setattr(account_store, "_open_read_only", record)
+    assert _found(account_store.purge_expired_records(str(folder))) == EXPIRED
+    assert set(opened) == {path.name for path in folder.glob("*.db")}
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("name", ["accounts", "auth_limits", "ai_quota", "lemmatize_quota", "study_sync"])
+@pytest.mark.parametrize(
+    "kind, reason",
+    [("empty", "empty"), ("foreign", "unexpected-schema"), ("text", "not-a-database"), ("folder", "not-a-file"),
+     ("damaged", None)],
+)
+def test_unusable_database_is_refused_and_nothing_changes(folder, apply, name, kind, reason):
+    _everything(folder)
+    path = folder / f"{name}.db"
+    if kind == "damaged":
+        content = bytearray(path.read_bytes())
+        content[4096:] = b"\xff" * (len(content) - 4096)
+        path.write_bytes(content)
+    else:
+        path.unlink()
+    if kind == "empty":
+        path.touch()
+    elif kind == "foreign":
+        _sql(path, "CREATE TABLE unrelated(a)", [()])
+    elif kind == "text":
+        path.write_text("synthetic text, not a database")
+    elif kind == "folder":
+        path.mkdir()
+        if name == "accounts":  # The same answer as for a missing file.
+            with pytest.raises(account_store.ConfigurationError):
+                account_store.purge_expired_records(str(folder), apply=apply)
+            return
+    files = {item: item.read_bytes() for item in folder.iterdir() if item.is_file()}
+    with pytest.raises(account_store.CleanupRefusedError) as caught:
+        account_store.purge_expired_records(str(folder), apply=apply)
+    assert caught.value.database == name
+    assert caught.value.reason == reason or (reason is None and caught.value.reason in {"damaged", "unreadable"})
+    assert {item: item.read_bytes() for item in folder.iterdir() if item.is_file()} == files
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_empty_or_foreign_accounts_alone_gets_no_schema_and_no_ledger(tmp_path, apply):
+    for number, statement in enumerate((None, "CREATE TABLE unrelated(a)")):
+        root = tmp_path / str(number)
+        root.mkdir()
+        (root / "accounts.db").touch()
+        if statement:
+            _sql(root / "accounts.db", statement, [()])
+        before = _state(root)
+        with pytest.raises(account_store.CleanupRefusedError):
+            account_store.purge_expired_records(str(root), apply=apply)
+        assert _state(root) == before
+        assert list(before) == ["accounts.db"]
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize(
+    "name, statement, reason",
+    [
+        ("accounts", "DROP TABLE erasure_journal", "unexpected-schema"),
+        ("accounts", "DROP TRIGGER trg_users_require_reserved_id", "unexpected-schema"),
+        ("accounts", "DROP INDEX idx_users_email_unique", "unexpected-schema"),
+        ("accounts", "ALTER TABLE users DROP COLUMN age_confirmed_at", "unexpected-schema"),
+        ("accounts", "UPDATE schema_meta SET value = '1' WHERE key = 'schema_version'", "unexpected-schema"),
+        ("accounts", "UPDATE schema_meta SET value = '3' WHERE key = 'schema_version'", "unexpected-schema"),
+        ("accounts", "DELETE FROM schema_meta WHERE key = 'last_allocated_user_id'", "no-identity-metadata"),
+        ("accounts", "DELETE FROM schema_meta WHERE key = 'identity_ledger_id'", None),
+        ("auth_limits", "DROP TABLE email_daily_usage", "unexpected-schema"),
+        ("ai_quota", "DROP TABLE ai_daily_combined_usage", "unexpected-schema"),
+        ("lemmatize_quota", "DELETE FROM meta", "unexpected-schema"),
+    ],
+)
+def test_incomplete_database_is_refused_and_not_repaired(folder, apply, name, statement, reason):
+    _everything(folder)
+    _sql(folder / f"{name}.db", statement, [()])
+    before = _state(folder)
+    expected = account_store.CleanupRefusedError if reason else account_store.IdentityRecoveryError
+    with pytest.raises(expected) as caught:
+        account_store.purge_expired_records(str(folder), apply=apply)
+    assert getattr(caught.value, "reason", None) == reason
+    assert _state(folder) == before
+
+
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("damage", ["missing", "invalid", "foreign", "erased-account"])
+def test_unusable_ledger_is_refused_and_not_replaced(folder, apply, damage):
+    _everything(folder)
+    ledger = folder / account_store.IDENTITY_LEDGER_FILE
+    content = json.loads(ledger.read_text())
+    if damage == "missing":
+        ledger.unlink()
+    elif damage == "invalid":
+        ledger.write_text("{")
+    else:
+        if damage == "foreign":
+            content["ledger_id"] = "0" * 32
+        else:
+            content["erased"]["1"] = {"started_at": "2026-01-01 00:00:00", "completed_at": None}
+        ledger.write_text(json.dumps(content))
+    before = _state(folder)
+    with pytest.raises(account_store.IdentityRecoveryError):
+        account_store.purge_expired_records(str(folder), apply=apply)
+    assert _state(folder) == before
+
+
+def test_apply_changes_only_the_expired_rows(folder):
+    _everything(folder)
+    ledger = folder / account_store.IDENTITY_LEDGER_FILE
+    paths = sorted(folder.glob("*.db"))
+    before = {path.name: _dump(path) for path in paths}
+    kept = ledger.read_bytes(), ledger.stat().st_mtime_ns
+    result = _purge(folder)
+    assert _found(result) == EXPIRED and result["complete"] is True
+    assert (ledger.read_bytes(), ledger.stat().st_mtime_ns) == kept
+    for path in paths:
+        after = _dump(path)
+        removed = [line for line in before[path.name] if line not in after]
+        assert [line for line in after if line not in before[path.name]] == []
+        assert len(removed) == (0 if path.name == "study_sync.db" else 1)
+        assert all(line.startswith("INSERT INTO") for line in removed)
+    assert set(_state(folder)) == {ledger.name, *before}
+
+
+def test_account_created_during_the_check_is_not_a_stale_ledger(folder, monkeypatch):
+    _everything(folder)
+    real_open = account_store._open_checked
+
+    def busy(name, path):
+        connection = real_open(name, path)
+        if name == "accounts":  # After every companion was read, before the ledger is.
+            monkeypatch.setattr(account_store, "_open_checked", real_open)
+            account_store.add_user("later@example.test", PASSWORD, str(folder))
+        return connection
+
+    monkeypatch.setattr(account_store, "_open_checked", busy)
+    assert account_store.purge_expired_records(str(folder))["errors"] == {}
+
+
+def test_accounts_database_migrated_from_the_first_version_is_accepted(tmp_path):
+    _sql(tmp_path / "accounts.db", "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL,"
+         " password_hash TEXT NOT NULL, salt TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,"
+         " created_at TEXT NOT NULL)", [()])
+    with pytest.raises(account_store.CleanupRefusedError):
+        account_store.purge_expired_records(str(tmp_path))
+    account_store.connect(str(tmp_path)).close()  # What a normal server start does.
+    assert _purge(tmp_path)["complete"] is True
+
+
+def test_command_names_the_refused_database(folder, monkeypatch, capsys):
+    monkeypatch.setattr(account_store, "db_path", lambda _folder=None: str(folder / "accounts.db"))
+    (folder / "ai_quota.db").touch()
+    monkeypatch.setattr(sys, "argv", ["account_server.py", "cleanup", "--apply"])
+    assert account_server.main() == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "applied": False, "refused": "CleanupRefusedError", "database": "ai_quota", "reason": "empty",
+    }
+
+
+# --- The request log holds only fixed values ---
+
+SECRET = "PRIVATE"
+
+
+@pytest.fixture
+def ask(capsys):
+    """Send raw bytes to a real server. Returns (first response line, log text)."""
+    server = account_server._Server(("127.0.0.1", 0), account_server.Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def send(raw: bytes) -> tuple:
+        with socket.create_connection(server.server_address, timeout=10) as client:
+            client.sendall(raw)
+            client.shutdown(socket.SHUT_WR)
+            answer = b""
+            while piece := client.recv(65536):
+                answer += piece
+        return answer.split(b"\r\n", 1)[0].decode(), capsys.readouterr().err
+
+    yield send
+    server.shutdown()
+    server.server_close()
+    thread.join()
+
+
+@pytest.mark.parametrize(
+    "request_line, status, fields",
+    [
+        (b'GET /abc?text=one"tail=PRIVATE HTTP/1.1', 200, "GET other"),
+        (b"GET /abc?text='PRIVATE' HTTP/1.1", 200, "GET other"),
+        (b"GET /?email=PRIVATE%40example.test%22%0a HTTP/1.1", 200, "GET other"),
+        (b"GET /%50RIVATE/PRIVATE HTTP/1.1", 200, "GET other"),
+        (b"GET http://PRIVATE:PRIVATE@example.test/ HTTP/1.1", 200, "GET other"),
+        (b"GET /#PRIVATE;PRIVATE HTTP/1.1", 200, "GET other"),
+        (b"GET /\xff\x1b[31mPRIVATE\x07\x00 HTTP/1.1", 200, "GET other"),
+        (b"GET /\rPRIVATE HTTP/1.1", 400, "invalid invalid"),
+        (b"GET /abc?a=one PRIVATE HTTP/1.1", 400, "invalid invalid"),
+        (b"GET /abc?a=one\tPRIVATE HTTP/1.1", 400, "invalid invalid"),
+        (b"PRIVATE", 400, "invalid invalid"),
+        (b"GET / PRIVATE/1.1", 400, "invalid invalid"),
+        (b"GET / HTTP/9.PRIVATE", 400, "invalid invalid"),
+        (b"PRIVATE / HTTP/1.1", 501, "other /"),
+        (b"DELETE /PRIVATE HTTP/1.1", 501, "DELETE other"),
+        (b"GET /" + b"PRIVATE" * 10000 + b" HTTP/1.1", 414, "invalid invalid"),
+        (b"POST /api/login?password=PRIVATE HTTP/1.1", 400, "POST other"),
+        (b"POST /api/login HTTP/1.1", 400, "POST /api/login"),
+        (b"GET / HTTP/1.1", 200, "GET /"),
+    ],
+)
+def test_log_never_holds_text_from_the_request_line(ask, request_line, status, fields):
+    _answer, log = ask(request_line + b"\r\n\r\n")
+    method, route = fields.split()
+    assert log == f"127.0.0.1 - method={method} route={route} status={status}\n"
+    assert SECRET not in log
+
+
+@pytest.mark.parametrize(
+    "head, body, status",
+    [
+        (b"Authorization: Bearer PRIVATE\r\nCookie: PRIVATE", b"", 400),
+        (b"PRIVATE" * 10000 + b": x", b"", 431),
+        (b"\r\n".join(b"X-%d: PRIVATE" % n for n in range(200)), b"", 431),
+        (b"Content-Length: PRIVATE", b"", 400),
+        (b"Content-Length: 9", b'"PRIVATE"', 400),
+        (b"Content-Length: 9", b"{PRIVATE}", 400),
+    ],
+)
+def test_log_never_holds_headers_or_bodies_of_refused_requests(ask, head, body, status):
+    _answer, log = ask(b"POST /api/login HTTP/1.1\r\n" + head + b"\r\n\r\n" + body)
+    assert log == f"127.0.0.1 - method=POST route=/api/login status={status}\n"
+
+
+def test_failure_inside_a_request_logs_the_type_only(ask, monkeypatch):
+    def fail(self):
+        raise ValueError(f"bad value {self.path}")
+
+    monkeypatch.setattr(account_server.Handler, "do_GET", fail)
+    answer, log = ask(b"GET /PRIVATE HTTP/1.1\r\n\r\n")
+    assert (answer, log) == ("", "[server] connection failed: ValueError\n")
+
+
+def test_free_text_from_the_standard_library_is_not_logged(capsys):
     handler = account_server.Handler.__new__(account_server.Handler)
     handler.client_address = ("127.0.0.1", 1)
-    handler.log_message('"%s" %s %s', "GET /x?email=someone@example.test&a=b HTTP/1.1", "200", "-")
-    assert capsys.readouterr().err == '127.0.0.1 - "GET /x?[removed] HTTP/1.1" 200 -\n'
+    handler.log_message("%s", "PRIVATE\nforged line")
+    handler.log_error("Request timed out: %r", TimeoutError("PRIVATE"))
+    handler.log_request("PRIVATE", "PRIVATE")
+    assert capsys.readouterr().err == "127.0.0.1 - method=invalid route=invalid status=-\n"
+
+
+def test_every_dispatched_route_has_a_log_name():
+    source = (ROOT / "app" / "account_server.py").read_text(encoding="utf-8")
+    dispatched = set(re.findall(r'self\.path == "([^"]+)"', source))
+    assert len(dispatched) > 10
+    assert dispatched | sync_http.SYNC_PATHS <= account_server._LOG_ROUTES
 
 
 # --- Secure deletion ---

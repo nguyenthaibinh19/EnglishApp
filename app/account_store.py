@@ -56,6 +56,15 @@ class IdentityRecoveryError(ConfigurationError):
     """Raised when no trustworthy account-ID boundary exists (missing/stale recovery metadata)."""
 
 
+class CleanupRefusedError(ConfigurationError):
+    """Raised before the clean-up changes anything. ``reason`` is a fixed safe code."""
+
+    def __init__(self, database: str, reason: str) -> None:
+        self.database = database
+        self.reason = reason
+        super().__init__(f"{database}: {reason}; nothing was changed.")
+
+
 class ErasureIncompleteError(RuntimeError):
     """Raised when an erasure did not finish. Repair the named database and run it again."""
 
@@ -1822,22 +1831,28 @@ def _companion_max_user_id(name: str, path: str) -> int:
     """Highest user_id with surviving rows. auth_limits stores only hashes, so it has none."""
     if name == "auth_limits":
         return 0
-    highest = 0
     connection = _open_companion(path)
     try:
-        tables = _table_names(connection)
-        for table in _COMPANION_TABLES[name]:
-            if table in tables:
-                row = connection.execute(f"SELECT COALESCE(MAX(user_id), 0) FROM {table}").fetchone()
-                highest = max(highest, int(row[0]))
-        if name == "study_sync" and "sync_meta" in tables:
-            for (key,) in connection.execute(
-                "SELECT key FROM sync_meta WHERE key LIKE ?", (_SYNC_PREFS_PREFIX + "%",)
-            ):
-                suffix = str(key)[len(_SYNC_PREFS_PREFIX):]
-                highest = max(highest, int(suffix) if suffix.isdigit() else 0)
+        return _max_user_id(name, connection)
     finally:
         connection.close()
+
+
+def _max_user_id(name: str, connection: sqlite3.Connection) -> int:
+    if name == "auth_limits":
+        return 0
+    highest = 0
+    tables = _table_names(connection)
+    for table in _COMPANION_TABLES[name]:
+        if table in tables:
+            row = connection.execute(f"SELECT COALESCE(MAX(user_id), 0) FROM {table}").fetchone()
+            highest = max(highest, int(row[0]))
+    if name == "study_sync" and "sync_meta" in tables:
+        for (key,) in connection.execute(
+            "SELECT key FROM sync_meta WHERE key LIKE ?", (_SYNC_PREFS_PREFIX + "%",)
+        ):
+            suffix = str(key)[len(_SYNC_PREFS_PREFIX):]
+            highest = max(highest, int(suffix) if suffix.isdigit() else 0)
     return highest
 
 
@@ -2243,6 +2258,8 @@ RETAIN_UNSENT_CODES_SECONDS = 60 * 60
 RETAIN_DAILY_COUNTS_DAYS = 14
 PURGE_BATCH_ROWS = 500
 PURGE_MAX_BATCHES = 40
+_SQLITE_MAGIC = b"SQLite format 3\x00"
+_PRIVATE_COPY_MAX_BYTES = 256 * 1024 * 1024
 
 
 def _purge_rules(now_ts: float) -> Dict[str, list[Tuple[str, str, tuple]]]:
@@ -2277,6 +2294,160 @@ def _purge_rules(now_ts: float) -> Dict[str, list[Tuple[str, str, tuple]]]:
     }
 
 
+def _private_copy(path: str) -> Optional[bytearray]:
+    """The content of a WAL-format database that nobody has open, or None to open it by path.
+
+    Even a ``mode=ro`` connection creates ``-wal`` and ``-shm`` files beside such a database and
+    leaves them there. The copy is used only when no ``-wal`` exists and the file did not change
+    while it was read. For the clean-up command only: on POSIX, closing the file releases the
+    SQLite locks that the same process holds on it, so a running server must not call this.
+    """
+
+    def state():
+        info = os.stat(path)
+        return info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    before = state()
+    if before[1] > _PRIVATE_COPY_MAX_BYTES or not hasattr(sqlite3.Connection, "deserialize"):
+        return None
+    with open(path, "rb") as handle:
+        if handle.read(20)[18:] != b"\x02\x02" or os.path.lexists(path + "-wal"):
+            return None
+        handle.seek(0)
+        content = bytearray(handle.read())
+    if os.path.lexists(path + "-wal") or state() != before:
+        return None
+    # An in-memory database cannot use a WAL, and there is none to miss.
+    content[18:20] = b"\x01\x01"
+    return content
+
+
+def _open_read_only(path: str) -> sqlite3.Connection:
+    """Open an existing database for reading. Never creates, migrates, repairs or writes one."""
+    content = _private_copy(path)
+    if content is None:
+        connection = sqlite3.connect(
+            Path(os.path.abspath(path)).as_uri() + "?mode=ro", timeout=5.0, uri=True
+        )
+    else:
+        connection = sqlite3.connect(":memory:")
+    try:
+        if content is not None:
+            connection.deserialize(content)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA query_only=ON")
+        connection.execute("BEGIN")  # One consistent view for every check.
+    except Exception:
+        connection.close()
+        raise
+    return connection
+
+
+def _reference_database(name: str) -> sqlite3.Connection:
+    """An empty in-memory database made by the server's own initialization code."""
+    if name == "accounts":
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        _ensure_schema(connection)
+        return connection
+    import ai_quota
+    import auth_limits
+    import lemmatize_quota
+
+    guard = {
+        "ai_quota": ai_quota.PersistentAIQuotaGuard,
+        "auth_limits": auth_limits.PersistentAuthAbuseGuard,
+        "lemmatize_quota": lemmatize_quota.PersistentLemmatizeGuard,
+    }[name]
+    return guard(db_path=":memory:")._connect()
+
+
+def _schema_facts(name: str, connection: sqlite3.Connection) -> set:
+    """Schema version, columns with their key position, indexes and triggers."""
+    facts = set()
+    for kind, item, table, sql in connection.execute(
+        "SELECT type, name, tbl_name, sql FROM sqlite_master"
+    ).fetchall():
+        if kind == "table":
+            for row in connection.execute("SELECT name, pk FROM pragma_table_info(?)", (item,)):
+                facts.add((item, row[0], row[1]))
+        elif kind == "trigger":
+            facts.add((kind, item, table, " ".join(sql.split())))
+        elif sql:  # Indexes that SQLite makes itself have no text.
+            facts.add((kind, item, table))
+    meta = "schema_meta" if name == "accounts" else "meta"
+    if any(fact[0] == meta for fact in facts):
+        row = connection.execute(f"SELECT value FROM {meta} WHERE key = 'schema_version'").fetchone()
+        facts.add(("schema_version", None if row is None else str(row[0])))
+    return facts
+
+
+def _open_checked(name: str, path: str) -> sqlite3.Connection:
+    """Open one existing database read-only, or refuse one that is not complete and expected."""
+    if not os.path.isfile(path):
+        raise CleanupRefusedError(name, "not-a-file")
+    connection = None
+    try:
+        with open(path, "rb") as handle:
+            magic = handle.read(len(_SQLITE_MAGIC))
+        if magic != _SQLITE_MAGIC:
+            raise CleanupRefusedError(name, "not-a-database" if magic else "empty")
+        connection = _open_read_only(path)
+        if name == "study_sync":
+            # Only read for user_ids here, so the rule is the one that an erasure uses.
+            expected = _COMPANION_TABLES[name][0] in _table_names(connection)
+        else:
+            reference = _reference_database(name)
+            try:
+                expected = _schema_facts(name, reference) <= _schema_facts(name, connection)
+            finally:
+                reference.close()
+        if not expected:
+            raise CleanupRefusedError(name, "unexpected-schema")
+        if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            raise CleanupRefusedError(name, "damaged")
+    except (OSError, sqlite3.Error) as error:
+        if connection is not None:
+            connection.close()
+        raise CleanupRefusedError(name, "unreadable") from error
+    except CleanupRefusedError:
+        if connection is not None:
+            connection.close()
+        raise
+    return connection
+
+
+def _require_cleanup_state(folder: Optional[str], companions: Dict[str, str]) -> None:
+    """Refuse, without writing anything, unless every existing database can be trusted.
+
+    An ID reaches the ledger first, then accounts.db, then the companion databases. They are read
+    in the opposite order, so an account created meanwhile does not look like a stale ledger.
+    """
+    highest = {}
+    for name, path in companions.items():
+        connection = _open_checked(name, path)
+        try:
+            highest[name] = _max_user_id(name, connection)
+        except sqlite3.Error as error:
+            raise CleanupRefusedError(name, "unreadable") from error
+        finally:
+            connection.close()
+    connection = _open_checked("accounts", db_path(folder))
+    try:
+        if not (_get_meta(connection, "last_allocated_user_id") or "").isdigit():
+            raise CleanupRefusedError("accounts", "no-identity-metadata")
+        ledger = _trusted_identity_ledger(connection, folder)
+        if _resurrected_user_ids(connection, folder):
+            raise IdentityRecoveryError("accounts.db contains an erased user_id.")
+    except sqlite3.Error as error:
+        raise CleanupRefusedError("accounts", "unreadable") from error
+    finally:
+        connection.close()
+    for name, user_id in highest.items():
+        if user_id > ledger["high_water_mark"]:
+            raise IdentityRecoveryError(f"Identity ledger is older than the {name} database.")
+
+
 def purge_expired_records(
     folder: Optional[str] = None, *, apply: bool = False, now: Optional[float] = None
 ) -> Dict[str, Any]:
@@ -2286,32 +2457,33 @@ def purge_expired_records(
     bounded. An interrupted or bounded run leaves valid databases; the next run continues.
     A database that fails is named in ``errors`` and does not stop the others.
 
-    Refuses to run when the identity ledger is not trustworthy. Old quota rows can be the only
-    proof that a restored ledger is stale, so they must not be cleaned up before recovery.
+    It never creates, migrates or repairs a database or the identity ledger, so it does not use
+    ``connect()``. Every existing database is first checked read-only, and nothing is changed when
+    one is empty, foreign, incomplete or damaged, or when the identity ledger is not trustworthy.
+    Old quota rows can be the only proof that a restored ledger is stale, so they must not be
+    cleaned up before recovery. Counting uses read-only connections only.
     """
     now_ts = time.time() if now is None else float(now)
     if not os.path.isfile(db_path(folder)):
         raise ConfigurationError("accounts.db was not found.")
-    connection = connect(folder)
-    try:
-        connection.execute("BEGIN IMMEDIATE")
-        ledger = _trusted_identity_ledger(connection, folder)
-        _require_companion_agreement(ledger, folder)
-        connection.rollback()
-    finally:
-        connection.close()
+    companions = {
+        name: path
+        for name, path in _default_companion_paths(folder).items()
+        if os.path.lexists(path)
+    }
+    _require_cleanup_state(folder, companions)
 
-    paths = _default_companion_paths(folder)
+    paths = {"accounts": db_path(folder), **companions}
     counts: Dict[str, int] = {}
     errors: Dict[str, str] = {}
     absent = []
     more = False
     for name, rules in _purge_rules(now_ts).items():
-        if name != "accounts" and not os.path.isfile(paths[name]):
+        if name not in paths:
             absent.append(name)
             continue
         try:
-            database = connect(folder) if name == "accounts" else _open_companion(paths[name])
+            database = _open_companion(paths[name]) if apply else _open_read_only(paths[name])
             try:
                 if apply:
                     _require_secure_delete(database)
@@ -2329,7 +2501,7 @@ def purge_expired_records(
                         counts[f"{name}.{table}"] = int(left)
             finally:
                 database.close()  # Rolls back a batch that did not commit.
-        except (sqlite3.Error, ConfigurationError) as error:
+        except (sqlite3.Error, OSError, ConfigurationError) as error:
             errors[name] = type(error).__name__
     return {
         "applied": apply,
