@@ -32,6 +32,12 @@
 
 ## Current task / review checkpoint
 
+- **In review, not merged, not deployed (2026-12-22): backup monitor and alerts** (branch `fix/backup-monitor-and-alerts`). Production still runs the earlier collector.
+  - Reproduced locally through the real monitor (SQLite 3.45.1, 3.46.1, 3.55.0): a clean WAL-format accounts snapshot fails with `SQLITE_READONLY_DIRECTORY` in a folder the user cannot write to, and the old cache kept that `FAILED`. `accounts.db` changed to WAL in PR #50. This fits the Owner's 22 December evidence. The live exception text is unknown, so the production cause is **not confirmed**.
+  - Tech Lead finding F1 corrected: at `2fcf5e46f03f` a retained `VERIFIED` hid a sidecar, a writer lock, an unsafe path, the live file or a lost permission. The conditions now run on every check, and only the content check of an unchanged file is skipped.
+  - Simulated 21 and 22 December: 3 and 4 messages per channel before, 1 and 1 after. Real failures, overdue verification and recoveries still send.
+  - Needs separate Owner steps: installing two files and, if sync is meant to be on, `HEALTH_SYNC_EXPECTED=on` in both health units. See [HEALTH_MONITORING.md](procedures/HEALTH_MONITORING.md).
+
 - **Merged PRs on canonical `main` (2026-12-20):**
   - PR [#46](https://github.com/nguyenthaibinh19/EnglishApp/pull/46) (`phase20.3b/production-connected-validation`) merged at `7230ab0` (`APP_20D3B_ACTIVATION_PREFLIGHT_R4_ACCEPTED`).
   - PR [#47](https://github.com/nguyenthaibinh19/EnglishApp/pull/47) (`feat/ui-unification`, impl `c7eb6a7e2baf`, docs `cade1c145440`) merged at `9c5bfed5cdd1a90337fb5901e55573435c07aeec` (`APP_UI_UNIFICATION_LOCKED_ADAPTIVE_TECH_LEAD_ACCEPTED` at source-review level).
