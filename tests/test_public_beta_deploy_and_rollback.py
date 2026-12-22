@@ -1784,3 +1784,131 @@ def test_issue2_durable_activation_marker_survives_pause_and_empty_db(tmp_path):
     )
     assert r_blk2.returncode != 0
     assert "ROLLBACK_BLOCKED_UNSAFE_DOWNGRADE" in r_blk2.stdout
+
+
+# ============================================================================
+# Recovery closure F1: rollback to the real PR #50 code cannot create accounts
+# ============================================================================
+
+
+def _load_store(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("upgraded_db_was_opened", [True, False])
+def test_f1_rollback_to_pinned_pr50_blocks_creation_and_never_reuses_erased_ids(
+    tmp_path, monkeypatch, upgraded_db_was_opened
+):
+    monkeypatch.setenv("OTP_HMAC_SECRET", "s" * 48)
+    bash = _find_bash()
+    paths = _build_pre_pr50_vps(tmp_path, env_model="gpt-6-luna")
+    app_live = paths["app_live"]
+    paths["sync_db"].unlink()  # Placeholder bytes; an unreadable sync store would block the upgrade.
+    pinned = "1bab9a279188065e33fb214b66cf3f9296d47e64"
+    for rel in _parse_bash_array(DEPLOY_SCRIPT, "PUBLIC_BETA_FILES"):
+        blob = _read_git_blob_or_fallback(f"{pinned}:app/{rel}")
+        if blob is None:
+            assert not (APP_DIR / rel).read_text(encoding="utf-8").strip(), f"Missing {pinned}:app/{rel}"
+            blob = ""
+        (app_live / rel).parent.mkdir(parents=True, exist_ok=True)
+        (app_live / rel).write_text(blob, encoding="utf-8", newline="\n")
+    pr50_source = (app_live / "account_store.py").read_text(encoding="utf-8")
+
+    # Real PR #50 production state: legacy account 42 plus a second account it created itself.
+    pr50 = _load_store(app_live / "account_store.py", "pr50_live_store")
+    pr50.add_user("pr50-user", "password-43", folder=str(app_live))
+
+    env = {**os.environ, "TEST_PYTHON": _to_posix(Path(sys.executable))}
+
+    def _script(*args: str):
+        return subprocess.run(
+            [bash, _to_posix(DEPLOY_SCRIPT), "--synthetic-test-root", _to_posix(tmp_path), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+
+    up = _script("--public-beta")
+    assert up.returncode == 0, up.stdout + up.stderr
+    expected_users = [(42, "pilot_legacy"), (43, "pr50-user")]
+    highest_allocated = 43
+    if upgraded_db_was_opened:
+        account_store.add_user("erased-later", "password-44", folder=str(app_live))
+        account_store.erase_account_records(44, folder=str(app_live))
+        highest_allocated = 44
+
+    def _live_users():
+        conn = sqlite3.connect(str(paths["accounts_db"]))
+        try:
+            return conn.execute("SELECT id, username FROM users ORDER BY id").fetchall()
+        finally:
+            conn.close()
+
+    assert _live_users() == expected_users
+    rollback = _script("--rollback", _to_posix(list(paths["backups"].iterdir())[0]))
+    assert rollback.returncode == 0, rollback.stdout + rollback.stderr
+    assert "ACCOUNT_CREATION_GUARD_CHECKED" in rollback.stdout
+    assert "ROLLBACK_COMPLETE" in rollback.stdout
+    assert (app_live / "account_store.py").read_text(encoding="utf-8") == pr50_source
+
+    # Restricted recovery mode, exercised through the restored PR #50 code itself.
+    pr50 = _load_store(app_live / "account_store.py", "pr50_rolled_back_store")
+    folder = str(app_live)
+    with pytest.raises(ValueError):
+        pr50.add_user("newcomer", "password-xx", folder=folder)
+    tx = pr50.start_registration("newcomer@example.com", "ValidPassword123", folder=folder)
+    with pytest.raises(ValueError):
+        pr50.verify_registration("newcomer@example.com", tx["tx_id"], tx["code"], folder=folder)
+    assert _live_users() == expected_users
+    assert not hasattr(pr50, "erase_account_records")
+    assert "DELETE FROM users" not in pr50_source
+    # Existing accounts keep working: sign-in, sessions and password change.
+    token = pr50.login("pr50-user", "password-43", folder=folder)
+    assert pr50.user_for_token(token, folder=folder)["id"] == 43
+    pr50.change_password(43, "password-43", "ChangedPassword43", folder=folder)
+
+    # Forward recovery: creation resumes above every allocated ID, still behind the 18+ check.
+    with pytest.raises(ValueError, match="18"):
+        account_store.verify_registration(
+            "newcomer@example.com", tx["tx_id"], tx["code"], folder=folder
+        )
+    account_store.add_user("newcomer", "password-xx", folder=folder)
+    assert _live_users() == expected_users + [(highest_allocated + 1, "newcomer")]
+    assert account_store.login("pr50-user", "ChangedPassword43", folder=folder)
+
+
+def test_f1_rollback_stops_before_changing_files_when_guard_cannot_be_installed(tmp_path):
+    bash = _find_bash()
+    paths = _build_pre_pr50_vps(tmp_path, env_model="gpt-6-luna")
+    app_live = paths["app_live"]
+    pinned = "1bab9a279188065e33fb214b66cf3f9296d47e64"
+    for rel in ("account_store.py", "account_server.py", "ai_quota.py", "auth_limits.py", "email_sender.py"):
+        blob = _read_git_blob_or_fallback(f"{pinned}:app/{rel}")
+        assert blob is not None
+        (app_live / rel).write_text(blob, encoding="utf-8", newline="\n")
+    env = {**os.environ, "TEST_PYTHON": _to_posix(Path(sys.executable))}
+    base = [bash, _to_posix(DEPLOY_SCRIPT), "--synthetic-test-root", _to_posix(tmp_path)]
+    up = subprocess.run(
+        [*base, "--public-beta"], env=env, capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=60, check=False,
+    )
+    assert up.returncode == 0, up.stdout + up.stderr
+    upgraded = (app_live / "account_store.py").read_bytes()
+    for suffix in ("-wal", "-shm"):
+        Path(str(paths["accounts_db"]) + suffix).unlink(missing_ok=True)
+    paths["accounts_db"].write_bytes(b"not a database" * 100)
+    backup = list(paths["backups"].iterdir())[0]
+    blocked = subprocess.run(
+        [*base, "--rollback", _to_posix(backup)], env=env, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=60, check=False,
+    )
+    assert blocked.returncode != 0
+    assert "no files were changed" in blocked.stdout
+    assert (app_live / "account_store.py").read_bytes() == upgraded
