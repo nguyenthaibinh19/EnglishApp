@@ -22,7 +22,6 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
 
@@ -47,6 +46,24 @@ ACCOUNTS_FAILED = timedelta(hours=48)
 # leave only one hour of grace across the October fall-back. A stopped timer
 # does not stay VERIFIED after the deadline.
 VERIFY_FUTURE_SKEW = timedelta(minutes=5)
+# Accounts snapshot check. The collector reads the opened file once and checks
+# those bytes in memory, so the backup directory never needs to be writable.
+SNAPSHOT_MAX_BYTES = 128 * 1024 * 1024
+SNAPSHOT_ATTEMPTS = 3
+SNAPSHOT_RETRY_SECONDS = 1.0
+_SQLITE_MAGIC = b"SQLite format 3\x00"
+# SQLite's PENDING byte, RESERVED byte and SHARED range. A writer in any
+# rollback-journal state holds a write lock somewhere in these 512 bytes.
+_SQLITE_LOCK_START = 0x40000000
+_SQLITE_LOCK_LENGTH = 512
+# Conditions a backup that is still being written can cause. They are tried
+# again within the run. If they last, they are reported as FAILED.
+_TRANSIENT_REASONS = frozenset({"missing", "incomplete", "locked", "changed"})
+# Alert memory only. These two values are never shown as a check status.
+_PENDING = "PENDING"
+_DAMAGED = "FAILED:damaged"
+AWAITING_VERIFY = "awaiting-scheduled-verify"
+_DAMAGE_REASONS = frozenset({"integrity-failed", "malformed"})
 DISK_WARNING = 0.80
 DISK_FAILED = 0.95
 LOCK_TIMEOUT = 5.0
@@ -92,6 +109,8 @@ class HealthConfig:
     systemd_dir: str
     verify_result_path: str = ""
     rpo_hours: Optional[float] = None
+    # "on", "off", or "" when no policy is configured, which expects "off".
+    sync_expected: str = ""
     now: Optional[datetime] = None
 
 
@@ -112,43 +131,173 @@ def amsterdam_date(moment: datetime) -> str:
     return moment.astimezone(AMSTERDAM).date().isoformat()
 
 
-def file_identity(path: str) -> str:
-    info = os.stat(path)
-    return f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}"
+class SnapshotError(RuntimeError):
+    """The snapshot was not proved sound. ``reason`` is a fixed safe code.
+
+    Codes: ``missing``, ``unreadable``, ``symlink``, ``not-a-file``,
+    ``live-path``, ``incomplete``, ``locked``, ``changed``, ``sidecar``,
+    ``too-large``, ``malformed`` and ``check-error``. Only ``malformed``
+    describes the database content. The others mean it was not checked.
+    """
+
+    def __init__(self, reason: str, message: str = "") -> None:
+        self.reason = reason
+        super().__init__(message or f"snapshot not checked: {reason}")
+
+
+def _stat_identity(info: os.stat_result) -> str:
+    # ctime changes on an in-place rewrite even when mtime is put back.
+    return f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
 
 
 def snapshot_integrity(path: str, live_db: str) -> str:
-    """Open one completed snapshot read-only. Refuse the live accounts file.
+    """Check one completed snapshot. Refuse the live accounts file.
+
+    Returns ``VERIFIED``, or ``FAILED`` when ``PRAGMA integrity_check`` ran and
+    did not answer ``ok``. Raises ``SnapshotError`` for everything else.
 
     Symlinks are not followed. A hard link to the live database is the same
-    file identity and is refused before SQLite reads it.
+    file identity and is refused before its content is read. SQLite is given
+    the bytes read from the checked descriptor, never the path: opening a
+    WAL-format file read-only needs a ``-shm`` file beside it, which a
+    read-only directory does not allow, and ``immutable=1`` would hide a
+    writer or a required ``-wal``.
     """
-    _assert_no_symlink(path)
-    _assert_no_symlink(live_db)
+    return _check_snapshot_bytes(_read_checked_snapshot(path, live_db))
+
+
+def snapshot_still_verified(path: str, live_db: str, identity: str) -> str:
+    """Confirm an earlier pass for the file with this ``identity``.
+
+    A pass says that the content was sound. It says nothing about a sidecar, a
+    writer, the path or the permissions now, so this runs every condition of
+    ``snapshot_integrity`` again and raises the same errors. Only reading and
+    checking the unchanged content is skipped.
+    """
+    _read_checked_snapshot(path, live_db, verified_identity=identity)
+    return VERIFIED
+
+
+def _read_checked_snapshot(path: str, live_db: str, verified_identity: str = "") -> bytearray:
+    """The content of a snapshot that is safe to check, or ``SnapshotError``.
+
+    With ``verified_identity`` the file must still have that identity, and its
+    content is not read.
+    """
+    _refuse_symlink(path)
+    _refuse_symlink(live_db)
     if os.path.abspath(path) == os.path.abspath(live_db):
-        raise RuntimeError("refusing to open the live accounts database")
-    flags = os.O_RDONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
+        raise SnapshotError("live-path", "refusing to open the live accounts database")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
     try:
         descriptor = os.open(path, flags)
+    except FileNotFoundError as error:
+        raise SnapshotError("missing") from error
     except OSError as error:
-        raise RuntimeError("refusing to open the snapshot") from error
+        raise SnapshotError("unreadable") from error
     try:
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode):
-            raise RuntimeError("refusing to open the snapshot")
+            raise SnapshotError("not-a-file")
         live_identity = _live_file_identity(live_db)
         if live_identity is not None and (info.st_dev, info.st_ino) == live_identity:
-            raise RuntimeError("refusing to open the live accounts database")
-        connection = _connect_snapshot(descriptor, path)
-        try:
-            connection.execute("PRAGMA query_only=ON")
-            row = connection.execute("PRAGMA integrity_check").fetchone()
-        finally:
-            connection.close()
+            raise SnapshotError("live-path", "refusing to open the live accounts database")
+        if verified_identity and _stat_identity(info) != verified_identity:
+            raise SnapshotError("changed")
+        return _read_frozen_snapshot(descriptor, path, info, read=not verified_identity)
+    except SnapshotError:
+        raise
+    except OSError as error:
+        raise SnapshotError("unreadable") from error
     finally:
         os.close(descriptor)
+
+
+def _refuse_symlink(path: str) -> None:
+    try:
+        _assert_no_symlink(path)
+    except OSError as error:
+        raise SnapshotError("symlink") from error
+
+
+def _read_frozen_snapshot(
+    descriptor: int, path: str, info: os.stat_result, read: bool = True
+) -> bytearray:
+    """Read the whole file, or refuse if it is not one finished standalone file.
+
+    The writer locks and sidecars are looked at before and after the read, and
+    the file must be the same unchanged file at the same path afterwards.
+    Without ``read`` only those conditions are checked.
+    """
+    if info.st_size > SNAPSHOT_MAX_BYTES:
+        raise SnapshotError("too-large")
+    _refuse_writer_or_sidecar(descriptor, path)
+    if info.st_size == 0:
+        raise SnapshotError("incomplete")
+    content = bytearray()
+    while read and len(content) <= info.st_size:
+        piece = os.read(descriptor, 1024 * 1024)
+        if not piece:
+            break
+        content += piece
+    _refuse_writer_or_sidecar(descriptor, path)
+    try:
+        published = os.lstat(path)
+    except FileNotFoundError as error:
+        raise SnapshotError("changed") from error
+    expected = _stat_identity(info)
+    if (
+        (read and len(content) != info.st_size)
+        or _stat_identity(os.fstat(descriptor)) != expected
+        or _stat_identity(published) != expected
+    ):
+        raise SnapshotError("changed")
+    return content
+
+
+def _refuse_writer_or_sidecar(descriptor: int, path: str) -> None:
+    if sys.platform != "win32":
+        import fcntl
+
+        # Taken and released at once, so a backup never waits for this check.
+        try:
+            fcntl.lockf(
+                descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB, _SQLITE_LOCK_LENGTH, _SQLITE_LOCK_START
+            )
+            fcntl.lockf(descriptor, fcntl.LOCK_UN, _SQLITE_LOCK_LENGTH, _SQLITE_LOCK_START)
+        except (BlockingIOError, PermissionError) as error:
+            raise SnapshotError("locked") from error
+    for suffix in ("-wal", "-journal"):
+        try:
+            sidecar = os.lstat(path + suffix)
+        except FileNotFoundError:
+            continue
+        if sidecar.st_size or not stat.S_ISREG(sidecar.st_mode):
+            raise SnapshotError("sidecar")
+
+
+def _check_snapshot_bytes(content: bytearray) -> str:
+    if not content.startswith(_SQLITE_MAGIC):
+        raise SnapshotError("malformed")
+    # Header bytes 18 and 19 only say whether the file uses a WAL. An in-memory
+    # database cannot, so this private copy is marked as rollback-journal. That
+    # is safe here because a file with a non-empty WAL was already refused.
+    if content[18] == 2 and content[19] == 2:
+        content[18] = content[19] = 1
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.deserialize(content)
+        connection.execute("PRAGMA query_only=ON")
+        row = connection.execute("PRAGMA integrity_check").fetchone()
+    except sqlite3.Error as error:
+        code = (getattr(error, "sqlite_errorcode", None) or 0) & 0xFF
+        damaged = code in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}
+        raise SnapshotError("malformed" if damaged else "check-error") from error
+    except (AttributeError, MemoryError, OverflowError) as error:
+        raise SnapshotError("check-error") from error
+    finally:
+        connection.close()
     if row and row[0] == "ok":
         return VERIFIED
     return FAILED
@@ -263,9 +412,10 @@ def run_health(
             if isinstance(view.get("integrity"), dict):
                 state["integrity"] = view["integrity"]
             checks = _merge_backup_check(config, checks, state, moment)
-            fingerprint = [[item.name, item.status] for item in checks]
-            changed = fingerprint != state.get("fingerprint")
-            recovery = _recovered(state.get("fingerprint") or [], fingerprint)
+            previous = state.get("fingerprint") or []
+            fingerprint = _fingerprint(checks, previous)
+            changed = _alertable_change(previous, fingerprint)
+            recovery = _recovered(previous, fingerprint)
             civil = amsterdam_date(moment)
             overall = _overall(checks)
             text = _render(overall, checks, recovery)
@@ -273,7 +423,8 @@ def run_health(
             incident_id = incident.get("id")
             request_heartbeat = mode == "report" and state.get("heartbeat_date") != civil
             targets = _targets(mode, state, civil, changed, recovery)
-            envelope = _envelope(mode, checks, recovery, state, civil)
+            announce_recovery = recovery and not _new_problem(previous, fingerprint)
+            envelope = _envelope(mode, checks, announce_recovery, state, civil)
             _save(config.state_path, state)
         deliveries, logs, handed_heartbeat = _send(
             targets,
@@ -290,7 +441,11 @@ def run_health(
             state = _load(config.state_path)
             _record_deliveries(state, mode, civil, fingerprint, deliveries)
             _settle_backup_incident(state, checks, deliveries, incident_id if isinstance(incident_id, str) else "")
-            state["fingerprint"] = fingerprint
+            # A repeated report for one date skips the channels that already
+            # accepted it. A change seen only by such a run stays unannounced,
+            # so the next check must still find it.
+            if not (mode == "report" and changed and set(targets) != set(CHANNELS)):
+                state["fingerprint"] = fingerprint
             heartbeat_result = "not-sent"
             if handed_heartbeat is not None:
                 heartbeat_result = handed_heartbeat
@@ -344,7 +499,7 @@ def _collect(config: HealthConfig, probes: dict, state: dict, moment: datetime) 
         _public(probes),
         *_accounts(config, state, moment),
         _disk(probes),
-        _flag(probes),
+        _flag(probes, config.sync_expected),
         _sync_database(config),
         _sync_backup(config, state, moment),
         _sync_verify(config),
@@ -371,52 +526,88 @@ def _public(probes: dict) -> Check:
 
 
 def _accounts(config: HealthConfig, state: dict, moment: datetime) -> list[Check]:
+    for attempt in range(SNAPSHOT_ATTEMPTS):
+        if attempt:
+            time.sleep(SNAPSHOT_RETRY_SECONDS)
+        checks, transient = _accounts_once(config, state, moment)
+        if not transient:
+            break
+    return checks
+
+
+def _accounts_once(
+    config: HealthConfig, state: dict, moment: datetime
+) -> tuple[list[Check], bool]:
+    """Check the newest snapshot once. The flag asks for another short try."""
+
+    def unavailable(reason: str) -> tuple[list[Check], bool]:
+        return [
+            Check("accounts_backup_age", FAILED, reason),
+            Check("accounts_integrity", FAILED, reason),
+        ], False
+
     directory = config.accounts_backup_dir
     if not os.path.isdir(directory):
-        return [
-            Check("accounts_backup_age", FAILED, "missing"),
-            Check("accounts_integrity", FAILED, "missing"),
-        ]
-    names = [
-        name
-        for name in os.listdir(directory)
-        if name.startswith("accounts-") and name.endswith(".db")
-    ]
-    if not names:
-        return [
-            Check("accounts_backup_age", FAILED, "missing"),
-            Check("accounts_integrity", FAILED, "missing"),
-        ]
-    newest = max(names, key=lambda name: os.stat(os.path.join(directory, name)).st_mtime_ns)
+        return unavailable("missing")
+    try:
+        found = _newest_accounts_snapshot(directory)
+    except OSError:
+        return unavailable("unreadable")
+    if found is None:
+        return unavailable("missing")
+    newest, info = found
     path = os.path.join(directory, newest)
     if os.path.abspath(path) == os.path.abspath(config.accounts_live_db):
-        return [
-            Check("accounts_backup_age", FAILED, "live-path"),
-            Check("accounts_integrity", FAILED, "live-path"),
-        ]
-    modified = datetime.fromtimestamp(os.stat(path).st_mtime, timezone.utc)
-    age = moment.astimezone(timezone.utc) - modified
+        return unavailable("live-path")
+    age = moment.astimezone(timezone.utc) - datetime.fromtimestamp(info.st_mtime, timezone.utc)
     if age >= ACCOUNTS_FAILED:
         age_status = FAILED
     elif age >= ACCOUNTS_WARNING:
         age_status = WARNING
     else:
         age_status = VERIFIED
-    identity = file_identity(path)
+    identity = _stat_identity(info)
     cached = state.get("integrity") or {}
-    if cached.get("identity") == identity and cached.get("status") in {VERIFIED, FAILED}:
-        integrity = cached["status"]
-    else:
-        try:
+    reason = ""
+    # Only a pass is reused, and only while the snapshot still meets every safety
+    # condition. Every other result is checked again on the next scheduled run,
+    # so a repaired permission clears without editing the state.
+    try:
+        if cached.get("identity") == identity and cached.get("status") == VERIFIED:
+            integrity = snapshot_still_verified(path, config.accounts_live_db, identity)
+        else:
             integrity = snapshot_integrity(path, config.accounts_live_db)
-        except Exception:
-            integrity = FAILED
-        state["integrity"] = {"identity": identity, "status": integrity, "name": newest}
+        if integrity != VERIFIED:
+            reason = "integrity-failed"
+    except SnapshotError as error:
+        integrity = FAILED
+        reason = error.reason
+    except Exception:
+        integrity = FAILED
+        reason = "check-error"
+    state["integrity"] = {"identity": identity, "status": integrity, "name": newest}
+    if reason:
+        state["integrity"]["reason"] = reason
     hours = int(age.total_seconds() // 3600)
     return [
         Check("accounts_backup_age", age_status, f"utc_age_hours={hours}"),
-        Check("accounts_integrity", integrity, newest),
-    ]
+        Check("accounts_integrity", integrity, reason or newest),
+    ], reason in _TRANSIENT_REASONS
+
+
+def _newest_accounts_snapshot(directory: str) -> Optional[tuple[str, os.stat_result]]:
+    """Newest snapshot by mtime. Retention may delete an older one meanwhile."""
+    newest = None
+    for name in os.listdir(directory):
+        if not (name.startswith("accounts-") and name.endswith(".db")):
+            continue
+        try:
+            info = os.lstat(os.path.join(directory, name))
+        except FileNotFoundError:
+            continue
+        if newest is None or info.st_mtime_ns > newest[1].st_mtime_ns:
+            newest = (name, info)
+    return newest
 
 
 def _disk(probes: dict) -> Check:
@@ -434,16 +625,35 @@ def _disk(probes: dict) -> Check:
     return Check("disk", status, f"used={int(fraction * 100)}%")
 
 
-def _flag(probes: dict) -> Check:
+def _flag(probes: dict, expected: str = "") -> Check:
+    """Compare every place that sets the sync flag with the expected state.
+
+    A reading whose value is ``None`` does not set the flag. It is neither on
+    nor off, so it cannot contradict another source. The account server treats
+    a flag that no source sets as off.
+    """
+    if expected not in {"", "on", "off"}:
+        return Check("sync_flag", UNKNOWN, "policy-invalid")
     readings = probes.get("flags")
     if readings is None:
         return Check("sync_flag", UNKNOWN, "unreadable")
-    for reading in readings:
-        if not reading.get("readable", False):
-            return Check("sync_flag", UNKNOWN, "unreadable")
-        if str(reading.get("value") or "").strip() == "1":
-            return Check("sync_flag", FAILED, "on")
-    return Check("sync_flag", VERIFIED, "off")
+    readable = [item for item in readings if item.get("readable", False)]
+    states = {str(item["value"]).strip() == "1" for item in readable if item.get("value") is not None}
+    # A reading that contradicts the policy is reported even when another
+    # source cannot be read. Agreement needs every source to be readable.
+    if len(states) == 2:
+        return Check("sync_flag", FAILED, "conflict")
+    if states == {True} and expected != "on":
+        return Check("sync_flag", FAILED, "on")
+    if states == {False} and expected == "on":
+        return Check("sync_flag", FAILED, "off")
+    if len(readable) != len(readings):
+        return Check("sync_flag", UNKNOWN, "unreadable")
+    if expected != "on":
+        return Check("sync_flag", VERIFIED, "off")
+    if not states:
+        return Check("sync_flag", FAILED, "unset")
+    return Check("sync_flag", VERIFIED, "on-expected")
 
 
 def _sync_database(config: HealthConfig) -> Check:
@@ -480,7 +690,8 @@ def _sync_backup(config: HealthConfig, state: dict, moment: datetime) -> Check:
     if newest is None:
         return Check("sync_backup", FAILED, "missing-backup")
     if config.rpo_hours is None:
-        return Check("sync_backup", VERIFIED, "rpo-inactive")
+        # A backup exists, but its age is not judged without a threshold.
+        return Check("sync_backup", SKIPPED, "rpo-inactive")
     age = moment.astimezone(timezone.utc) - datetime.fromtimestamp(
         os.stat(newest).st_mtime, timezone.utc
     )
@@ -508,6 +719,8 @@ def _sync_verify(config: HealthConfig) -> Check:
         if _verify_identity_current(config, record):
             detail = f"{record.get('checked_at') or ''} {record.get('backup_name') or ''}".strip()
             return Check("sync_verify", VERIFIED, detail)
+        if _awaiting_scheduled_verify(config, record):
+            return Check("sync_verify", UNKNOWN, AWAITING_VERIFY)
         return Check("sync_verify", UNKNOWN, "stale")
     if status == SKIPPED and _skip_still_current(config, record):
         return Check("sync_verify", SKIPPED, "recorded-skip")
@@ -641,26 +854,70 @@ def _checked_at_current(config: HealthConfig, record: dict) -> bool:
 def _verify_identity_current(config: HealthConfig, record: dict) -> bool:
     if not _checked_at_current(config, record):
         return False
+    newest = _newest_sync_candidate(config)
+    return newest is not None and _record_matches(record, newest)
+
+
+def _awaiting_scheduled_verify(config: HealthConfig, record: dict) -> bool:
+    """True only for a normal new backup that the daily verifier has not reached.
+
+    The last pass must still be inside its window, and the file it covered
+    must still be there unchanged. The newer backup must have been written
+    after that pass. The window ends at the same deadline as before, so a
+    verifier that stops is reported at the same time as before.
+    """
+    if not _checked_at_current(config, record):
+        return False
+    if not _unit_installed(config.systemd_dir, "language-guard-sync-verify.timer"):
+        return False
+    newest = _newest_sync_candidate(config)
+    name = record.get("backup_name")
+    if newest is None or os.path.basename(newest) <= name:
+        return False
+    if not _record_matches(record, os.path.join(config.sync_backup_dir, name)):
+        return False
+    try:
+        info = os.lstat(newest)
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
+        return False
+    written = datetime.fromtimestamp(info.st_mtime, timezone.utc)
+    moment = config.now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return _parse_checked_at(record["checked_at"]) <= written <= moment + VERIFY_FUTURE_SKEW
+
+
+def _newest_sync_candidate(config: HealthConfig) -> Optional[str]:
     try:
         import sync_restore_verify
 
-        newest = sync_restore_verify._newest_candidate(config.sync_backup_dir)
+        return sync_restore_verify._newest_candidate(config.sync_backup_dir)
     except Exception:
-        return False
-    if not newest or not os.path.isfile(newest):
-        return False
+        return None
+
+
+def _record_matches(record: dict, path: str) -> bool:
+    """True when ``path`` is still exactly the file the record describes."""
     size = record.get("backup_bytes")
     modified = record.get("backup_mtime_ns")
     digest = record.get("backup_sha256")
     if type(size) is not int or type(modified) is not int or not _sha256_text(str(digest or "")):
         return False
-    info = os.stat(newest)
-    return (
-        record.get("backup_name") == os.path.basename(newest)
-        and size == int(info.st_size)
-        and modified == int(info.st_mtime_ns)
-        and digest == sync_restore_verify.file_sha256(newest)
-    )
+    try:
+        import sync_restore_verify
+
+        info = os.lstat(path)
+        return (
+            stat.S_ISREG(info.st_mode)
+            and record.get("backup_name") == os.path.basename(path)
+            and size == int(info.st_size)
+            and modified == int(info.st_mtime_ns)
+            and digest == sync_restore_verify.file_sha256(path)
+        )
+    except Exception:
+        return False
 
 
 def _skip_still_current(config: HealthConfig, record: dict) -> bool:
@@ -714,12 +971,9 @@ def _worst(checks: list[Check]) -> str:
 
 def _render(overall: str, checks: list[Check], recovery: bool) -> str:
     sync = next(item for item in checks if item.name == "sync_backup")
-    if overall == OVERALL_OK and sync.status == SKIPPED:
-        first = "OK — sync backup SKIPPED, no study_sync.db yet"
-    else:
-        first = f"{overall} — sync backup {sync.status}"
-        if sync.detail:
-            first += f", {sync.detail}"
+    first = f"{overall} — sync backup {sync.status}"
+    if sync.detail:
+        first += f", {sync.detail}"
     lines = [first]
     if recovery:
         lines.append("recovery: a previous warning or failure cleared")
@@ -728,12 +982,52 @@ def _render(overall: str, checks: list[Check], recovery: bool) -> str:
     return "\n".join(lines)
 
 
+def _fingerprint(checks: list[Check], previous: list) -> list:
+    """Alert state of each check. It differs from the status in two cases.
+
+    A pending scheduled verification keeps the state that was last announced,
+    so an open incident stays open and a normal day stays quiet. Proven damage
+    of the accounts snapshot is a separate, worse incident than a check that
+    could not run, and it stays open until a snapshot verifies.
+    """
+    old = {name: status for name, status in previous}
+    fingerprint = []
+    for item in checks:
+        state = item.status
+        before = old.get(item.name)
+        if item.name == "sync_verify" and item.detail == AWAITING_VERIFY:
+            state = before or _PENDING
+        elif item.name == "accounts_integrity" and state == FAILED:
+            if item.detail in _DAMAGE_REASONS or before == _DAMAGED:
+                state = _DAMAGED
+        fingerprint.append([item.name, state])
+    return fingerprint
+
+
+def _alertable_change(previous: list, current: list) -> bool:
+    """A change that needs a message. A pending check that passes does not."""
+    old = {name: status for name, status in previous}
+    new = {name: status for name, status in current}
+    for name, status in new.items():
+        if old.get(name) == _PENDING and status == VERIFIED:
+            old[name] = VERIFIED
+    return old != new
+
+
+def _new_problem(previous: list, current: list) -> bool:
+    old = {name: status for name, status in previous}
+    return any(
+        status not in {VERIFIED, SKIPPED, _PENDING} and status != old.get(name)
+        for name, status in current
+    )
+
+
 def _recovered(previous: list, current: list) -> bool:
     old = {name: status for name, status in previous}
     new = {name: status for name, status in current}
     for name, status in new.items():
         before = old.get(name)
-        if before in {FAILED, WARNING} and status in {VERIFIED, SKIPPED}:
+        if before in {FAILED, WARNING, _DAMAGED} and status in {VERIFIED, SKIPPED}:
             return True
     return False
 
@@ -979,30 +1273,16 @@ def _atomic_write(path: str, payload: bytes, mode: int = 0o600) -> None:
 
 
 def _live_file_identity(path: str):
-    if not path or os.path.islink(path) or not os.path.isfile(path):
-        return None
-    flags = os.O_RDONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    try:
-        descriptor = os.open(path, flags)
-    except OSError:
+    """Identity of the live file. It is not opened, so it need not be readable."""
+    if not path:
         return None
     try:
-        info = os.fstat(descriptor)
-    finally:
-        os.close(descriptor)
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
     if not stat.S_ISREG(info.st_mode):
         return None
     return (info.st_dev, info.st_ino)
-
-
-def _connect_snapshot(descriptor: int, path: str):
-    if sys.platform != "win32":
-        uri = f"file:/proc/self/fd/{descriptor}?mode=ro"
-        return sqlite3.connect(uri, uri=True)
-    uri = Path(path).resolve().as_uri() + "?mode=ro"
-    return sqlite3.connect(uri, uri=True)
 
 
 def _thread_lock(path: str) -> threading.Lock:
