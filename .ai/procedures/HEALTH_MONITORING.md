@@ -28,9 +28,29 @@ No unit contains a `Timezone=` directive. The zone is part of the calendar expre
 
 Before the sync backup timer is installed in `/etc/systemd/system`, `sync_backup` is `NOT INSTALLED`. `sync_verify` is `UNKNOWN` (`never-run`) when that timer file is present and no result file exists. It is `NOT INSTALLED` when the timer file is absent and no result file exists. The verifier writes `/var/lib/language-guard-verify/result.json` only after a real run, with status `VERIFIED`, `SKIPPED`, or `FAILED`, a UTC `checked_at` timestamp, and the backup name, size, mtime, and SHA-256. It does not write `UNKNOWN`. The write is atomic, refuses a symlink, and the file mode is `0640`. The verifier's own lock stays mode `0600` in that directory. The collector reads the published file read-only and does not create or write that lock. A published file with a bad status, timestamp, backup name, byte count, mtime, or SHA-256 is `UNKNOWN` (`unreadable`), as is a directory or other non-regular path. A missing file stays `never-run`. `VERIFIED` stays current only while `checked_at` is inside the freshness window and the name, size, mtime, and SHA-256 still match the newest valid backup. The verifier is scheduled at 08:00 Europe/Amsterdam. A check at or after that time stays current until 10:00 Europe/Amsterdam on the next civil day, two wall-clock hours after the next scheduled run. The October fall-back does not shorten that grace to one hour. A future, malformed, or older timestamp is not current. A stopped timer does not remain `VERIFIED`. Reusing the size and mtime does not keep a replaced file current. A recorded `FAILED` stays `FAILED` until a later run records `VERIFIED`. A `SKIPPED` record does not replace `FAILED` and does not become `VERIFIED`. An expired `SKIPPED` record is `UNKNOWN`, not a fresh skip.
 
-Accounts snapshot integrity runs when the snapshot identity changes and is reused while device, inode, size, and mtime are unchanged. The collector opens that snapshot read-only. It does not open, migrate, or delete the live accounts database.
+Accounts snapshot integrity runs when the snapshot identity changes. Only a `VERIFIED` result is reused, while device, inode, size, mtime, and ctime are unchanged. Every other result is checked again on the next scheduled run, with at most 3 short attempts inside one run. The collector reads the opened file once and runs `integrity_check` on those bytes in memory. It does not write beside the snapshot, and it does not open, migrate, or delete the live accounts database.
 
-Sync backup age becomes `FAILED` only after `STUDY_SYNC_RPO_HOURS` is set. Until an RPO is approved, that threshold stays inactive.
+`accounts_integrity FAILED` carries one fixed code. No path or exception text is sent.
+
+| Code | Meaning |
+|---|---|
+| `integrity-failed`, `malformed` | SQLite read the content and it is damaged |
+| `missing`, `unreadable`, `not-a-file`, `symlink`, `live-path`, `too-large` (over 128 MiB) | the file was refused or could not be read |
+| `incomplete`, `locked`, `changed` | the snapshot was empty, held by a writer, or changed during the read, and stayed so for the whole run |
+| `sidecar` | a non-empty `-wal` or `-journal` is beside the snapshot, so the main file alone is not the whole backup |
+| `check-error` | the check itself could not run |
+
+Only the first row says anything about the data. The others mean **not checked**. Do not delete a sidecar or change a backup to clear a code.
+
+Sync backup age becomes `FAILED` only after `STUDY_SYNC_RPO_HOURS` is set. Until an RPO is approved, that threshold stays inactive and an existing backup is shown as `SKIPPED rpo-inactive`, not `VERIFIED`. A stopped sync backup is then not detected by age.
+
+`sync_flag` compares every place that sets `STUDY_SYNC_ENABLED` (`.env`, the collector's own environment, `language-guard.service`, and its drop-ins in `SYSTEMD_UNIT_DIR`) with `HEALTH_SYNC_EXPECTED` (`on` or `off`). That policy is read only from the environment of the root-owned health units, never from `.env`. When it is not set, the flag is expected to be off. A source that does not set the flag is neither on nor off. Codes: `on`, `off`, `on-expected`, `unset`, `conflict`, `unreadable`, `policy-invalid`. `EnvironmentFile=` lines and units outside `SYSTEMD_UNIT_DIR` are not read.
+
+## When a message is sent
+
+One daily report per channel, plus a check message when an alert state changes. A new sync backup appears hours before the 08:00 verifier. While the last pass is inside its window, the file it covered is unchanged, and the newer backup was written after that pass, `sync_verify` is `UNKNOWN awaiting-scheduled-verify`. That state sends nothing and closes nothing. It is never shown as `VERIFIED`. If no pass for the new file is recorded by 10:00 Europe/Amsterdam, the next check sends `stale`. A changed or missing recorded backup, an empty newer file, a missing verify timer, or no earlier pass is `stale` at once.
+
+For `accounts_integrity`, "could not be checked" and "damaged" are separate incidents. The second is announced even if the first already was. Damage stays open until a snapshot verifies. A message that contains a new problem is not titled `recovery`. A repeated report for the same date does not absorb a change that no channel was told about.
 
 ## Witness and the polling gap
 
@@ -62,6 +82,38 @@ The notifier runs as `lg-notify`. It is the only unit that loads the credentials
 The verifier runs as `lg-verify`, group `lg-health`. Its state directory is `/var/lib/language-guard-verify`, mode `0750`. The collector's supplementary group `lg-health` can read the published result and cannot write the directory or the verifier lock. The collector does not need write access to read `result.json`. The account server is not in that group. Accounts snapshots are mode `0600` after Step A. No traverse ACL was added on `/var/backups/language-guard`. The one `SKIPPED` run did not need to read that directory because no sync backup directory or live sync database exists. Do not add a traverse grant unless a later sync-backup design still cannot expose the `0600` accounts files.
 
 Root can still inspect any process. A process that can connect to the socket can submit a structured event, not arbitrary prose. It cannot read the bot token, the Brevo key, or the heartbeat URL. The notifier tree was created at `/opt/language-guard-notify` as root-owned files on 2026-11-09. `setup.sh` did not create it and must not chown it to `guard`.
+
+## Installing a collector change (Owner only)
+
+The collector is **not** part of an app deployment. `deploy_lemmatize_update.sh` does not copy these files in any mode, and `setup.sh` must not be run on production. A change to the collector needs its own step. It does not restart `language-guard.service`, and it needs no change to the notifier tree while `health_handoff.py` and `health_notify.py` are unchanged.
+
+1. Read only, first:
+   ```bash
+   sha256sum /opt/language-guard/health_monitor.py /opt/language-guard/deploy/hetzner/health_report.py
+   stat -c '%U:%G %a %n' /opt/language-guard/health_monitor.py /opt/language-guard/deploy/hetzner/health_report.py
+   systemctl cat language-guard-health-check.service language-guard-health-report.service
+   sudo grep -nE '^(export )?STUDY_SYNC_ENABLED=' /opt/language-guard/.env
+   sudo grep -rn 'STUDY_SYNC_ENABLED\|EnvironmentFile' /etc/systemd/system/language-guard.service /etc/systemd/system/language-guard.service.d
+   sudo -u guard /opt/language-guard/venv/bin/python -c 'import sqlite3,sys; print(sys.version, sqlite3.sqlite_version, hasattr(sqlite3.connect(":memory:"), "deserialize"))'
+   ```
+   The last value must be `True`. Without it the check fails safely with `check-error`.
+2. Copy both current files to a new root-only folder. Install the two reviewed files with the same owner and mode, between two half-hour checks, and compare their SHA-256 with the reviewed commit.
+3. Only if the Owner confirms that sync is meant to be on, add this drop-in for **both** health services, then run `systemctl daemon-reload`:
+   ```ini
+   # /etc/systemd/system/language-guard-health-check.service.d/sync-policy.conf
+   # /etc/systemd/system/language-guard-health-report.service.d/sync-policy.conf
+   [Service]
+   Environment=HEALTH_SYNC_EXPECTED=on
+   ```
+   This tells the monitor what to expect. It does not switch sync.
+4. Wait for the next scheduled check. Do not start the units by hand, and do not edit or delete `health-state.json`, a snapshot, or a sidecar. Then read:
+   ```bash
+   systemctl list-timers 'language-guard-health-*'
+   journalctl -u language-guard-health-check.service --since '-40 min' --no-pager
+   ```
+   A stored `FAILED` from the earlier collector is checked again by that run. Expect one message for the changed states, then none until the 09:00 report. `Result=success` for the unit is not the integrity result. The `accounts_integrity` line is.
+
+Rollback: put back the two saved files and remove the two drop-ins, then `daemon-reload`. The state file needs no change. The earlier collector sends one message for the difference and returns to its previous behaviour.
 
 ## Operator setup, not done here
 
