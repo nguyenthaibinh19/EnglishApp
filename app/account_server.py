@@ -125,6 +125,8 @@ def _public_session_payload(user: dict) -> dict:
         "sync_enabled": bool(user.get("sync_enabled", True)),
         "research_opt_in": bool(user.get("research_opt_in", False)),
         "research_opt_in_updated_at": user.get("research_opt_in_updated_at") or "",
+        "age_confirmed_18_plus": bool(user.get("age_confirmed_18_plus", False)),
+        "age_confirmed_at": user.get("age_confirmed_at") or "",
         "created_at": user.get("created_at") or "",
     }
 
@@ -137,6 +139,20 @@ _AUTH_PUBLIC_PATHS = frozenset(
         "/api/resend-verification",
         "/api/password-reset/request",
         "/api/password-reset/confirm",
+    }
+)
+
+
+_FORBIDDEN_REGISTRATION_PII_FIELDS = frozenset(
+    {
+        "date_of_birth",
+        "dob",
+        "birth_date",
+        "birthdate",
+        "id_document",
+        "identity_document",
+        "passport",
+        "national_id",
     }
 )
 
@@ -388,6 +404,23 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": "research_opt_in must be a boolean."})
             return
 
+        # Data minimization: refuse unsolicited date-of-birth or identity-document fields.
+        if any(str(k).strip().lower() in _FORBIDDEN_REGISTRATION_PII_FIELDS for k in payload):
+            self._send(
+                400,
+                {"error": "Do not submit date of birth or identity documents."},
+            )
+            return
+
+        # Explicit 18+ eligibility declaration (strict boolean True; fails closed).
+        raw_age = payload.get("age_confirmed_18_plus")
+        if raw_age is not True:
+            self._send(
+                400,
+                {"error": "You must confirm that you are at least 18 years old to register."},
+            )
+            return
+
         # Validate email/password format before consuming rate-limit or email budget.
         norm_email = account_store.normalize_email(raw_email)
         account_store.validate_new_password(password)
@@ -416,7 +449,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         tx = account_store.stage_registration(
-            norm_email, password, research_opt_in=raw_opt_in
+            norm_email,
+            password,
+            age_confirmed_18_plus=True,
+            research_opt_in=raw_opt_in,
         )
         if tx["status"] == "pending":
             ok_quota, _q_status, _q_msg = _AUTH_ABUSE_GUARD.try_consume_email_quota(

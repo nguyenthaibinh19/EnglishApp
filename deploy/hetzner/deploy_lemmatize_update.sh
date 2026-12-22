@@ -2000,6 +2000,19 @@ restore_from_backup() {
     fi
   fi
 
+  # An account_store.py without the ID-reservation guard (e.g. PR #50) can reuse erased user_ids and
+  # has no 18+ check. The guard is a trigger inside accounts.db, but nothing in deploy or its health
+  # probes opens that database, so make sure it is there while the outgoing code can still add it.
+  # (Pre-Public-Beta targets are handled by the activation-marker block above.)
+  if [[ "${downgrades_public_beta}" -eq 0 ]] \
+    && grep -Fxq "REPLACED account_store.py" "${manifest}" \
+    && ! grep -q 'trg_users_require_reserved_id' "${bdir}/files/account_store.py"; then
+    run_as_app_user "${APP_DIR}" "import os, account_store as s; hasattr(s, 'IdentityRecoveryError') and os.path.isfile(s.db_path()) and s._open_accounts_db().close(); print('ACCOUNT_CREATION_GUARD_CHECKED')" || {
+      echo "ROLLBACK_FAILED: could not confirm the account-creation guard in accounts.db; no files were changed"
+      return 1
+    }
+  fi
+
   echo "Rolling back from ${bdir} ..."
   local line action rel py_bak_file rm_status
   while IFS= read -r line || [[ -n "${line}" ]]; do

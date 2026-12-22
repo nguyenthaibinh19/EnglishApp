@@ -18,17 +18,22 @@ Free Public Beta identity & security architecture (F1, F3, F4):
 
 from __future__ import annotations
 
+import calendar
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
 import sqlite3
+import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 DB_FILE = "accounts.db"
+IDENTITY_LEDGER_FILE = "accounts.identity-ledger.json"
 SCHEMA_VERSION = 2
 TOKEN_DAYS = 30
 OTP_TTL_SECONDS = 15 * 60
@@ -45,6 +50,14 @@ _SCRYPT_PREFIX = "scrypt$16384$8$1$"
 
 class ConfigurationError(RuntimeError):
     """Raised when required server security configuration (e.g. OTP secret) is missing."""
+
+
+class IdentityRecoveryError(ConfigurationError):
+    """Raised when no trustworthy account-ID boundary exists (missing/stale recovery metadata)."""
+
+
+class ErasureIncompleteError(RuntimeError):
+    """Raised when an erasure did not finish. Repair the named database and run it again."""
 
 
 class CooldownError(ValueError):
@@ -64,6 +77,10 @@ def db_path(folder: Optional[str] = None) -> str:
 
 def _utc_now_str(ts: Optional[float] = None) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(ts if ts is not None else time.time()))
+
+
+def _utc_timestamp(text: str) -> int:
+    return calendar.timegm(time.strptime(text, "%Y-%m-%d %H:%M:%S"))
 
 
 def _ensure_schema(connection: sqlite3.Connection) -> None:
@@ -114,6 +131,8 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
                 ("sync_enabled", "INTEGER NOT NULL DEFAULT 1"),
                 ("research_opt_in", "INTEGER NOT NULL DEFAULT 0"),
                 ("research_opt_in_updated_at", "TEXT NOT NULL DEFAULT ''"),
+                ("age_confirmed_18_plus", "INTEGER NOT NULL DEFAULT 0"),
+                ("age_confirmed_at", "TEXT NOT NULL DEFAULT ''"),
                 ("updated_at", "TEXT NOT NULL DEFAULT ''"),
             )
             for col_name, col_def in additive_columns:
@@ -134,6 +153,7 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
                     password_hash TEXT NOT NULL,
                     salt TEXT NOT NULL,
                     research_opt_in INTEGER NOT NULL DEFAULT 0,
+                    age_confirmed_18_plus INTEGER NOT NULL DEFAULT 0,
                     code_hash TEXT NOT NULL,
                     code_salt TEXT NOT NULL,
                     expires_at INTEGER NOT NULL,
@@ -144,6 +164,14 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
                     created_at TEXT NOT NULL
                 )"""
             )
+            pending_cols = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(pending_registrations)").fetchall()
+            }
+            if "age_confirmed_18_plus" not in pending_cols:
+                connection.execute(
+                    "ALTER TABLE pending_registrations ADD COLUMN age_confirmed_18_plus INTEGER NOT NULL DEFAULT 0"
+                )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_pending_reg_email "
                 "ON pending_registrations(email, consumed_at)"
@@ -178,6 +206,96 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
                 )"""
             )
 
+            # Pseudonymous erasure ledger (integer user_id + UTC timestamp only) so
+            # deleted IDs are never reused and disaster backup restores cannot resurrect erased users.
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS erased_user_ids (
+                    user_id INTEGER PRIMARY KEY,
+                    erased_at TEXT NOT NULL
+                )"""
+            )
+
+            # Unfinished erasures only. Keeps the hashed auth_limits bucket keys (never the
+            # username/email) that a retry needs once the users row is gone.
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS erasure_journal (
+                    user_id INTEGER PRIMARY KEY,
+                    started_at TEXT NOT NULL,
+                    auth_buckets TEXT NOT NULL
+                )"""
+            )
+
+            # Monotonic high-water mark for user_id allocation (never decreases on DELETE).
+            hwm_row = connection.execute(
+                "SELECT value FROM schema_meta WHERE key = 'last_allocated_user_id'"
+            ).fetchone()
+            stored_hwm = (
+                int(hwm_row["value"])
+                if hwm_row is not None and str(hwm_row["value"]).isdigit()
+                else 0
+            )
+            observed_max = max(
+                stored_hwm,
+                int(connection.execute("SELECT COALESCE(MAX(id), 0) FROM users").fetchone()[0] or 0),
+                int(connection.execute("SELECT COALESCE(MAX(user_id), 0) FROM sessions").fetchone()[0] or 0),
+                int(connection.execute("SELECT COALESCE(MAX(user_id), 0) FROM data_requests").fetchone()[0] or 0),
+                int(connection.execute("SELECT COALESCE(MAX(user_id), 0) FROM password_reset_codes").fetchone()[0] or 0),
+                int(connection.execute("SELECT COALESCE(MAX(user_id), 0) FROM erased_user_ids").fetchone()[0] or 0),
+            )
+            connection.execute(
+                "INSERT INTO schema_meta(key, value) VALUES ('last_allocated_user_id', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(observed_max),),
+            )
+
+            # Preserve monotonic high-water mark even across raw manual SQL INSERT/DELETE on users.
+            connection.execute(
+                """CREATE TRIGGER IF NOT EXISTS trg_users_preserve_hwm_after_delete
+                   AFTER DELETE ON users
+                   BEGIN
+                       INSERT INTO schema_meta(key, value)
+                       VALUES ('last_allocated_user_id', CAST(OLD.id AS TEXT))
+                       ON CONFLICT(key) DO UPDATE SET value = CAST(
+                           CASE
+                               WHEN CAST(schema_meta.value AS INTEGER) >= OLD.id
+                               THEN CAST(schema_meta.value AS INTEGER)
+                               ELSE OLD.id
+                           END AS TEXT
+                       );
+                   END"""
+            )
+            connection.execute(
+                """CREATE TRIGGER IF NOT EXISTS trg_users_preserve_hwm_after_insert
+                   AFTER INSERT ON users
+                   BEGIN
+                       INSERT INTO schema_meta(key, value)
+                       VALUES ('last_allocated_user_id', CAST(NEW.id AS TEXT))
+                       ON CONFLICT(key) DO UPDATE SET value = CAST(
+                           CASE
+                               WHEN CAST(schema_meta.value AS INTEGER) >= NEW.id
+                               THEN CAST(schema_meta.value AS INTEGER)
+                               ELSE NEW.id
+                           END AS TEXT
+                       );
+                   END"""
+            )
+
+            # Only an allocator that reserves the ID in the same transaction may insert a user.
+            # The trigger lives in accounts.db, so it still binds after a rollback to code
+            # (e.g. PR #50) that lets SQLite pick MAX(id) + 1 and has no 18+ check.
+            connection.execute(
+                """CREATE TRIGGER IF NOT EXISTS trg_users_require_reserved_id
+                   AFTER INSERT ON users
+                   BEGIN
+                       SELECT RAISE(ABORT, 'account creation requires a reserved user_id')
+                       WHERE NOT EXISTS (
+                           SELECT 1 FROM schema_meta
+                           WHERE key = 'reserved_user_id' AND value = CAST(NEW.id AS TEXT)
+                       );
+                       DELETE FROM schema_meta WHERE key = 'reserved_user_id';
+                   END"""
+            )
+
             connection.execute(
                 "INSERT INTO schema_meta(key, value) VALUES ('schema_version', ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -192,15 +310,226 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
             raise
 
 
-def connect(folder: Optional[str] = None) -> sqlite3.Connection:
+def _open_accounts_db(folder: Optional[str] = None) -> sqlite3.Connection:
     path = db_path(folder)
     parent = os.path.dirname(path)
     if parent:
         os.makedirs(parent, exist_ok=True)
     connection = sqlite3.connect(path, timeout=5.0)
     connection.row_factory = sqlite3.Row
-    _ensure_schema(connection)
+    try:
+        _ensure_schema(connection)
+        _link_identity_ledger(connection, folder)
+    except Exception:
+        connection.close()
+        raise
     return connection
+
+
+def connect(folder: Optional[str] = None) -> sqlite3.Connection:
+    """Open accounts.db, refusing a restored snapshot that brings back an erased account."""
+    connection = _open_accounts_db(folder)
+    try:
+        resurrected = _resurrected_user_ids(connection, folder)
+        if resurrected:
+            raise IdentityRecoveryError(
+                f"accounts.db contains erased user_id(s) {resurrected}. Keep the service stopped "
+                "and finish erase_account_records() or reconcile_after_restore()."
+            )
+    except Exception:
+        connection.close()
+        raise
+    return connection
+
+
+# --- Identity ledger: allocation high-water mark + erased IDs, kept outside accounts.db ---
+#
+# accounts.db cannot prove which IDs were allocated after the snapshot it was restored from.
+# The ledger is a small file beside it that is written before the matching accounts.db commit,
+# so it may run ahead of the database (an ID is skipped) but never behind it. Every write
+# happens while the caller holds BEGIN IMMEDIATE on accounts.db, which serializes writers.
+
+
+def identity_ledger_path(folder: Optional[str] = None) -> str:
+    return os.path.join(os.path.dirname(db_path(folder)), IDENTITY_LEDGER_FILE)
+
+
+def _retry_windows_sharing(action):
+    """Windows briefly denies open/replace while another thread has the file open."""
+    for _ in range(50 if os.name == "nt" else 0):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(0.01)
+    return action()
+
+
+def _read_identity_ledger(folder: Optional[str]) -> Dict[str, Any]:
+    path = identity_ledger_path(folder)
+
+    def _load() -> Any:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+
+    try:
+        ledger = _retry_windows_sharing(_load)
+        valid = (
+            isinstance(ledger["ledger_id"], str)
+            and bool(ledger["ledger_id"])
+            and type(ledger["high_water_mark"]) is int
+            and ledger["high_water_mark"] >= 0
+            and all(
+                1 <= int(uid) <= ledger["high_water_mark"] and _utc_timestamp(entry["started_at"]) > 0
+                for uid, entry in ledger["erased"].items()
+            )
+        )
+    except FileNotFoundError as error:
+        raise IdentityRecoveryError(f"Identity ledger is missing: {path}") from error
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise IdentityRecoveryError(f"Identity ledger is unreadable: {path}") from error
+    if not valid:
+        raise IdentityRecoveryError(f"Identity ledger is invalid: {path}")
+    return ledger
+
+
+def _write_identity_ledger(folder: Optional[str], ledger: Dict[str, Any]) -> None:
+    """Durably replace the ledger. Caller holds BEGIN IMMEDIATE on accounts.db."""
+    path = identity_ledger_path(folder)
+    tmp = f"{path}.{secrets.token_hex(8)}.tmp"
+    try:
+        descriptor = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(ledger, handle, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        _retry_windows_sharing(lambda: os.replace(tmp, path))
+        if os.name == "posix":
+            directory = os.open(os.path.dirname(path), os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+    except OSError as error:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise IdentityRecoveryError(f"Identity ledger could not be written: {path}") from error
+
+
+def _get_meta(connection: sqlite3.Connection, key: str) -> Optional[str]:
+    row = connection.execute("SELECT value FROM schema_meta WHERE key = ?", (key,)).fetchone()
+    return None if row is None else str(row["value"])
+
+
+def _set_meta(connection: sqlite3.Connection, key: str, value: str) -> None:
+    connection.execute(
+        "INSERT INTO schema_meta(key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+
+
+def _db_high_water_mark(connection: sqlite3.Connection) -> int:
+    """Highest user_id accounts.db itself has evidence of."""
+    stored = _get_meta(connection, "last_allocated_user_id") or ""
+    evidence = [int(stored) if stored.isdigit() else 0]
+    for table, column in (
+        ("users", "id"),
+        ("sessions", "user_id"),
+        ("data_requests", "user_id"),
+        ("password_reset_codes", "user_id"),
+        ("erased_user_ids", "user_id"),
+    ):
+        evidence.append(
+            int(connection.execute(f"SELECT COALESCE(MAX({column}), 0) FROM {table}").fetchone()[0])
+        )
+    return max(evidence)
+
+
+def _link_identity_ledger(connection: sqlite3.Connection, folder: Optional[str]) -> None:
+    """Create the ledger on the first upgrade, or adopt it for a database that predates it.
+
+    A database that was already linked never gets a replacement ledger: its loss must block
+    account creation. Failure here does not block sign-in, it leaves creation blocked.
+    """
+    if _get_meta(connection, "identity_ledger_id") is not None:
+        return
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        if _get_meta(connection, "identity_ledger_id") is None:
+            observed = _db_high_water_mark(connection)
+            if os.path.lexists(identity_ledger_path(folder)):
+                ledger = _read_identity_ledger(folder)
+                if ledger["high_water_mark"] < observed:
+                    raise IdentityRecoveryError("Identity ledger is older than accounts.db.")
+            else:
+                for name, path in _default_companion_paths(folder).items():
+                    if os.path.isfile(path):
+                        observed = max(observed, _companion_max_user_id(name, path))
+                ledger = {
+                    "ledger_id": secrets.token_hex(16),
+                    "high_water_mark": observed,
+                    "erased": {
+                        str(row["user_id"]): {"started_at": str(row["erased_at"]), "completed_at": None}
+                        for row in connection.execute("SELECT user_id, erased_at FROM erased_user_ids")
+                    },
+                }
+                _write_identity_ledger(folder, ledger)
+            _set_meta(connection, "identity_ledger_id", ledger["ledger_id"])
+        connection.commit()
+    except (IdentityRecoveryError, sqlite3.Error) as error:
+        connection.rollback()
+        sys.stderr.write(f"[accounts] account creation blocked: {error}\n")
+
+
+def _trusted_identity_ledger(
+    connection: sqlite3.Connection, folder: Optional[str]
+) -> Dict[str, Any]:
+    """Return the ledger, or fail closed when it cannot prove which IDs were allocated."""
+    ledger = _read_identity_ledger(folder)
+    if _get_meta(connection, "identity_ledger_id") != ledger["ledger_id"]:
+        raise IdentityRecoveryError("Identity ledger does not belong to this accounts.db.")
+    if ledger["high_water_mark"] < _db_high_water_mark(connection):
+        raise IdentityRecoveryError("Identity ledger is older than accounts.db.")
+    for row in connection.execute("SELECT user_id FROM erased_user_ids"):
+        if str(row["user_id"]) not in ledger["erased"]:
+            raise IdentityRecoveryError("Identity ledger is missing an erased user_id.")
+    return ledger
+
+
+def _require_companion_agreement(
+    ledger: Dict[str, Any], folder: Optional[str], supplied: Optional[Dict[str, str]] = None
+) -> None:
+    """Fail closed when surviving companion data belongs to an ID the ledger never allocated.
+
+    An old accounts.db restored together with its equally old ledger looks consistent; only the
+    companion databases can contradict it. Runs for account creation, erasure and recovery, never
+    for sign-in or study requests. The ledger is not advanced: that would hide the conflict.
+    """
+    for name, path in {**_default_companion_paths(folder), **(supplied or {})}.items():
+        if not os.path.isfile(path):
+            continue
+        try:
+            highest = _companion_max_user_id(name, path)
+        except sqlite3.Error as error:
+            raise IdentityRecoveryError(f"{name} database could not be read: {error}") from error
+        if highest > ledger["high_water_mark"]:
+            raise IdentityRecoveryError(f"Identity ledger is older than the {name} database.")
+
+
+def _resurrected_user_ids(connection: sqlite3.Connection, folder: Optional[str]) -> list[int]:
+    try:
+        ledger = _read_identity_ledger(folder)
+    except IdentityRecoveryError:
+        return []  # Creation is blocked separately; existing accounts keep signing in.
+    if _get_meta(connection, "identity_ledger_id") != ledger["ledger_id"]:
+        return []
+    return [
+        uid
+        for uid in sorted(int(key) for key in ledger["erased"])
+        if connection.execute("SELECT 1 FROM users WHERE id = ?", (uid,)).fetchone()
+    ]
 
 
 def _hash_password_legacy(password: str, salt: str) -> str:
@@ -278,6 +607,15 @@ def validate_new_password(password: str) -> None:
         raise ValueError("Password cannot be blank spaces only.")
 
 
+def validate_age_confirmation(age_confirmed_18_plus: Any) -> None:
+    """Fail closed unless caller provides explicit boolean True for 18+ eligibility.
+
+    Does not collect date of birth or identity documents.
+    """
+    if age_confirmed_18_plus is not True:
+        raise ValueError("You must confirm that you are at least 18 years old to register.")
+
+
 def _require_otp_secret() -> bytes:
     secret = (os.getenv("OTP_HMAC_SECRET") or "").strip()
     if len(secret) < 32:
@@ -313,8 +651,27 @@ def _user_dict(row: sqlite3.Row) -> Dict[str, Any]:
         "sync_enabled": bool(row["sync_enabled"]),
         "research_opt_in": bool(row["research_opt_in"]),
         "research_opt_in_updated_at": str(row["research_opt_in_updated_at"] or ""),
+        "age_confirmed_18_plus": bool(row["age_confirmed_18_plus"]),
+        "age_confirmed_at": str(row["age_confirmed_at"] or ""),
         "created_at": str(row["created_at"] or ""),
     }
+
+
+def _allocate_next_user_id(connection: sqlite3.Connection, folder: Optional[str]) -> int:
+    """Allocate a strictly monotonic, non-reusable user_id inside an active BEGIN IMMEDIATE.
+
+    Prevents SQLite INTEGER PRIMARY KEY from ever reusing a deleted highest user_id
+    and exposing residual data in companion databases (study_sync.db, ai_quota.db, etc.).
+    The ledger advances first: if this transaction then fails, the ID is skipped, not reused.
+    """
+    ledger = _trusted_identity_ledger(connection, folder)
+    _require_companion_agreement(ledger, folder)
+    next_id = int(ledger["high_water_mark"]) + 1
+    ledger["high_water_mark"] = next_id
+    _write_identity_ledger(folder, ledger)
+    _set_meta(connection, "last_allocated_user_id", str(next_id))
+    _set_meta(connection, "reserved_user_id", str(next_id))
+    return next_id
 
 
 def add_user(username: str, password: str, folder: Optional[str] = None) -> None:
@@ -334,13 +691,14 @@ def add_user(username: str, password: str, folder: Optional[str] = None) -> None
         if conflict is not None:
             connection.rollback()
             raise ValueError(f"Tài khoản “{name}” đã có.")
+        next_uid = _allocate_next_user_id(connection, folder)
         connection.execute(
             """INSERT INTO users (
-                username, password_hash, salt, active, created_at,
+                id, username, password_hash, salt, active, created_at,
                 email, email_verified, plan_tier, ai_enabled, sync_enabled,
                 research_opt_in, research_opt_in_updated_at, updated_at
-            ) VALUES (?, ?, ?, 1, ?, '', 0, 'beta_pilot', 1, 1, 0, '', ?)""",
-            (name, _hash_password_legacy(password, salt), salt, now_str, now_str),
+            ) VALUES (?, ?, ?, ?, 1, ?, '', 0, 'beta_pilot', 1, 1, 0, '', ?)""",
+            (next_uid, name, _hash_password_legacy(password, salt), salt, now_str, now_str),
         )
         connection.commit()
     except sqlite3.IntegrityError as error:
@@ -457,6 +815,7 @@ def _stage_registration_tx(
     email: str,
     password: str,
     *,
+    age_confirmed_18_plus: bool = False,
     research_opt_in: bool = False,
     staged: bool = False,
     folder: Optional[str] = None,
@@ -464,6 +823,7 @@ def _stage_registration_tx(
 ) -> Dict[str, Any]:
     norm_email = normalize_email(email)
     validate_new_password(password)
+    validate_age_confirmation(age_confirmed_18_plus)
     secret = _require_otp_secret()
     ts = int(time.time() if now is None else now)
     now_str = _utc_now_str(ts)
@@ -509,9 +869,9 @@ def _stage_registration_tx(
         connection.execute(
             """INSERT INTO pending_registrations (
                 tx_id, email, password_hash, salt, research_opt_in,
-                code_hash, code_salt, expires_at, attempts, max_attempts,
-                resend_available_at, consumed_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)""",
+                age_confirmed_18_plus, code_hash, code_salt, expires_at,
+                attempts, max_attempts, resend_available_at, consumed_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 0, ?, ?, ?, ?)""",
             (
                 tx_id,
                 norm_email,
@@ -550,12 +910,14 @@ def start_registration(
     email: str,
     password: str,
     *,
+    age_confirmed_18_plus: bool = False,
     research_opt_in: bool = False,
     folder: Optional[str] = None,
     now: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Start an email-verified registration transaction (anti-pre-hijacking).
 
+    Requires explicit ``age_confirmed_18_plus=True`` (fails closed otherwise).
     Does NOT create an account row in ``users`` and does NOT overwrite other
     pending transactions for the same email. If the email collides with an
     existing account email or legacy username, returns ``status='exists'`` with
@@ -564,6 +926,7 @@ def start_registration(
     return _stage_registration_tx(
         email,
         password,
+        age_confirmed_18_plus=age_confirmed_18_plus,
         research_opt_in=research_opt_in,
         staged=False,
         folder=folder,
@@ -575,6 +938,7 @@ def stage_registration(
     email: str,
     password: str,
     *,
+    age_confirmed_18_plus: bool = False,
     research_opt_in: bool = False,
     folder: Optional[str] = None,
     now: Optional[float] = None,
@@ -583,6 +947,7 @@ def stage_registration(
     return _stage_registration_tx(
         email,
         password,
+        age_confirmed_18_plus=age_confirmed_18_plus,
         research_opt_in=research_opt_in,
         staged=True,
         folder=folder,
@@ -831,15 +1196,22 @@ def verify_registration(
             connection.commit()
             raise ValueError("Verification could not be completed. Please sign in instead.")
 
+        if int(row["age_confirmed_18_plus"]) != 1:
+            connection.rollback()
+            raise ValueError("You must confirm that you are at least 18 years old to register.")
+
         opt_in = 1 if int(row["research_opt_in"]) else 0
         opt_in_at = now_str if opt_in else ""
-        cursor = connection.execute(
+        user_id = _allocate_next_user_id(connection, folder)
+        connection.execute(
             """INSERT INTO users (
-                username, password_hash, salt, active, created_at,
+                id, username, password_hash, salt, active, created_at,
                 email, email_verified, plan_tier, ai_enabled, sync_enabled,
-                research_opt_in, research_opt_in_updated_at, updated_at
-            ) VALUES (?, ?, ?, 1, ?, ?, 1, 'beta_pilot', 1, 1, ?, ?, ?)""",
+                research_opt_in, research_opt_in_updated_at,
+                age_confirmed_18_plus, age_confirmed_at, updated_at
+            ) VALUES (?, ?, ?, ?, 1, ?, ?, 1, 'beta_pilot', 1, 1, ?, ?, 1, ?, ?)""",
             (
+                user_id,
                 norm_email,
                 str(row["password_hash"]),
                 str(row["salt"]),
@@ -848,9 +1220,9 @@ def verify_registration(
                 opt_in,
                 opt_in_at,
                 now_str,
+                now_str,
             ),
         )
-        user_id = int(cursor.lastrowid)
 
         # Consume this transaction AND invalidate all other competing pending txs for this email.
         connection.execute(
@@ -1342,5 +1714,506 @@ def create_data_request(
             "status": "received",
             "created_at": now_str,
         }
+    finally:
+        connection.close()
+
+
+# Tables holding user_id-scoped rows in each companion database. The first table is always
+# created with the database, so its absence means the path points at the wrong file.
+_COMPANION_TABLES: Dict[str, Tuple[str, ...]] = {
+    "study_sync": (
+        "vocabulary_entities",
+        "vocabulary_changes",
+        "learning_attempts",
+        "user_progress",
+        "progress_changes",
+    ),
+    "ai_quota": ("ai_window_hits", "ai_daily_user_usage"),
+    "lemmatize_quota": ("window_hits", "daily_user_usage"),
+    "auth_limits": ("auth_hits",),
+}
+_SYNC_PREFS_PREFIX = "user_preferences_v1:"
+# Longest rate-limit window account_server.py uses (data_req_uid). Older hits limit nothing.
+AUTH_HIT_MAX_WINDOW_SECONDS = 24 * 60 * 60
+
+
+def _default_companion_paths(folder: Optional[str]) -> Dict[str, str]:
+    """Where the server keeps each companion database (same env overrides as their modules)."""
+    root = os.path.dirname(db_path(folder))
+
+    def _dir(*env_names: str) -> str:
+        if folder is None:
+            for env_name in env_names:
+                value = (os.getenv(env_name) or "").strip()
+                if value:
+                    return value
+        return root
+
+    return {
+        "study_sync": os.path.join(_dir("STUDY_SYNC_DIR"), "study_sync.db"),
+        "ai_quota": os.path.join(_dir("AI_QUOTA_DIR", "LEMMATIZE_QUOTA_DIR"), "ai_quota.db"),
+        "lemmatize_quota": os.path.join(_dir("LEMMATIZE_QUOTA_DIR"), "lemmatize_quota.db"),
+        "auth_limits": os.path.join(_dir("AUTH_LIMITS_DIR", "AI_QUOTA_DIR"), "auth_limits.db"),
+    }
+
+
+def _open_companion(path: str) -> sqlite3.Connection:
+    """Open an existing companion database read-write without ever creating one."""
+    connection = sqlite3.connect(
+        Path(os.path.abspath(path)).as_uri() + "?mode=rw", timeout=5.0, uri=True
+    )
+    connection.execute("PRAGMA busy_timeout=5000")
+    return connection
+
+
+def _table_names(connection: sqlite3.Connection) -> set:
+    return {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+
+def _companion_row_filters(
+    name: str, tables: set, user_id: int, buckets: Tuple[str, ...]
+) -> list[Tuple[str, tuple]]:
+    """Every ``FROM ... WHERE ...`` that selects this user's rows in one companion database."""
+    if name == "auth_limits":
+        return [("auth_hits WHERE bucket = ?", (bucket,)) for bucket in buckets]
+    filters = [
+        (f"{table} WHERE user_id = ?", (user_id,))
+        for table in _COMPANION_TABLES[name]
+        if table in tables
+    ]
+    if name == "study_sync" and "sync_meta" in tables:
+        filters.append(("sync_meta WHERE key = ?", (f"{_SYNC_PREFS_PREFIX}{user_id}",)))
+    return filters
+
+
+def _check_companion(name: str, path: str) -> None:
+    """Fail before anything is deleted when a companion database is missing, wrong or corrupt."""
+    if not os.path.isfile(path):
+        raise ErasureIncompleteError(f"{name} database not found: {path}")
+    try:
+        connection = _open_companion(path)
+        try:
+            if _COMPANION_TABLES[name][0] not in _table_names(connection):
+                raise ErasureIncompleteError(f"{path} is not a {name} database.")
+            result = connection.execute("PRAGMA quick_check").fetchone()[0]
+        finally:
+            connection.close()
+    except sqlite3.Error as error:
+        raise ErasureIncompleteError(f"{name} database check failed: {error}") from error
+    if result != "ok":
+        raise ErasureIncompleteError(f"{name} database is corrupt: {result}")
+
+
+def _companion_max_user_id(name: str, path: str) -> int:
+    """Highest user_id with surviving rows. auth_limits stores only hashes, so it has none."""
+    if name == "auth_limits":
+        return 0
+    highest = 0
+    connection = _open_companion(path)
+    try:
+        tables = _table_names(connection)
+        for table in _COMPANION_TABLES[name]:
+            if table in tables:
+                row = connection.execute(f"SELECT COALESCE(MAX(user_id), 0) FROM {table}").fetchone()
+                highest = max(highest, int(row[0]))
+        if name == "study_sync" and "sync_meta" in tables:
+            for (key,) in connection.execute(
+                "SELECT key FROM sync_meta WHERE key LIKE ?", (_SYNC_PREFS_PREFIX + "%",)
+            ):
+                suffix = str(key)[len(_SYNC_PREFS_PREFIX):]
+                highest = max(highest, int(suffix) if suffix.isdigit() else 0)
+    finally:
+        connection.close()
+    return highest
+
+
+def _auth_bucket(namespace: str, value: str) -> str:
+    digest = hashlib.sha256(f"{namespace}|{value}".encode("utf-8")).hexdigest()
+    return f"{namespace}:{digest[:32]}"
+
+
+def _auth_buckets_for(user_id: int, identifiers: list[str]) -> set:
+    buckets = {_auth_bucket(ns, str(user_id)) for ns in ("change_pw_uid", "data_req_uid")}
+    for identifier in identifiers:
+        for ns in (
+            "login_id",
+            "login_fail_id",
+            "register_email",
+            "verify_email",
+            "resend_email",
+            "reset_req_email",
+            "reset_confirm_email",
+        ):
+            buckets.add(_auth_bucket(ns, identifier))
+    return buckets
+
+
+def _purge_companion(name: str, path: str, user_id: int, buckets: Tuple[str, ...]) -> int:
+    """Delete this user's rows from one companion database in a single transaction."""
+    connection = _open_companion(path)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        deleted = 0
+        for clause, params in _companion_row_filters(name, _table_names(connection), user_id, buckets):
+            deleted += int(connection.execute(f"DELETE FROM {clause}", params).rowcount or 0)
+        connection.commit()
+        return deleted
+    finally:
+        connection.close()  # Rolls back when the transaction did not commit.
+
+
+def _count_companion_rows(name: str, path: str, user_id: int, buckets: Tuple[str, ...]) -> int:
+    connection = _open_companion(path)
+    try:
+        return sum(
+            int(connection.execute(f"SELECT COUNT(*) FROM {clause}", params).fetchone()[0])
+            for clause, params in _companion_row_filters(
+                name, _table_names(connection), user_id, buckets
+            )
+        )
+    finally:
+        connection.close()
+
+
+def _settle_auth_limits(
+    path: str, user_id: int, *, identifiers_known: bool, erased_ts: int, now_ts: float
+) -> Optional[float]:
+    """Prove auth_limits.db holds nothing of an erased user. Return None, or when to try again.
+
+    Its rows carry only hashes of the username/email, which are not kept after an erasure. So each
+    finished cleanup leaves a receipt (user_id only) in the database it cleaned. A restored older
+    file lacks the receipt. Its rows from before the erasure might then be the erased user's; they
+    are not guessed at or bulk-deleted. Hits past the longest rate-limit window are removed because
+    they no longer limit anything, and the cleanup waits until every such row has expired.
+    """
+    receipt = f"erased_user:{user_id}"
+    connection = _open_companion(path)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        proven = identifiers_known or connection.execute(
+            "SELECT 1 FROM meta WHERE key = ?", (receipt,)
+        ).fetchone()
+        latest = None
+        if not proven:
+            connection.execute(
+                "DELETE FROM auth_hits WHERE ts <= ?", (now_ts - AUTH_HIT_MAX_WINDOW_SECONDS,)
+            )
+            # erased_ts has whole-second resolution, so include the rest of that second.
+            latest = connection.execute(
+                "SELECT MAX(ts) FROM auth_hits WHERE ts < ?", (erased_ts + 1,)
+            ).fetchone()[0]
+        if latest is None:
+            connection.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                (receipt, _utc_now_str(erased_ts)),
+            )
+        connection.commit()
+        return None if latest is None else float(latest) + AUTH_HIT_MAX_WINDOW_SECONDS
+    finally:
+        connection.close()
+
+
+def _resolve_companions(
+    folder: Optional[str], paths: Dict[str, Optional[str]], absent_databases: Tuple[str, ...]
+) -> Tuple[Dict[str, str], list[str]]:
+    """Return ``(supplied paths, names neither supplied nor confirmed absent)``."""
+    supplied = {name: str(path) for name, path in paths.items() if path}
+    for name in absent_databases:
+        if name not in _COMPANION_TABLES or name in supplied:
+            raise ValueError(f"Invalid absent database: {name}")
+        default_path = _default_companion_paths(folder)[name]
+        if os.path.lexists(default_path):
+            raise ErasureIncompleteError(f"{name} database exists: {default_path}")
+    unaccounted = [
+        name for name in _COMPANION_TABLES if name not in supplied and name not in absent_databases
+    ]
+    return supplied, unaccounted
+
+
+def erase_account_records(
+    user_id: int,
+    *,
+    folder: Optional[str] = None,
+    sync_db_path: Optional[str] = None,
+    ai_quota_db_path: Optional[str] = None,
+    lemmatize_quota_db_path: Optional[str] = None,
+    auth_limits_db_path: Optional[str] = None,
+    absent_databases: Tuple[str, ...] = (),
+    expected_identifier: Optional[str] = None,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Offline maintenance: erase all records for ``user_id``. Safe to run again after a failure.
+
+    Stop ``language-guard.service`` first. The databases are separate files, so this is NOT
+    atomic across them. Instead it is ordered so that every interruption can be retried:
+
+    1. Check every supplied database and the identity ledger. A missing, wrong or corrupt
+       database, or a ledger that is missing, corrupt, foreign or stale, stops here, before
+       anything is deleted.
+    2. In one accounts.db transaction, delete the account and its sessions, codes and requests,
+       and journal the hashed auth_limits bucket keys a retry will need.
+    3. Purge each companion database, then re-read all of them to confirm no row is left.
+    4. Record completion in the identity ledger and drop the journal row.
+
+    A failure raises and leaves the journal row. ``complete`` is True only when all four companion
+    databases were supplied (or named in ``absent_databases`` and really absent) and proven clean;
+    otherwise ``pending`` lists what is missing, and ``auth_limits_retry_after`` (UTC) says when a
+    restored auth_limits.db can be proven clean. The ID is never reused. ``expected_identifier`` (username or email) guards against a mistyped ``user_id``.
+    """
+    uid = int(user_id)
+    if uid < 1:
+        raise ValueError("Invalid user_id.")
+    now_ts = time.time() if now is None else float(now)
+    now_str = _utc_now_str(now_ts)
+    companions, pending = _resolve_companions(
+        folder,
+        {
+            "study_sync": sync_db_path,
+            "ai_quota": ai_quota_db_path,
+            "lemmatize_quota": lemmatize_quota_db_path,
+            "auth_limits": auth_limits_db_path,
+        },
+        tuple(absent_databases),
+    )
+    for name, path in companions.items():
+        _check_companion(name, path)
+
+    counts: Dict[str, int] = {}
+    connection = _open_accounts_db(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT id, username, email FROM users WHERE id = ?", (uid,)
+        ).fetchone()
+        identifiers: list[str] = []
+        if row is not None:
+            for val in (row["username"], row["email"]):
+                clean = str(val or "").strip().lower()
+                if clean and clean not in identifiers:
+                    identifiers.append(clean)
+        journal = connection.execute(
+            "SELECT started_at, auth_buckets FROM erasure_journal WHERE user_id = ?", (uid,)
+        ).fetchone()
+        journaled = set(json.loads(journal["auth_buckets"])) if journal is not None else set()
+        already_erased = connection.execute(
+            "SELECT erased_at FROM erased_user_ids WHERE user_id = ?", (uid,)
+        ).fetchone()
+        if expected_identifier is not None:
+            expected = expected_identifier.strip().lower()
+            if row is not None or journal is not None:
+                matches = expected in identifiers or _auth_bucket("login_id", expected) in journaled
+            else:
+                matches = already_erased is not None
+            if not matches:
+                raise ValueError(f"user_id {uid} does not belong to the expected account.")
+        # Before any deletion: an erasure the ledger cannot record could never be completed.
+        ledger = _trusted_identity_ledger(connection, folder)
+        _require_companion_agreement(ledger, folder, companions)
+        if uid > ledger["high_water_mark"]:
+            raise ValueError(f"user_id {uid} was never allocated.")
+
+        identifiers_known = bool(identifiers) or any(
+            bucket.startswith("login_id:") for bucket in journaled
+        )
+        buckets = tuple(sorted(journaled | _auth_buckets_for(uid, identifiers)))
+        connection.execute(
+            "INSERT INTO erasure_journal(user_id, started_at, auth_buckets) VALUES (?, ?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET auth_buckets = excluded.auth_buckets",
+            (uid, now_str, json.dumps(buckets)),
+        )
+        _set_meta(
+            connection, "last_allocated_user_id", str(max(uid, _db_high_water_mark(connection)))
+        )
+        connection.execute(
+            "INSERT OR IGNORE INTO erased_user_ids(user_id, erased_at) VALUES (?, ?)",
+            (uid, now_str),
+        )
+
+        counts["sessions"] = int(
+            connection.execute("DELETE FROM sessions WHERE user_id = ?", (uid,)).rowcount or 0
+        )
+        reset_del = int(
+            connection.execute("DELETE FROM password_reset_codes WHERE user_id = ?", (uid,)).rowcount or 0
+        )
+        pending_del = 0
+        for ident in identifiers:
+            reset_del += int(
+                connection.execute("DELETE FROM password_reset_codes WHERE email = ?", (ident,)).rowcount or 0
+            )
+            pending_del += int(
+                connection.execute("DELETE FROM pending_registrations WHERE email = ?", (ident,)).rowcount or 0
+            )
+        counts["password_reset_codes"] = reset_del
+        counts["pending_registrations"] = pending_del
+        counts["data_requests"] = int(
+            connection.execute("DELETE FROM data_requests WHERE user_id = ?", (uid,)).rowcount or 0
+        )
+        counts["users"] = int(
+            connection.execute("DELETE FROM users WHERE id = ?", (uid,)).rowcount or 0
+        )
+        entry = ledger["erased"].setdefault(str(uid), {"started_at": now_str})
+        entry["completed_at"] = None
+        _write_identity_ledger(folder, ledger)
+        connection.commit()
+
+        for name in _COMPANION_TABLES:
+            counts[f"{name}_rows"] = 0
+        for name, path in companions.items():
+            try:
+                counts[f"{name}_rows"] = _purge_companion(name, path, uid, buckets)
+            except sqlite3.Error as error:
+                raise ErasureIncompleteError(
+                    f"Erasure of user_id {uid} is incomplete: {name} cleanup failed ({error}). "
+                    "Repair it and run the erasure again."
+                ) from error
+
+        connection.execute("BEGIN IMMEDIATE")
+        leftovers = [
+            table
+            for table, column in (
+                ("users", "id"),
+                ("sessions", "user_id"),
+                ("password_reset_codes", "user_id"),
+                ("data_requests", "user_id"),
+            )
+            if connection.execute(f"SELECT 1 FROM {table} WHERE {column} = ?", (uid,)).fetchone()
+        ]
+        for name, path in companions.items():
+            try:
+                if _count_companion_rows(name, path, uid, buckets):
+                    leftovers.append(name)
+            except sqlite3.Error as error:
+                raise ErasureIncompleteError(
+                    f"Erasure of user_id {uid} is incomplete: {name} could not be verified ({error})."
+                ) from error
+        if leftovers:
+            raise ErasureIncompleteError(
+                f"Erasure of user_id {uid} is incomplete: rows remain in {', '.join(leftovers)}. "
+                "Make sure the service is stopped and run the erasure again."
+            )
+        retry_after = None
+        if "auth_limits" in companions:
+            try:
+                retry_after = _settle_auth_limits(
+                    companions["auth_limits"],
+                    uid,
+                    identifiers_known=identifiers_known,
+                    erased_ts=_utc_timestamp(entry["started_at"]),
+                    now_ts=now_ts,
+                )
+            except sqlite3.Error as error:
+                raise ErasureIncompleteError(
+                    f"Erasure of user_id {uid} is incomplete: auth_limits could not be verified ({error})."
+                ) from error
+            if retry_after is not None:
+                pending.append("auth_limits")
+        if not pending:
+            ledger = _trusted_identity_ledger(connection, folder)
+            ledger["erased"][str(uid)]["completed_at"] = now_str
+            _write_identity_ledger(folder, ledger)
+            connection.execute("DELETE FROM erasure_journal WHERE user_id = ?", (uid,))
+        connection.commit()
+    finally:
+        connection.close()  # Rolls back when the open transaction did not commit.
+
+    return {
+        "user_id": uid,
+        "erased_at": str(already_erased["erased_at"]) if already_erased is not None else now_str,
+        **counts,
+        "complete": not pending,
+        "pending": pending,
+        "auth_limits_retry_after": None if retry_after is None else _utc_now_str(retry_after + 1),
+    }
+
+
+def reconcile_after_restore(
+    *,
+    folder: Optional[str] = None,
+    sync_db_path: Optional[str] = None,
+    ai_quota_db_path: Optional[str] = None,
+    lemmatize_quota_db_path: Optional[str] = None,
+    auth_limits_db_path: Optional[str] = None,
+    absent_databases: Tuple[str, ...] = (),
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Offline maintenance: make a restored snapshot safe before the service starts again.
+
+    Raises the restored high-water mark to the ledger's and erases every recorded erased ID again.
+    Fails closed when the ledger is missing, unreadable, foreign, or older than anything the
+    restored or surviving databases show. A stale ledger that nothing contradicts cannot be
+    detected, so never restore an old ledger copy together with an old accounts.db.
+
+    Returns only when every recorded erasure is complete; otherwise raises ErasureIncompleteError.
+    """
+    paths = {
+        "study_sync": sync_db_path,
+        "ai_quota": ai_quota_db_path,
+        "lemmatize_quota": lemmatize_quota_db_path,
+        "auth_limits": auth_limits_db_path,
+    }
+    companions, unaccounted = _resolve_companions(folder, paths, tuple(absent_databases))
+    if unaccounted:
+        raise ValueError(f"Supply or confirm absent: {', '.join(unaccounted)}")
+    for name, path in companions.items():
+        _check_companion(name, path)
+
+    connection = _open_accounts_db(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        ledger = _trusted_identity_ledger(connection, folder)
+        high_water_mark = int(ledger["high_water_mark"])
+        _require_companion_agreement(ledger, folder, companions)
+        _set_meta(connection, "last_allocated_user_id", str(high_water_mark))
+        connection.commit()
+    finally:
+        connection.close()
+
+    erased = sorted(int(key) for key in ledger["erased"])
+    incomplete = []
+    for uid in erased:
+        result = erase_account_records(
+            uid,
+            folder=folder,
+            sync_db_path=sync_db_path,
+            ai_quota_db_path=ai_quota_db_path,
+            lemmatize_quota_db_path=lemmatize_quota_db_path,
+            auth_limits_db_path=auth_limits_db_path,
+            absent_databases=absent_databases,
+            now=now,
+        )
+        if result["complete"] is not True:
+            detail = f"user_id {uid}: {', '.join(result['pending'])}"
+            if result["auth_limits_retry_after"]:
+                detail += f" (run again after {result['auth_limits_retry_after']} UTC)"
+            incomplete.append(detail)
+    if incomplete:
+        raise ErasureIncompleteError(
+            "Recovery is incomplete; keep the service stopped. " + "; ".join(incomplete)
+        )
+    connect(folder).close()
+    return {"high_water_mark": high_water_mark, "erased_user_ids": erased, "complete": True}
+
+
+def list_pending_erasures(folder: Optional[str] = None) -> list[int]:
+    """Return user_ids whose erasure started but has not been confirmed complete."""
+    connection = _open_accounts_db(folder)
+    try:
+        return [
+            int(row["user_id"])
+            for row in connection.execute("SELECT user_id FROM erasure_journal ORDER BY user_id")
+        ]
+    finally:
+        connection.close()
+
+
+def list_erased_user_ids(folder: Optional[str] = None) -> list[int]:
+    """Return sorted erased user_ids (pseudonymous) recorded in accounts.db."""
+    connection = connect(folder)
+    try:
+        rows = connection.execute(
+            "SELECT user_id FROM erased_user_ids ORDER BY user_id ASC"
+        ).fetchall()
+        return [int(r["user_id"]) for r in rows]
     finally:
         connection.close()
