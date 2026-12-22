@@ -234,6 +234,11 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
+- path: procedures/MONITORING_AND_PRIVACY_DEPLOY_RUNBOOK.md
+  tier: WARM
+  status: ACTIVE
+  strategy: maintained_reference
+  notes: 'Prepared, not executed; Owner-only'
 - path: procedures/OFFBOX_CLEAN_HOST_RESTORE_RUNBOOK.md
   tier: WARM
   status: ACTIVE

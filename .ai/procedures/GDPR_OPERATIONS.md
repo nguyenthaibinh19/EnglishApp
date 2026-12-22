@@ -83,9 +83,9 @@ systemctl list-timers 'language-guard*' --no-pager
 ```
 If the first line prints `(0,)`, tell the Tech Lead **before** carrying out any erasure.
 
-### 1.4 Prepared remediation (in review, not merged, not deployed)
+### 1.4 Prepared remediation (merged, not deployed)
 
-Branch `fix/privacy-maintenance`, authorized by the Owner on 2026-12-22 for the first maintenance release. **Until it is deployed and checked, Sections 1.1–1.3 still describe production, and all three items stay OPEN.** Tested with synthetic data only.
+PR #55, authorized by the Owner on 2026-12-22 for the first maintenance release, accepted by the Tech Lead and merged at `0dc048a8448c`. **Until it is deployed and checked, Sections 1.1–1.3 still describe production, and all three items stay OPEN.** Tested with synthetic data only.
 
 | Item | Prepared in the code | Still needed |
 |---|---|---|
@@ -147,7 +147,9 @@ MaxFileSec=1day
 | L1 | Log period for the account service | Owner's choice. 30 days was the earlier example, not a decision |
 | L2 | Whether and for how long Caddy may log IP addresses | Decide after the live inspection |
 
-**After deployment (Owner only).** The code files are part of the normal `--public-beta` deployment and need no database migration. The timer and the log change are separate steps.
+**Deferred to a separate maintenance task:** the check for unexpected triggers protects the clean-up only. A manual account erasure does not run it yet.
+
+**After deployment (Owner only).** Deploy with [MONITORING_AND_PRIVACY_DEPLOY_RUNBOOK.md](MONITORING_AND_PRIVACY_DEPLOY_RUNBOOK.md). The code files are part of the normal `--public-beta` deployment and need no database migration. The timer and the log change are separate steps.
 
 1. Count only, then read the output:
    ```bash

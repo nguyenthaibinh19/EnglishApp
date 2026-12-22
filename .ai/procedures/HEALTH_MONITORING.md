@@ -87,6 +87,8 @@ Root can still inspect any process. A process that can connect to the socket can
 
 The collector is **not** part of an app deployment. `deploy_lemmatize_update.sh` does not copy these files in any mode, and `setup.sh` must not be run on production. A change to the collector needs its own step. It does not restart `language-guard.service`, and it needs no change to the notifier tree while `health_handoff.py` and `health_notify.py` are unchanged.
 
+For PR #54, use [MONITORING_AND_PRIVACY_DEPLOY_RUNBOOK.md](MONITORING_AND_PRIVACY_DEPLOY_RUNBOOK.md) Part 1, which has the exact commands and rollback. The general steps are:
+
 1. Read only, first:
    ```bash
    sha256sum /opt/language-guard/health_monitor.py /opt/language-guard/deploy/hetzner/health_report.py
