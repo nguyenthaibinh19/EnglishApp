@@ -1,6 +1,6 @@
 # GDPR operations: retention, requests, breaches and archive removal
 
-> Status: **DRAFT, pending Tech Lead review.** Documentation only. A documented step does not authorize running it: every production command is Owner-only.
+> Status: **Accepted by the Tech Lead and merged (PR [#53](https://github.com/nguyenthaibinh19/EnglishApp/pull/53), 2026-12-22).** The gaps in Section 1.3 stay open. Documentation only. A documented step does not authorize running it: every production command is Owner-only.
 > Register, legal assessments, transfer checklist and open decisions: [PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md](../plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md).
 > Exact erasure and restore commands: [PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md](PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md) Section 6. They are not repeated here.
 > Never put request details, exports, names, addresses or incident evidence in Git, issues, pull requests or chat.

@@ -188,7 +188,7 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
-  notes: 'Draft pending Tech Lead review and Owner sign-off'
+  notes: 'Document accepted (PR #53); legal decisions D1-D8 open'
 - path: procedures/AI_AGENT_WORKFLOW.md
   tier: WARM
   status: ACTIVE
@@ -197,7 +197,7 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
-  notes: 'Draft pending Tech Lead review; public repository, no private evidence'
+  notes: 'Accepted (PR #53); public repository, no private evidence'
 - path: procedures/HEALTH_MONITORING.md
   tier: WARM
   status: ACTIVE

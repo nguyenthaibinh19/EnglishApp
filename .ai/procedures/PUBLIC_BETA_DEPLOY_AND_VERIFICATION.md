@@ -359,7 +359,7 @@ A passed private smoke is **not** a decision to open registration, and neither i
 
 ## 6. Retention Classification & Safe Manual GDPR Access / Deletion Procedure
 
-> Workflow, deadlines, identity checks, breach steps, measured retention gaps and the archive-removal procedure: [GDPR_OPERATIONS.md](GDPR_OPERATIONS.md) (draft, pending Tech Lead review). This section keeps the exact erasure and restore commands.
+> Workflow, deadlines, identity checks, breach steps, measured retention gaps and the archive-removal procedure: [GDPR_OPERATIONS.md](GDPR_OPERATIONS.md) (Tech Lead accepted, 2026-12-22). This section keeps the exact erasure and restore commands.
 
 - **Controller & Contact:** Independent individual developer in the Netherlands (`mrbin12192003@gmail.com`). Signed DPAs (Hetzner, Resend, OpenAI — executed 2026-12-21) and private controller details are stored offline by the Owner and **never** committed to Git.
 - **Exact Retention Classification (Never conflate count-based, time-based, archive, and processor retention):**

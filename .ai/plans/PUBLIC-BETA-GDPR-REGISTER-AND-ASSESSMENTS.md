@@ -1,6 +1,6 @@
 # Public Beta GDPR register, legitimate-interest assessment and transfer checklist
 
-> Status: **DRAFT, pending Tech Lead review and Owner sign-off.** Not legal advice, not a certification, and not a claim that the service is compliant.
+> Status: **Document accepted by the Tech Lead and merged (PR [#53](https://github.com/nguyenthaibinh19/EnglishApp/pull/53), 2026-12-22). Legal sign-off is still open:** the legal bases, both assessments and decisions D1–D8 remain proposals. Not legal advice, not a certification, and not a claim that the service is compliant.
 > Checked against `main` at `8f044268a8d45305c624a22b11ac8fd704a3cb97` (`app/` and `deploy/` identical to production `7994dc59f467`) on 2026-12-22. "Source" means read in this repository. "Owner" means stated by the Owner. Nothing here was observed on the live server.
 > This repository is public. The controller's name, signed agreements, account references, request logs and incident logs stay in the Owner's private compliance register.
 > How to act on a request, an incident or an old archive: [GDPR_OPERATIONS.md](../procedures/GDPR_OPERATIONS.md). Real retention behaviour and its gaps are also there (Section 1).
