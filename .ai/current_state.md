@@ -32,7 +32,7 @@
 
 ## Current task / review checkpoint
 
-- **In review, not merged, not deployed (2026-12-22): privacy maintenance** (branch `fix/privacy-maintenance`). GDPR-RET-01, GDPR-ERASE-01 and GDPR-LOG-01 have a tested code part and **stay OPEN**. Nothing starts the clean-up yet, no log period is chosen, and production still behaves as before. Decisions R1, R2, E1, L1 and L2: [GDPR_OPERATIONS.md](procedures/GDPR_OPERATIONS.md) Section 1.4.
+- **In review, not merged, not deployed (2026-12-22): privacy maintenance** (branch `fix/privacy-maintenance`). GDPR-RET-01, GDPR-ERASE-01 and GDPR-LOG-01 have a tested code part and **stay OPEN**. Tech Lead findings F2 (the count-only run initialized databases) and F3 (request text in the log) at `b8e18c1f6fdd` are corrected and wait for review. Nothing starts the clean-up yet, no log period is chosen, and production still behaves as before. Decisions R1, R2, E1, L1 and L2: [GDPR_OPERATIONS.md](procedures/GDPR_OPERATIONS.md) Section 1.4.
 
 - **Merged PRs on canonical `main` (2026-12-20):**
   - PR [#46](https://github.com/nguyenthaibinh19/EnglishApp/pull/46) (`phase20.3b/production-connected-validation`) merged at `7230ab0` (`APP_20D3B_ACTIVATION_PREFLIGHT_R4_ACCEPTED`).

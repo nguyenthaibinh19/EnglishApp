@@ -91,7 +91,7 @@ Branch `fix/privacy-maintenance`, authorized by the Owner on 2026-12-22 for the 
 |---|---|---|
 | **GDPR-RET-01** | `account_server.py cleanup` counts, `cleanup --apply` deletes. `account_store.purge_expired_records()` | R1, R2, deployment, then a count of 0 on the server |
 | **GDPR-ERASE-01** | `secure_delete=ON` on every server connection to `accounts.db`, `study_sync.db`, `ai_quota.db`, `lemmatize_quota.db` and `auth_limits.db`. An erasure reads it back on each database and stops before deleting if it is not exactly on | E1, deployment |
-| **GDPR-LOG-01** | Query strings are no longer written to the request log | L1, L2, live inspection, the server change below |
+| **GDPR-LOG-01** | The request log holds only the peer address, a method and route from fixed lists (`other` or `invalid` for everything else) and the status. Paths, queries, headers, malformed requests and exception texts are not written | L1, L2, live inspection, the server change below |
 
 **What the clean-up deletes**
 
@@ -104,6 +104,10 @@ Branch `fix/privacy-maintenance`, authorized by the Owner on 2026-12-22 for the 
 | Daily email, AI and lemmatize counts | Older than 14 days | Existing rule |
 
 It never touches `users`, `data_requests`, `erased_user_ids`, `erasure_journal`, `schema_meta`, the erasure receipts, the identity ledger, `study_sync.db` or any backup. One run deletes at most 20,000 rows per table, in transactions of 500. An interrupted run is safe and the next run continues. `complete: false` or exit code 1 means run it again or read `errors`. It refuses to run when the identity ledger is missing, foreign or older than the data: old quota rows can be the only proof of a stale restore. Finish recovery first.
+
+It never creates, migrates or repairs a database or the ledger. Before anything is counted or deleted, every existing database is checked read-only, and one bad database stops the whole run with nothing changed. The output then names the `database` and a `reason`: `not-a-file`, `empty`, `not-a-database`, `unreadable`, `unexpected-schema` (a table, column, index, protection trigger or the schema version differs from what this code creates), `damaged` or `no-identity-metadata`. A missing optional database is listed under `absent` and is not an error. After an upgrade, an old schema is refused until the server itself has opened that database once. Do not create or edit a database by hand to clear a refusal.
+
+Counting uses read-only connections. A closed WAL database is read into memory, because SQLite would otherwise leave `-wal` and `-shm` files beside it. If the server has the database open, or it is larger than 256 MiB, it is opened with `mode=ro`; SQLite may then touch or leave those two helper files, but never the database or the content of the WAL.
 
 **Limits of secure deletion**
 
