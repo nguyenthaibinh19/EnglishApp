@@ -2,7 +2,7 @@
 
 > Canonical `.ai/` specification and Website Agent API contract for Free Public Beta:
 > - **Live Production VPS (Deployed):** PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50) (`TECH LEAD CODE ACCEPTED`, merged on canonical `main` at `1bab9a279188065e33fb214b66cf3f9296d47e64`) is **ALREADY DEPLOYED** on production with verified Public Beta accounts, durable activation marker, Resend credentials & `OTP_HMAC_SECRET`, existing website routing, `OPENAI_MODEL=gpt-6-luna`, and **`PUBLIC_REGISTRATION_ENABLED=0`** (public signup CLOSED).
-> - **PR [#51](https://github.com/nguyenthaibinh19/EnglishApp/pull/51) (Unmerged / Undeployed):** Branch `feat/public-beta-privacy-and-age-closure` (impl `5a5e8742eca8abe8b81088790a5a2d6cc55436e3`, `DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`, NOT MERGED, NOT DEPLOYED) adds server-side **18+** registration attestation, OpenAI `store=False`, monotonic non-reusable `user_id` allocation + full cross-DB GDPR erasure helper (`erase_account_records()` / `erased_user_ids`), and Beta-to-Beta upgrade/rollback verification.
+> - **PR [#51](https://github.com/nguyenthaibinh19/EnglishApp/pull/51) (Merged / Undeployed):** Branch `feat/public-beta-privacy-and-age-closure` (impl `5a5e8742eca8abe8b81088790a5a2d6cc55436e3`, accepted impl `14078cade23d9c1749014d3d0b7bb0b5a066ea65`, `TECH LEAD ACCEPTED`, merged on canonical `main` at `f90176cadc05`, NOT DEPLOYED) adds server-side **18+** registration attestation, OpenAI `store=False`, monotonic non-reusable `user_id` allocation + full cross-DB GDPR erasure helper (`erase_account_records()` / `erased_user_ids`), and Beta-to-Beta upgrade/rollback verification.
 > - **Coordinated website dependency:** `langstudyguard-web` must ship its coordinated **18+** update sending `"age_confirmed_18_plus": true` on `POST /api/register` and updating visible eligibility copy to **18+** before public opening.
 > Full background design notes also live in [docs/PUBLIC-BETA-ACCOUNT-AND-QUOTA.md](../../docs/PUBLIC-BETA-ACCOUNT-AND-QUOTA.md).
 > Operational Beta-to-Beta upgrade, private smoke, activation, pause, GDPR & recovery runbook: [PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md](../procedures/PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md).
@@ -11,7 +11,7 @@
 
 - **Production vs Review State:**
   - **Deployed Production Baseline:** PR #50 (`1bab9a279188065e33fb214b66cf3f9296d47e64`), `PUBLIC_REGISTRATION_ENABLED=0`, `gpt-6-luna`, verified Public Beta accounts, durable activation marker present.
-  - **Pending Review (PR #51):** **`DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`** on branch `feat/public-beta-privacy-and-age-closure` (impl `5a5e8742eca8abe8b81088790a5a2d6cc55436e3`). **PR #51 upgrade: NOT STARTED. PR #51 live verification: PENDING. Public registration: CLOSED.**
+  - **Merged, not deployed (PR #51):** **`TECH LEAD CODE ACCEPTED`** at review HEAD `333c6da2ac52bcb853bf29f13db9164514802a9c` (impl `14078cade23d9c1749014d3d0b7bb0b5a066ea65`), merge commit `f90176cadc05f693d65ce927205c2f834ace40a9`. FEATURE FREEZE active. **PR #51 upgrade: NOT STARTED. PR #51 live verification: PENDING. Public registration: CLOSED.**
 - **Owner Privacy & Compliance Decisions (2026-12-21):**
   - Free Public Beta registration restricted to users aged **18+** (replacing prior 16+ proposal), enforced server-side via explicit boolean attestation without collecting date of birth or identity documents.
   - Hetzner, Resend, and OpenAI DPAs executed and reviewed on 2026-12-21 (no signed DPA files, residential addresses, Organization IDs, or secrets committed to Git).
@@ -99,6 +99,8 @@ All return `401 {"error": "Hãy đăng nhập lại."}` if token is missing, exp
 | `/api/sync/*` | `POST` | Existing Sync payloads (strict `Authorization: Bearer`) | Existing Sync JSON | `401`; `403` (`sync_enabled=0`); `404` (`STUDY_SYNC_ENABLED != 1`) |
 
 ## 4. Test Evidence
+
+**Independent QA PASS:** Independent Codex QA on `333c6da2ac52` (reported by Tech Lead, 2026-12-22): **378/378** mandatory regression tests + **11/11** independent boundary probes = **`389 passed / 0 failed / 0 skipped`**; native Windows Python 3.13.13, real Ubuntu 26.04.1 LTS WSL2 privilege-boundary tests (no stand-in `wsl`, no modified product tests), F1 rollback and R1–R3 recovery boundaries, Git Bash + Ubuntu Bash syntax, LF endings. Evidence is kept offline in `D:\EnglishApp\qa-evidence\PR51_FINAL_INDEPENDENT`. This closes the Windows/WSL gap of the developer runs. **Still UNVERIFIED for PR #51:** live VPS, released Desktop EXE, real provider/email delivery, coordinated website release.
 
 **R1–R3 closure `14078cade23d9c1749014d3d0b7bb0b5a066ea65`:** 14-file suite **`378 passed / 0 skipped / 0 failed`** on `14078cade23d` (365 earlier + 13 new; Ubuntu 24.04 container, Python 3.12.3, SQLite 3.45.1, synthetic data; same `wsl` stand-in and `guard` test-user adaptations as `d2b88f5b6038`). **UNVERIFIED:** Windows/WSL, Desktop EXE, live VPS.
 

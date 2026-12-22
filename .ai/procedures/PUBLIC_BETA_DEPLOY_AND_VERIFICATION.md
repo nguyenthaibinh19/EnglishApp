@@ -2,10 +2,10 @@
 
 > Status:
 > - **Live Production VPS (Deployed):** PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50) is **ALREADY DEPLOYED** on production at canonical `main` `1bab9a279188065e33fb214b66cf3f9296d47e64` with verified Public Beta accounts, durable root activation marker (`/var/backups/language-guard-admin/public-beta-activated.marker`), Resend credentials (`RESEND_API_KEY`, `EMAIL_PROVIDER=resend`), `OTP_HMAC_SECRET`, existing website routing (`/etc/caddy/Caddyfile`), `OPENAI_MODEL=gpt-6-luna` (OpenAI SDK `3.20.0`), and **`PUBLIC_REGISTRATION_ENABLED=0`** (public signup CLOSED).
-> - **PR [#51](https://github.com/nguyenthaibinh19/EnglishApp/pull/51) (Unmerged / Undeployed):** Branch `feat/public-beta-privacy-and-age-closure` (impl `5a5e8742eca8abe8b81088790a5a2d6cc55436e3` + recovery closures `d2b88f5b603866fd4680b25d19b189107ce84661`, `14078cade23d9c1749014d3d0b7bb0b5a066ea65`, `DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`) adds server-side **18+** registration attestation (`"age_confirmed_18_plus": true`), OpenAI `store=False` on official endpoints, monotonic non-reusable `user_id` allocation + `erased_user_ids` ledger + `erase_account_records()` GDPR erasure helper, and Beta-to-Beta upgrade/recovery verification. **PR #51 production upgrade: NOT STARTED. PR #51 live verification: PENDING. Public registration: CLOSED.**
+> - **PR [#51](https://github.com/nguyenthaibinh19/EnglishApp/pull/51) (Merged / Undeployed):** Branch `feat/public-beta-privacy-and-age-closure` (impl `5a5e8742eca8abe8b81088790a5a2d6cc55436e3` + recovery closures `d2b88f5b603866fd4680b25d19b189107ce84661`, `14078cade23d9c1749014d3d0b7bb0b5a066ea65`, `TECH LEAD ACCEPTED` at review HEAD `333c6da2ac52bcb853bf29f13db9164514802a9c`, merge commit `f90176cadc05f693d65ce927205c2f834ace40a9`) adds server-side **18+** registration attestation (`"age_confirmed_18_plus": true`), OpenAI `store=False` on official endpoints, monotonic non-reusable `user_id` allocation + `erased_user_ids` ledger + `erase_account_records()` GDPR erasure helper, and Beta-to-Beta upgrade/recovery verification. **PR #51 production upgrade: NOT STARTED. PR #51 live verification: PENDING. Public registration: CLOSED.**
 > - **Coordinated Website Dependency:** Before opening public registration after PR #51 deploys, `langstudyguard-web` must ship its coordinated **18+** update submitting `"age_confirmed_18_plus": true` on `POST /api/register` and updating visible eligibility copy to **18+**.
 > - **Compliance Status (2026-12-21):** Hetzner, Resend, and OpenAI DPAs executed & reviewed by Owner (kept offline; never committed to Git); OpenAI API data sharing disabled across all three categories; `OpenAIProvider` explicitly sets `store=False` on official OpenAI endpoints (distinct from OpenAI's DPA/API abuse-monitoring retention — see Section 6).
-> - **Authorization Rule:** A documented procedure does not authorize execution. Production upgrade requires Tech Lead approval of PR #51, merge into canonical `main`, and explicit Owner SSH execution.
+> - **Authorization Rule:** A documented procedure does not authorize execution. PR #51 is approved and merged; the production upgrade still requires explicit Owner SSH execution (Section 2A).
 
 ## 1. Upgrade Scope & Preserved Production State (Public Beta → Public Beta)
 
@@ -47,6 +47,104 @@ Running `--public-beta` updates **only** the bounded 15-file Python closure in `
    - Confirm `POST https://langstudyguard.com/api/register`, `/api/verify-email`, and `/api/resend-verification` all return HTTP `503` (`"Public registration is currently disabled."`).
    - Confirm existing verified Public Beta accounts (`scrypt$`) and legacy PBKDF2 accounts still log in cleanly with unchanged `user_id`s, Desktop `v1.6.1` `session_still_valid()` consumes **0 rows** in `ai_quota.db`, Cloud Sync operates unchanged, and all 5 AI endpoints respond `200` on `gpt-6-luna`.
    - Confirm Caddy `X-Real-IP` forwarding remains intact at the Caddy boundary (client-spoofed `X-Forwarded-For` / `X-Real-IP` headers are ignored).
+
+## 2A. Pinned Owner SSH Procedure — PR #51 Dark Upgrade (NOT EXECUTED)
+
+Owner-only. Run the blocks in order, in one SSH session (`bash`), and stop at the first unexpected result. Nothing here opens registration, edits `.env` or Caddy, or changes the model. Blocks A and B only read production (B also writes a root-only baseline folder); block C is the upgrade.
+
+**Pins**
+- Currently deployed: `1bab9a279188065e33fb214b66cf3f9296d47e64` (PR #50)
+- PR #51 merge commit, which fixes the product code: `f90176cadc05f693d65ce927205c2f834ace40a9`
+- Final canonical `main`: the documentation commit directly on top of it. A commit cannot contain its own SHA, so take it from the merge handoff report.
+
+**A. Pin the source** (in a clean root- or admin-owned checkout on the VPS; never one that `guard` can write to)
+```bash
+cd <CLEAN_ENGLISHAPP_CHECKOUT>
+OLD=1bab9a279188065e33fb214b66cf3f9296d47e64
+PRODUCT=f90176cadc05f693d65ce927205c2f834ace40a9
+TARGET=<FINAL_MAIN_SHA>
+git fetch origin
+[ "$(git rev-parse origin/main)" = "$TARGET" ] && echo MAIN_PIN_OK || echo "STOP: main is not the approved SHA"
+git checkout --detach "$TARGET"
+[ -z "$(git status --porcelain)" ] && echo TREE_CLEAN || echo "STOP: checkout is not clean"
+git diff --quiet "$PRODUCT" "$TARGET" -- app tests deploy && echo PRODUCT_PIN_OK || echo "STOP: product code differs"
+bash -n deploy/hetzner/deploy_lemmatize_update.sh && echo SYNTAX_OK
+```
+
+**B. Pre-upgrade checks and baseline** (no secret values are printed)
+```bash
+APP=/opt/language-guard
+BASE=/var/backups/language-guard-admin/pr51-preupgrade
+MARKER=/var/backups/language-guard-admin/public-beta-activated.marker
+FILES="account_server.py account_store.py ai_quota.py ai_teacher.py app_environment.py auth_limits.py config.py email_sender.py languages.py lemmatize_quota.py sync_http.py ai/__init__.py ai/base.py ai/service.py ai/openai_provider.py"
+for f in $FILES; do sudo cat "$APP/$f" | cmp -s - <(git show "$OLD:app/$f") || echo "STOP: $f is not the PR #50 version"; done; echo CODE_COMPARED
+systemctl is-active language-guard.service caddy.service
+sudo stat -c '%U:%G %a %n' "$MARKER" "$APP/.env"     # root:root 600, then guard:guard 600
+sudo grep -E '^(PUBLIC_REGISTRATION_ENABLED|OPENAI_MODEL|EMAIL_PROVIDER|AI_GLOBAL_DAILY_LIMIT|AI_EMERGENCY_DISABLE|EMAIL_DAILY_LIMIT_REGISTER|EMAIL_DAILY_LIMIT_RECOVERY|TRUSTED_PROXY_IPS)=' "$APP/.env"
+for k in OPENAI_API_KEY RESEND_API_KEY OTP_HMAC_SECRET; do sudo grep -qE "^$k=.+" "$APP/.env" && echo "$k present" || echo "STOP: $k missing"; done
+sudo grep -n -C 8 '127.0.0.1:8765' /etc/caddy/Caddyfile     # must contain header_up X-Real-IP {remote_host}
+systemctl list-timers 'language-guard*' --no-pager
+df -h /var/backups /opt
+sudo test -e "$APP/accounts.identity-ledger.json" && echo "STOP: a ledger already exists before PR #51"
+
+db_state() { sudo -u guard /usr/bin/python3 -I - <<'PY'
+import hashlib, sqlite3
+db = sqlite3.connect("file:/opt/language-guard/accounts.db?mode=ro", uri=True)
+ids = [row[0] for row in db.execute("SELECT id FROM users ORDER BY id")]
+print("quick_check", db.execute("PRAGMA quick_check").fetchone()[0])
+print("users", len(ids), "max_id", max(ids, default=0), "ids_sha256", hashlib.sha256(repr(ids).encode()).hexdigest())
+PY
+}
+sudo install -d -o root -g root -m 0700 "$BASE"
+sudo sha256sum /etc/caddy/Caddyfile "$APP/.env" "$MARKER" | sudo tee "$BASE/files.sha256" >/dev/null
+db_state | sudo tee "$BASE/db.txt"
+```
+Continue only if there is no `STOP`, both services are `active`, `PUBLIC_REGISTRATION_ENABLED=0`, `OPENAI_MODEL=gpt-6-luna`, and `quick_check ok`.
+
+**C. Dark upgrade, with the backup path captured**
+```bash
+set -o pipefail
+sudo bash deploy/hetzner/deploy_lemmatize_update.sh --public-beta 2>&1 | sudo tee "$BASE/deploy.log"; echo "exit=$?"
+BACKUP=$(sudo sed -n 's/^POST_DEPLOY_OK: .*backup=//p' "$BASE/deploy.log" | tail -1)
+echo "$BACKUP" | sudo tee "$BASE/backup-path.txt"
+sudo ls -la "$BACKUP" && sudo cat "$BACKUP/manifest.txt"
+```
+Do not add `--set-model`. Expect `exit=0`, `POST_DEPLOY_OK: mode=public-beta skip_caddy=1`, a non-empty path, 15 `REPLACED` lines and `accounts-pre-migration.db`. If the script fails after it starts copying, it rolls back by itself; keep `deploy.log`, stop and report. Do not run it again.
+
+**D. Preserved state and closed registration**
+```bash
+sudo sha256sum -c "$BASE/files.sha256"               # Caddyfile, .env and marker all OK
+db_state | sudo diff "$BASE/db.txt" - && echo ACCOUNTS_UNCHANGED
+systemctl is-active language-guard.service caddy.service
+systemctl list-timers 'language-guard*' --no-pager   # same timers as in B
+for host in http://127.0.0.1:8765 https://langstudyguard.com; do for r in register verify-email resend-verification; do
+  curl -s -o /dev/null -w "%{http_code} $host/api/$r\n" -X POST "$host/api/$r" -H 'Content-Type: application/json' -d '{}'
+done; done                                           # all six must be 503
+```
+
+**E. Identity ledger.** The ledger is created the first time the new code opens `accounts.db`. Sign in once with an existing Owner account on the website or Desktop `v1.6.1`, then:
+```bash
+sudo stat -c '%U:%G %a %n' /opt/language-guard/accounts.identity-ledger.json     # guard:guard 600
+sudo journalctl -u language-guard.service --since "1 hour ago" --no-pager | grep 'account creation blocked' && echo "STOP: ledger not trusted"
+sudo -u guard /usr/bin/python3 -I - <<'PY'
+import json, sqlite3
+ledger = json.load(open("/opt/language-guard/accounts.identity-ledger.json", encoding="utf-8"))
+db = sqlite3.connect("file:/opt/language-guard/accounts.db?mode=ro", uri=True)
+linked = db.execute("SELECT value FROM schema_meta WHERE key = 'identity_ledger_id'").fetchone()
+trigger = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'trg_users_require_reserved_id'").fetchone()
+max_id = db.execute("SELECT COALESCE(MAX(id), 0) FROM users").fetchone()[0]
+ok = bool(linked and linked[0] == ledger["ledger_id"] and trigger and ledger["high_water_mark"] >= max_id)
+print("high_water_mark", ledger["high_water_mark"], "max_id", max_id, "LEDGER_OK" if ok else "STOP: ledger check failed")
+PY
+```
+Never create or edit the ledger by hand. If the check fails, leave registration closed and report. Then run the remaining baseline checks in Section 2 step 4 and leave `PUBLIC_REGISTRATION_ENABLED=0`.
+
+**F. Compatible rollback, only if needed**
+```bash
+BACKUP=$(sudo cat /var/backups/language-guard-admin/pr51-preupgrade/backup-path.txt)
+sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback "$BACKUP"     # same checkout, still at $TARGET
+```
+Expect `ACCOUNT_CREATION_GUARD_CHECKED`, then `ROLLBACK_COMPLETE`. If it stops with `no files were changed`, do not force it. PR #50 then runs in the restricted mode described in Section 5 step 3: no account creation, no erasure, no `accounts.db` restore. Never restore `accounts-pre-migration.db` as part of a rollback, and keep the identity ledger in place. Then repeat block D.
 
 ## 3. Stage 2 — Owner-Authorized Private Live Smoke for PR #51 (With Real Edge Access Restriction)
 
