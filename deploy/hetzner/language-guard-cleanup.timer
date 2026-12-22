@@ -1,0 +1,11 @@
+# TEMPLATE ONLY. Not installed and not enabled by setup.sh or the deploy script.
+# Before the 03:15 accounts backup, so removed rows are not copied into it.
+[Unit]
+Description=Daily clean-up of expired Language Guard rows
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

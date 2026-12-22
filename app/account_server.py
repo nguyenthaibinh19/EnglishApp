@@ -15,7 +15,6 @@ from __future__ import annotations
 import getpass
 import json
 import os
-import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -958,6 +957,21 @@ def _password():
     return 0
 
 
+def _cleanup(arguments: list) -> int:
+    """Count expired rows, or delete them with ``--apply``. Prints counts only."""
+    if arguments not in ([], ["--apply"]):
+        print("Dung: python account_server.py cleanup [--apply]")
+        return 2
+    apply = bool(arguments)
+    try:
+        result = account_store.purge_expired_records(apply=apply)
+    except Exception as error:
+        print(json.dumps({"applied": False, "refused": type(error).__name__}))
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return 0 if result["complete"] or (not apply and not result["errors"]) else 1
+
+
 def main():
     command = sys.argv[1] if len(sys.argv) > 1 else "serve"
     if command == "add":
@@ -980,9 +994,11 @@ def main():
             return 1
         print("Da khoa tai khoan.")
         return 0
+    if command == "cleanup":
+        return _cleanup(sys.argv[2:])
     if command == "serve":
         return serve()
-    print("Lenh: serve, add, password, list, disable")
+    print("Lenh: serve, add, password, list, disable, cleanup [--apply]")
     return 1
 
 

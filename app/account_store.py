@@ -2232,3 +2232,122 @@ def list_erased_user_ids(folder: Optional[str] = None) -> list[int]:
         return [int(r["user_id"]) for r in rows]
     finally:
         connection.close()
+
+
+# --- Clean-up of rows that no longer have any effect (GDPR-RET-01) ---
+#
+# Values from GDPR_OPERATIONS.md, Section 1.3, remedy A. They delete only rows that are already
+# without effect, and never less than the window that a running check still uses.
+RETAIN_EXPIRED_CODES_SECONDS = 24 * 60 * 60
+RETAIN_UNSENT_CODES_SECONDS = 60 * 60
+RETAIN_DAILY_COUNTS_DAYS = 14
+PURGE_BATCH_ROWS = 500
+PURGE_MAX_BATCHES = 40
+
+
+def _purge_rules(now_ts: float) -> Dict[str, list[Tuple[str, str, tuple]]]:
+    """``(table, WHERE, parameters)`` for each database. Every other table is left alone."""
+    ts = int(now_ts)
+    # An unsent code has consumed_at = -1. The same rule already runs on the next request.
+    codes = (
+        "expires_at < ? OR (consumed_at = -1 AND expires_at < ?)",
+        (ts - RETAIN_EXPIRED_CODES_SECONDS, ts + OTP_TTL_SECONDS - RETAIN_UNSENT_CODES_SECONDS),
+    )
+    hits = ("ts <= ?", (now_ts - AUTH_HIT_MAX_WINDOW_SECONDS,))
+    oldest_day = time.strftime("%Y-%m-%d", time.gmtime(now_ts - RETAIN_DAILY_COUNTS_DAYS * 86400))
+    days = ("utc_day < ?", (oldest_day,))
+    return {
+        "accounts": [
+            ("pending_registrations", *codes),
+            ("password_reset_codes", *codes),
+            ("sessions", "expires_at <= ?", (ts,)),
+        ],
+        "auth_limits": [("auth_hits", *hits), ("email_daily_usage", *days)],
+        "ai_quota": [
+            ("ai_window_hits", *hits),
+            ("ai_daily_user_usage", *days),
+            ("ai_daily_route_usage", *days),
+            ("ai_daily_combined_usage", *days),
+        ],
+        "lemmatize_quota": [
+            ("window_hits", *hits),
+            ("daily_user_usage", *days),
+            ("daily_global_usage", *days),
+        ],
+    }
+
+
+def purge_expired_records(
+    folder: Optional[str] = None, *, apply: bool = False, now: Optional[float] = None
+) -> Dict[str, Any]:
+    """Delete rows that no longer have any effect. Without ``apply`` it only counts them.
+
+    Safe while the service runs: each batch is a short transaction of its own, and a run is
+    bounded. An interrupted or bounded run leaves valid databases; the next run continues.
+    A database that fails is named in ``errors`` and does not stop the others.
+
+    Refuses to run when the identity ledger is not trustworthy. Old quota rows can be the only
+    proof that a restored ledger is stale, so they must not be cleaned up before recovery.
+    """
+    now_ts = time.time() if now is None else float(now)
+    if not os.path.isfile(db_path(folder)):
+        raise ConfigurationError("accounts.db was not found.")
+    connection = connect(folder)
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        ledger = _trusted_identity_ledger(connection, folder)
+        _require_companion_agreement(ledger, folder)
+        connection.rollback()
+    finally:
+        connection.close()
+
+    paths = _default_companion_paths(folder)
+    counts: Dict[str, int] = {}
+    errors: Dict[str, str] = {}
+    absent = []
+    more = False
+    for name, rules in _purge_rules(now_ts).items():
+        if name != "accounts" and not os.path.isfile(paths[name]):
+            absent.append(name)
+            continue
+        try:
+            database = connect(folder) if name == "accounts" else _open_companion(paths[name])
+            try:
+                if apply:
+                    _require_secure_delete(database)
+                for table, where, params in rules:
+                    if apply:
+                        counts[f"{name}.{table}"] = 0
+                        for deleted in _purge_batches(database, table, where, params):
+                            counts[f"{name}.{table}"] += deleted
+                    left = database.execute(
+                        f"SELECT COUNT(*) FROM {table} WHERE {where}", params
+                    ).fetchone()[0]
+                    if apply:
+                        more = more or bool(left)
+                    else:
+                        counts[f"{name}.{table}"] = int(left)
+            finally:
+                database.close()  # Rolls back a batch that did not commit.
+        except (sqlite3.Error, ConfigurationError) as error:
+            errors[name] = type(error).__name__
+    return {
+        "applied": apply,
+        "rows": counts,
+        "absent": absent,
+        "errors": errors,
+        "complete": apply and not errors and not more,
+    }
+
+
+def _purge_batches(connection: sqlite3.Connection, table: str, where: str, params: tuple):
+    for _ in range(PURGE_MAX_BATCHES):
+        connection.execute("BEGIN IMMEDIATE")
+        deleted = connection.execute(
+            f"DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} WHERE {where} LIMIT ?)",
+            (*params, PURGE_BATCH_ROWS),
+        ).rowcount
+        connection.commit()
+        yield deleted
+        if deleted < PURGE_BATCH_ROWS:
+            return
