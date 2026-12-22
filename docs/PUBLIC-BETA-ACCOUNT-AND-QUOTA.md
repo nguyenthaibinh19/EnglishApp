@@ -1,6 +1,6 @@
 # Free Public Beta — Account Registration, AI Quotas, Cost Proposal & Learning-Statistics Contract
 
-> Status: **Live Production VPS runs deployed PR #50 (`1bab9a279188`, `PUBLIC_REGISTRATION_ENABLED=0`, `gpt-6-luna`, durable activation marker present); PR #51 (`feat/public-beta-privacy-and-age-closure`, impl `5a5e8742eca8` + recovery closure `d2b88f5b6038`) adds 18+ enforcement, OpenAI `store=False`, monotonic non-reusable `user_id` & GDPR erasure safety — PENDING TECH LEAD REVIEW. PR #51 NOT MERGED / NOT DEPLOYED. PUBLIC REGISTRATION CLOSED.**
+> Status: **Live Production VPS runs deployed PR #50 (`1bab9a279188`, `PUBLIC_REGISTRATION_ENABLED=0`, `gpt-6-luna`, durable activation marker present); PR #51 (`feat/public-beta-privacy-and-age-closure`, impl `5a5e8742eca8` + recovery closures `d2b88f5b6038`, `14078cade23d`) adds 18+ enforcement, OpenAI `store=False`, monotonic non-reusable `user_id` & GDPR erasure safety — PENDING TECH LEAD REVIEW. PR #51 NOT MERGED / NOT DEPLOYED. PUBLIC REGISTRATION CLOSED.**
 
 ## 1. Product Model & Identity Architecture (F1)
 
