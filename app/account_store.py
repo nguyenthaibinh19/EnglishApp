@@ -2343,12 +2343,30 @@ def _open_read_only(path: str) -> sqlite3.Connection:
     return connection
 
 
-def _reference_database(name: str) -> sqlite3.Connection:
-    """An empty in-memory database made by the server's own initialization code."""
-    if name == "accounts":
+def _reference_database(name: str, version: Optional[str]) -> sqlite3.Connection:
+    """An empty in-memory database made by the server's own initialization code.
+
+    ``study_sync.db`` is migrated only when a sync request opens it, so an older version is still
+    supported and is compared with the schema of that version.
+    """
+    if name in ("accounts", "study_sync"):
         connection = sqlite3.connect(":memory:")
         connection.row_factory = sqlite3.Row
-        _ensure_schema(connection)
+        if name == "accounts":
+            _ensure_schema(connection)
+            return connection
+        import sync_store
+
+        supported = [str(number) for number in range(1, sync_store.SCHEMA_VERSION + 1)]
+        if version not in supported:
+            connection.close()
+            raise CleanupRefusedError(name, "unexpected-schema")
+        sync_store._create_base_schema_objects(connection)
+        if int(version) >= 2:
+            sync_store._migrate_schema_to_v2(connection)
+        if int(version) >= 3:
+            sync_store._ensure_progress_schema(connection)
+        connection.execute("INSERT INTO sync_meta VALUES ('schema_version', ?)", (version,))
         return connection
     import ai_quota
     import auth_limits
@@ -2362,24 +2380,77 @@ def _reference_database(name: str) -> sqlite3.Connection:
     return guard(db_path=":memory:")._connect()
 
 
-def _schema_facts(name: str, connection: sqlite3.Connection) -> set:
-    """Schema version, columns with their key position, indexes and triggers."""
-    facts = set()
+_SCHEMA_META = {"accounts": "schema_meta", "study_sync": "sync_meta"}  # Others use "meta".
+
+
+def _schema_version(name: str, connection: sqlite3.Connection) -> Optional[str]:
+    meta = _SCHEMA_META.get(name, "meta")
+    if meta not in _table_names(connection):
+        return None
+    row = connection.execute(f"SELECT value FROM {meta} WHERE key = 'schema_version'").fetchone()
+    return None if row is None else str(row[0])
+
+
+def _schema_facts(connection: sqlite3.Connection) -> Tuple[Dict[str, set], set, set]:
+    """``(columns of each ordinary table, indexes, objects that can act on other rows)``."""
+    tables: Dict[str, set] = {}
+    indexes = set()
+    active = set()
     for kind, item, table, sql in connection.execute(
         "SELECT type, name, tbl_name, sql FROM sqlite_master"
     ).fetchall():
-        if kind == "table":
-            for row in connection.execute("SELECT name, pk FROM pragma_table_info(?)", (item,)):
-                facts.add((item, row[0], row[1]))
-        elif kind == "trigger":
-            facts.add((kind, item, table, " ".join(sql.split())))
-        elif sql:  # Indexes that SQLite makes itself have no text.
-            facts.add((kind, item, table))
-    meta = "schema_meta" if name == "accounts" else "meta"
-    if any(fact[0] == meta for fact in facts):
-        row = connection.execute(f"SELECT value FROM {meta} WHERE key = 'schema_version'").fetchone()
-        facts.add(("schema_version", None if row is None else str(row[0])))
-    return facts
+        text = " ".join((sql or "").split())
+        if kind == "trigger":
+            active.add((kind, item, table, text))
+        elif kind == "index" and sql:  # Indexes that SQLite makes itself have no text.
+            indexes.add((item, table))
+        elif kind == "table" and text.upper().startswith("CREATE VIRTUAL"):
+            active.add(("virtual", item, table, text))
+        elif kind == "table":
+            tables[item] = {
+                (row[0], row[1].upper(), row[2], row[3], row[4])
+                for row in connection.execute(
+                    'SELECT name, type, "notnull", pk, hidden FROM pragma_table_xinfo(?)', (item,)
+                )
+            }
+            if connection.execute("SELECT 1 FROM pragma_foreign_key_list(?)", (item,)).fetchone():
+                active.add(("foreign-key", item, table, ""))
+    return tables, indexes, active
+
+
+def _require_expected_schema(name: str, connection: sqlite3.Connection) -> None:
+    """Refuse a schema that is not the server's own, or in which a delete could reach other rows.
+
+    Everything that the server creates must be there. The tables that are cleaned, or read as
+    evidence of allocated user_ids, must have exactly the server's columns. Other plain tables,
+    columns and indexes may be extra, because they cannot change what a delete does. Triggers,
+    foreign keys and virtual tables can, and the server makes no others than its own triggers.
+    """
+    version = _schema_version(name, connection)
+    reference = _reference_database(name, version)
+    try:
+        expected_version = _schema_version(name, reference)
+        expected_tables, expected_indexes, expected_active = _schema_facts(reference)
+    finally:
+        reference.close()
+    tables, indexes, active = _schema_facts(connection)
+    if active - expected_active:
+        raise CleanupRefusedError(name, "unsafe-schema")
+    exact = {table for table, _where, _params in _purge_rules(0).get(name, ())}
+    if name == "study_sync":
+        exact.update(_COMPANION_TABLES[name], ("sync_meta",))
+    if (
+        version != expected_version
+        or expected_active - active
+        # study_sync.db is only read, and an old one gets its indexes with the next migration.
+        or (name != "study_sync" and expected_indexes - indexes)
+        or any(columns - tables.get(table, set()) for table, columns in expected_tables.items())
+        or any(tables.get(table) != expected_tables.get(table) for table in exact)
+    ):
+        raise CleanupRefusedError(name, "unexpected-schema")
+    for table in exact & set(tables):
+        # Raises for a table without the row numbers that the deletes select by.
+        connection.execute(f"SELECT rowid FROM {table} LIMIT 0")
 
 
 def _open_checked(name: str, path: str) -> sqlite3.Connection:
@@ -2393,18 +2464,10 @@ def _open_checked(name: str, path: str) -> sqlite3.Connection:
         if magic != _SQLITE_MAGIC:
             raise CleanupRefusedError(name, "not-a-database" if magic else "empty")
         connection = _open_read_only(path)
-        if name == "study_sync":
-            # Only read for user_ids here, so the rule is the one that an erasure uses.
-            expected = _COMPANION_TABLES[name][0] in _table_names(connection)
-        else:
-            reference = _reference_database(name)
-            try:
-                expected = _schema_facts(name, reference) <= _schema_facts(name, connection)
-            finally:
-                reference.close()
-        if not expected:
-            raise CleanupRefusedError(name, "unexpected-schema")
-        if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+        _require_expected_schema(name, connection)
+        # Unlike quick_check it also compares each index with its table. A wrong index could
+        # select the wrong rows or hide the highest user_id.
+        if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise CleanupRefusedError(name, "damaged")
     except (OSError, sqlite3.Error) as error:
         if connection is not None:
@@ -2428,7 +2491,7 @@ def _require_cleanup_state(folder: Optional[str], companions: Dict[str, str]) ->
         connection = _open_checked(name, path)
         try:
             highest[name] = _max_user_id(name, connection)
-        except sqlite3.Error as error:
+        except (sqlite3.Error, TypeError, ValueError) as error:
             raise CleanupRefusedError(name, "unreadable") from error
         finally:
             connection.close()
@@ -2485,12 +2548,17 @@ def purge_expired_records(
         try:
             database = _open_companion(paths[name]) if apply else _open_read_only(paths[name])
             try:
+                cookie = None
                 if apply:
                     _require_secure_delete(database)
+                    # Read before the check: every batch then proves that the checked schema,
+                    # and no later one, is what it deletes from.
+                    cookie = _schema_cookie(database)
+                    _require_expected_schema(name, database)
                 for table, where, params in rules:
                     if apply:
                         counts[f"{name}.{table}"] = 0
-                        for deleted in _purge_batches(database, table, where, params):
+                        for deleted in _purge_batches(database, table, where, params, cookie):
                             counts[f"{name}.{table}"] += deleted
                     left = database.execute(
                         f"SELECT COUNT(*) FROM {table} WHERE {where}", params
@@ -2512,9 +2580,18 @@ def purge_expired_records(
     }
 
 
-def _purge_batches(connection: sqlite3.Connection, table: str, where: str, params: tuple):
+def _schema_cookie(connection: sqlite3.Connection) -> int:
+    """SQLite's own counter, which changes with every change of the schema."""
+    return int(connection.execute("PRAGMA schema_version").fetchone()[0])
+
+
+def _purge_batches(
+    connection: sqlite3.Connection, table: str, where: str, params: tuple, cookie: Optional[int]
+):
     for _ in range(PURGE_MAX_BATCHES):
         connection.execute("BEGIN IMMEDIATE")
+        if _schema_cookie(connection) != cookie:
+            raise ConfigurationError("The schema changed after it was checked.")
         deleted = connection.execute(
             f"DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} WHERE {where} LIMIT ?)",
             (*params, PURGE_BATCH_ROWS),

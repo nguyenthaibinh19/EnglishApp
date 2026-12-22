@@ -538,6 +538,279 @@ def test_account_created_during_the_check_is_not_a_stale_ledger(folder, monkeypa
     assert account_store.purge_expired_records(str(folder))["errors"] == {}
 
 
+# --- Schema objects that could make a delete reach other rows ---
+
+NOW = 1_800_000_000
+
+
+def _with_protected_records(folder: Path) -> Path:
+    """Expired rows beside valid ones, erasure records and unrelated data in every database."""
+    _everything(folder)
+    accounts = folder / "accounts.db"
+    _sql(accounts, "INSERT INTO sessions VALUES (?, 1, ?)", [("expired", NOW - 1), ("current", NOW + DAY)])
+    _sql(accounts, "INSERT INTO data_requests(user_id, request_type, created_at) VALUES (?, 'access', 'x')", [(1,)])
+    _sql(accounts, "INSERT INTO erasure_journal VALUES (?, '2001-01-01 00:00:00', '[]')", [(1,)])
+    _sql(accounts, "CREATE TABLE unrelated(note TEXT)", [()])
+    _sql(accounts, "INSERT INTO unrelated VALUES (?)", [("kept",)])
+    _sql(folder / "auth_limits.db", "INSERT INTO meta VALUES (?, '2001-01-01 00:00:00')", [("erased_user:9",)])
+    _sql(folder / "auth_limits.db", "INSERT INTO auth_hits(bucket, ts) VALUES (?, ?)", [("k", NOW)])
+    connection = sync_store.connect(str(folder / "study_sync.db"))
+    sync_store.put_vocabulary(
+        connection, user_id=1, language_code="nl", vocab_id="00000000-0000-4000-8000-000000000001",
+        payload={"word": "kept", "meaning": "synthetic"}, operation_id="op", expected_revision=0,
+    )
+    connection.close()
+    return folder
+
+
+def _refused_unchanged(folder: Path, name: str, reason: str) -> None:
+    before = _state(folder)
+    for apply in (False, True):
+        with pytest.raises(account_store.CleanupRefusedError) as caught:
+            account_store.purge_expired_records(str(folder), apply=apply, now=NOW)
+        assert (caught.value.database, caught.value.reason) == (name, reason)
+        assert _state(folder) == before
+
+
+TRIGGERS = {
+    "reported": (
+        "accounts",
+        "CREATE TRIGGER other AFTER DELETE ON sessions BEGIN DELETE FROM sessions WHERE token='current'; END",
+    ),
+    "users": ("accounts", "CREATE TRIGGER other AFTER DELETE ON sessions BEGIN DELETE FROM users; END"),
+    "before": (
+        "accounts",
+        "CREATE TRIGGER other BEFORE DELETE ON password_reset_codes BEGIN DELETE FROM erasure_journal; END",
+    ),
+    "indirect": ("accounts", "CREATE TRIGGER other AFTER UPDATE ON users BEGIN DELETE FROM sessions; END"),
+    "receipts": ("auth_limits", "CREATE TRIGGER other AFTER DELETE ON auth_hits BEGIN DELETE FROM meta; END"),
+    "quota": ("ai_quota", "CREATE TRIGGER other AFTER DELETE ON ai_window_hits BEGIN DELETE FROM ai_daily_user_usage; END"),
+    "lemmatize": ("lemmatize_quota", "CREATE TRIGGER other AFTER DELETE ON window_hits BEGIN DELETE FROM window_hits; END"),
+    "sync": ("study_sync", "CREATE TRIGGER other AFTER INSERT ON sync_meta BEGIN DELETE FROM vocabulary_entities; END"),
+}
+
+
+@pytest.mark.parametrize("case", TRIGGERS)
+def test_unexpected_trigger_is_refused_and_nothing_changes(folder, case):
+    _with_protected_records(folder)
+    name, statement = TRIGGERS[case]
+    _sql(folder / f"{name}.db", statement, [()])
+    _refused_unchanged(folder, name, "unsafe-schema")
+
+
+def test_own_trigger_with_another_body_is_refused(folder):
+    _with_protected_records(folder)
+    path = folder / "accounts.db"
+    _sql(path, "DROP TRIGGER trg_users_preserve_hwm_after_delete", [()])
+    _sql(path, "CREATE TRIGGER trg_users_preserve_hwm_after_delete AFTER DELETE ON users"
+         " BEGIN DELETE FROM sessions; END", [()])
+    _refused_unchanged(folder, "accounts", "unsafe-schema")
+
+
+def test_cascading_foreign_key_is_refused(folder):
+    _with_protected_records(folder)
+    _sql(folder / "accounts.db", "CREATE TABLE child(token TEXT REFERENCES sessions(token) ON DELETE CASCADE)", [()])
+    _refused_unchanged(folder, "accounts", "unsafe-schema")
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        # A column with this name replaces the row number, so one value can select every row.
+        "token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL, rowid INTEGER DEFAULT 0",
+        # Text is compared by character, not by value.
+        "token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at TEXT NOT NULL",
+        "token TEXT, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL",
+        "token TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL, extra TEXT",
+    ],
+)
+def test_cleaned_table_with_other_columns_is_refused(folder, columns):
+    _with_protected_records(folder)
+    path = folder / "accounts.db"
+    _sql(path, "ALTER TABLE sessions RENAME TO moved", [()])
+    _sql(path, f"CREATE TABLE sessions ({columns})", [()])
+    _sql(path, "INSERT INTO sessions(token, user_id, expires_at) SELECT * FROM moved", [()])
+    _refused_unchanged(folder, "accounts", "unexpected-schema")
+
+
+def test_cleaned_table_without_row_numbers_or_as_a_view_is_refused(folder):
+    _with_protected_records(folder)
+    path = folder / "accounts.db"
+    _sql(path, "ALTER TABLE sessions RENAME TO moved", [()])
+    _sql(path, "CREATE VIEW sessions AS SELECT * FROM moved", [()])
+    _refused_unchanged(folder, "accounts", "unexpected-schema")
+    _sql(path, "DROP VIEW sessions", [()])
+    _sql(path, "CREATE TABLE sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL,"
+         " expires_at INTEGER NOT NULL) WITHOUT ROWID", [()])
+    # SQLite versions differ in whether the columns already show the difference.
+    before = _state(folder)
+    with pytest.raises(account_store.CleanupRefusedError):
+        _purge(folder, now=NOW)
+    assert _state(folder) == before
+
+
+@pytest.mark.parametrize("moment", ["before-the-check", "after-the-check"])
+def test_trigger_added_while_the_cleanup_runs_deletes_nothing(folder, monkeypatch, moment):
+    """The schema is checked again on the writing connection and inside every transaction."""
+    _with_protected_records(folder)
+    before = _dump(folder / "accounts.db")
+    name, target = ("_open_companion", 0) if moment == "before-the-check" else ("_require_expected_schema", 1)
+    real = getattr(account_store, name)
+
+    def add_trigger():
+        monkeypatch.setattr(account_store, name, real)
+        _sql(folder / "accounts.db", TRIGGERS["reported"][1], [()])
+
+    def racing(*args):
+        if name == "_open_companion":
+            add_trigger()
+            return real(*args)
+        real(*args)
+        if args[0] == "accounts" and not args[1].execute("PRAGMA query_only").fetchone()[0]:
+            add_trigger()
+
+    monkeypatch.setattr(account_store, name, racing)
+    result = _purge(folder, now=NOW)
+    assert "accounts" in result["errors"] and result["complete"] is False
+    _sql(folder / "accounts.db", "DROP TRIGGER other", [()])
+    assert _dump(folder / "accounts.db") == before
+
+
+def test_protected_records_survive_a_real_cleanup_beside_extra_harmless_objects(folder):
+    _with_protected_records(folder)
+    accounts = folder / "accounts.db"
+    _sql(accounts, "CREATE INDEX idx_extra ON sessions(user_id)", [()])
+    _sql(accounts, "ALTER TABLE users ADD COLUMN later_field TEXT NOT NULL DEFAULT ''", [()])
+    ledger = folder / account_store.IDENTITY_LEDGER_FILE
+    kept = ledger.read_bytes(), (folder / "study_sync.db").read_bytes()
+    before = {path.name: _dump(path) for path in folder.glob("*.db")}
+    result = _purge(folder, now=NOW)
+    assert result["complete"] is True and _found(result) == {**EXPIRED, "accounts.sessions": 1}
+    removed = [line for name, lines in before.items() for line in lines if line not in _dump(folder / name)]
+    assert len(removed) == 5
+    assert sum("'expired'" in line for line in removed) == 1
+    assert _sql(accounts, "SELECT token FROM sessions") == [("current",)]
+    for table in ("users", "data_requests", "erasure_journal", "unrelated"):
+        assert _sql(accounts, f"SELECT COUNT(*) FROM {table}") == [(1,)]
+    assert (ledger.read_bytes(), (folder / "study_sync.db").read_bytes()) == kept
+
+
+# --- study_sync.db is evidence of allocated user_ids ---
+
+
+def _study(folder: Path, version: int) -> Path:
+    """A closed study_sync.db of each supported version. The first two have no indexes, as in
+    ``test_sync_store.py``: indexes do not matter for the evidence."""
+    path = folder / "study_sync.db"
+    path.unlink(missing_ok=True)
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.executescript(
+        """
+        CREATE TABLE sync_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE vocabulary_entities (
+            user_id INTEGER NOT NULL, language_code TEXT NOT NULL, vocab_id TEXT NOT NULL,
+            revision INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, payload_json TEXT,
+            change_cursor INTEGER NOT NULL, operation_id TEXT NOT NULL, updated_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, language_code, vocab_id));
+        CREATE TABLE vocabulary_changes (
+            change_id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+            language_code TEXT NOT NULL, vocab_id TEXT NOT NULL, revision INTEGER NOT NULL,
+            deleted INTEGER NOT NULL, payload_json TEXT, operation_id TEXT NOT NULL,
+            created_at TEXT NOT NULL, UNIQUE (user_id, operation_id));
+        """
+    )
+    if version >= 2:
+        for table in ("vocabulary_entities", "vocabulary_changes"):
+            connection.execute(f"ALTER TABLE {table} ADD COLUMN expected_revision INTEGER NOT NULL DEFAULT 0")
+    connection.execute("INSERT INTO sync_meta VALUES ('schema_version', ?)", (str(version),))
+    connection.commit()
+    connection.close()
+    if version >= 3:
+        # The server's own migration, from a real version 2 file.
+        _sql(path, "UPDATE sync_meta SET value = ?", [("2",)])
+        sync_store.connect(str(path)).close()
+    return path
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_every_supported_study_schema_is_accepted_and_still_gives_evidence(folder, version):
+    _everything(folder)
+    path = _study(folder, version)
+    before = _state(folder)
+    assert account_store.purge_expired_records(str(folder))["errors"] == {}
+    assert _state(folder) == before
+    _sql(path, "INSERT INTO sync_meta VALUES (?, '{}')", [("user_preferences_v1:7",)])
+    with pytest.raises(account_store.IdentityRecoveryError):
+        _purge(folder)
+    _sql(path, "DELETE FROM sync_meta WHERE key LIKE ?", [("user_preferences_v1:%",)])
+    changed = path.read_bytes()
+    assert _purge(folder)["complete"] is True
+    assert path.read_bytes() == changed
+
+
+def test_study_database_with_only_one_foreign_table_is_refused(folder):
+    _everything(folder)
+    (folder / "study_sync.db").unlink()
+    _sql(folder / "study_sync.db", "CREATE TABLE vocabulary_entities(user_id INTEGER)", [()])
+    _refused_unchanged(folder, "study_sync", "unexpected-schema")
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "DROP TABLE vocabulary_changes",
+        "DROP TABLE learning_attempts",
+        "DROP TABLE user_progress",
+        "DROP TABLE progress_changes",
+        "DROP TABLE sync_meta",
+        "ALTER TABLE user_progress RENAME COLUMN user_id TO owner",
+        "DELETE FROM sync_meta WHERE key = 'schema_version'",
+        "UPDATE sync_meta SET value = '4' WHERE key = 'schema_version'",
+        "UPDATE sync_meta SET value = 'x' WHERE key = 'schema_version'",
+        # Tables of version 3 under an older version number.
+        "UPDATE sync_meta SET value = '1' WHERE key = 'schema_version'",
+        "UPDATE sync_meta SET value = '2' WHERE key = 'schema_version'",
+    ],
+)
+def test_study_database_that_cannot_give_all_evidence_is_refused(folder, statement):
+    _everything(folder)
+    _sql(folder / "study_sync.db", statement, [()])
+    _refused_unchanged(folder, "study_sync", "unexpected-schema")
+
+
+def test_stale_index_that_hides_a_user_id_is_refused(folder):
+    """The highest user_id is read from an index, which quick_check does not compare."""
+    _everything(folder)
+    name = "idx_vocab_changes_user_cursor"
+    connection = sqlite3.connect(folder / "study_sync.db", isolation_level=None)
+    connection.execute(
+        "INSERT INTO vocabulary_changes(user_id, language_code, vocab_id, revision, deleted, operation_id,"
+        " created_at) VALUES (1, 'nl', 'v', 1, 0, 'op', 'x')"
+    )
+
+    def reload_schema():
+        cookie = connection.execute("PRAGMA schema_version").fetchone()[0]
+        connection.execute(f"PRAGMA schema_version = {cookie + 1}")
+
+    connection.execute("PRAGMA writable_schema=ON")
+    entry = connection.execute("SELECT * FROM sqlite_master WHERE name = ?", (name,)).fetchone()
+    connection.execute("DELETE FROM sqlite_master WHERE name = ?", (name,))
+    reload_schema()
+    connection.close()
+    connection = sqlite3.connect(folder / "study_sync.db", isolation_level=None)
+    connection.execute("UPDATE vocabulary_changes SET user_id = 7")
+    connection.execute("PRAGMA writable_schema=ON")
+    connection.execute("INSERT INTO sqlite_master VALUES (?, ?, ?, ?, ?)", entry)
+    reload_schema()
+    connection.close()
+    connection = sqlite3.connect(folder / "study_sync.db")
+    assert connection.execute(f"SELECT MAX(user_id) FROM vocabulary_changes INDEXED BY {name}").fetchone() == (1,)
+    assert connection.execute("PRAGMA quick_check").fetchone() == ("ok",)
+    connection.close()
+    _refused_unchanged(folder, "study_sync", "damaged")
+
+
 def test_accounts_database_migrated_from_the_first_version_is_accepted(tmp_path):
     _sql(tmp_path / "accounts.db", "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL,"
          " password_hash TEXT NOT NULL, salt TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,"
