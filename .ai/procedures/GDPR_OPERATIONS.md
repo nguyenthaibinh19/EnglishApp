@@ -154,7 +154,7 @@ MaxFileSec=1day
 
 To undo: disable the timer and roll back the code. Deleted rows are not restored, and nothing uses them. Older snapshots keep them until rotation. After restoring one, reconcile first and then run the clean-up.
 
-**Handoff to `langstudyguard-web`** (not edited here). The Privacy Notice must keep describing the behaviour in Sections 1.1 and 1.2 until the clean-up runs on the server. After that, and only with the approved values, it can say: codes and unfinished registrations are removed about a day after they expire, expired sessions within about a day, limit records about two days after the request, and daily usage counts after about 15 days. Backups can hold older copies. Give no log period before L1 and L2 are decided and applied. This is input for the notice, not legal approval.
+**Handoff to `langstudyguard-web`** (not edited here). The Privacy Notice must keep describing the behaviour in Sections 1.1 and 1.2 until the clean-up runs on the server. After that, and only with the approved values, it can say: with a clean-up that runs every day, codes and unfinished registrations are removed within two days after they expire, expired sessions within a day, limit records within two days after the request, and daily usage counts within 16 days. Backups can hold older copies. Give no log period before L1 and L2 are decided and applied. This is input for the notice, not legal approval.
 
 ## 2. Access and erasure requests
 
