@@ -8,6 +8,7 @@ Quản trị tài khoản CLI:
     python account_server.py password ten_tai_khoan
     python account_server.py list
     python account_server.py disable ten_tai_khoan
+    python account_server.py cleanup [--apply]
 """
 
 from __future__ import annotations
