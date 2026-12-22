@@ -43,6 +43,9 @@ def main(argv=None) -> int:
             "/var/lib/language-guard-verify/result.json",
         ),
         rpo_hours=_rpo(os.environ.get("STUDY_SYNC_RPO_HOURS")),
+        # Set only in the root-owned health units, never read from .env, so the
+        # account service user cannot change what this check expects.
+        sync_expected=(os.environ.get("HEALTH_SYNC_EXPECTED") or "").strip().lower(),
     )
     socket_path = (os.environ.get("HEALTH_NOTIFY_SOCKET") or "").strip()
     transport = None
@@ -132,24 +135,27 @@ def _disk():
 
 
 def _flags() -> list:
-    readings = []
+    """Every place that can set the flag. A value of ``None`` means it does not."""
     env_path = os.environ.get("HEALTH_ENV_FILE", "/opt/language-guard/.env")
-    readings.append(_env_flag(env_path))
+    readings = _env_flags(env_path)
     readings.append({"name": "process", "readable": True, "value": os.environ.get("STUDY_SYNC_ENABLED")})
     unit_dir = os.environ.get("SYSTEMD_UNIT_DIR", "/etc/systemd/system")
     readings.extend(_unit_flags(unit_dir))
     return readings
 
 
-def _env_flag(path: str) -> dict:
+def _env_flags(path: str) -> list:
+    """One reading for each assignment, so contradicting lines stay visible."""
+    values = []
     try:
         with open(path, "r", encoding="utf-8") as handle:
             for line in handle:
-                if line.startswith("STUDY_SYNC_ENABLED="):
-                    return {"name": "env", "readable": True, "value": line.split("=", 1)[1].strip()}
-    except OSError:
-        return {"name": "env", "readable": False, "value": ""}
-    return {"name": "env", "readable": True, "value": ""}
+                name, separator, value = line.partition("=")
+                if separator and name.strip().removeprefix("export ").strip() == "STUDY_SYNC_ENABLED":
+                    values.append(value.split(" #", 1)[0].strip().strip("\"'"))
+    except (OSError, UnicodeError):
+        return [{"name": "env", "readable": False, "value": None}]
+    return [{"name": "env", "readable": True, "value": value} for value in values or [None]]
 
 
 def _unit_flags(unit_dir: str) -> list:
@@ -159,29 +165,30 @@ def _unit_flags(unit_dir: str) -> list:
         try:
             names = sorted(os.listdir(dropin))
         except OSError:
-            return readings + [{"name": "dropin", "readable": False, "value": ""}]
+            return readings + [{"name": "dropin", "readable": False, "value": None}]
         readings.extend(
             _assignment(os.path.join(dropin, name), "dropin")
             for name in names
             if name.endswith(".conf")
         )
     elif os.path.lexists(dropin):
-        readings.append({"name": "dropin", "readable": False, "value": ""})
+        readings.append({"name": "dropin", "readable": False, "value": None})
     return readings
 
 
 def _assignment(path: str, name: str) -> dict:
     try:
         with open(path, "r", encoding="utf-8") as handle:
-            value = ""
+            value = None
             for line in handle:
                 stripped = line.strip()
-                if "STUDY_SYNC_ENABLED=" not in stripped:
+                if stripped.startswith(("#", ";")) or "STUDY_SYNC_ENABLED=" not in stripped:
                     continue
-                value = stripped.split("STUDY_SYNC_ENABLED=", 1)[1].split()[0].strip("\"'")
+                words = stripped.split("STUDY_SYNC_ENABLED=", 1)[1].split()
+                value = words[0].strip("\"'") if words else ""
             return {"name": name, "readable": True, "value": value}
-    except OSError:
-        return {"name": name, "readable": False, "value": ""}
+    except (OSError, UnicodeError):
+        return {"name": name, "readable": False, "value": None}
 
 
 if __name__ == "__main__":

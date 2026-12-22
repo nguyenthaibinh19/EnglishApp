@@ -104,6 +104,8 @@ class HealthConfig:
     systemd_dir: str
     verify_result_path: str = ""
     rpo_hours: Optional[float] = None
+    # "on", "off", or "" when no policy is configured, which expects "off".
+    sync_expected: str = ""
     now: Optional[datetime] = None
 
 
@@ -461,7 +463,7 @@ def _collect(config: HealthConfig, probes: dict, state: dict, moment: datetime) 
         _public(probes),
         *_accounts(config, state, moment),
         _disk(probes),
-        _flag(probes),
+        _flag(probes, config.sync_expected),
         _sync_database(config),
         _sync_backup(config, state, moment),
         _sync_verify(config),
@@ -586,16 +588,35 @@ def _disk(probes: dict) -> Check:
     return Check("disk", status, f"used={int(fraction * 100)}%")
 
 
-def _flag(probes: dict) -> Check:
+def _flag(probes: dict, expected: str = "") -> Check:
+    """Compare every place that sets the sync flag with the expected state.
+
+    A reading whose value is ``None`` does not set the flag. It is neither on
+    nor off, so it cannot contradict another source. The account server treats
+    a flag that no source sets as off.
+    """
+    if expected not in {"", "on", "off"}:
+        return Check("sync_flag", UNKNOWN, "policy-invalid")
     readings = probes.get("flags")
     if readings is None:
         return Check("sync_flag", UNKNOWN, "unreadable")
-    for reading in readings:
-        if not reading.get("readable", False):
-            return Check("sync_flag", UNKNOWN, "unreadable")
-        if str(reading.get("value") or "").strip() == "1":
-            return Check("sync_flag", FAILED, "on")
-    return Check("sync_flag", VERIFIED, "off")
+    readable = [item for item in readings if item.get("readable", False)]
+    states = {str(item["value"]).strip() == "1" for item in readable if item.get("value") is not None}
+    # A reading that contradicts the policy is reported even when another
+    # source cannot be read. Agreement needs every source to be readable.
+    if len(states) == 2:
+        return Check("sync_flag", FAILED, "conflict")
+    if states == {True} and expected != "on":
+        return Check("sync_flag", FAILED, "on")
+    if states == {False} and expected == "on":
+        return Check("sync_flag", FAILED, "off")
+    if len(readable) != len(readings):
+        return Check("sync_flag", UNKNOWN, "unreadable")
+    if expected != "on":
+        return Check("sync_flag", VERIFIED, "off")
+    if not states:
+        return Check("sync_flag", FAILED, "unset")
+    return Check("sync_flag", VERIFIED, "on-expected")
 
 
 def _sync_database(config: HealthConfig) -> Check:
@@ -632,7 +653,8 @@ def _sync_backup(config: HealthConfig, state: dict, moment: datetime) -> Check:
     if newest is None:
         return Check("sync_backup", FAILED, "missing-backup")
     if config.rpo_hours is None:
-        return Check("sync_backup", VERIFIED, "rpo-inactive")
+        # A backup exists, but its age is not judged without a threshold.
+        return Check("sync_backup", SKIPPED, "rpo-inactive")
     age = moment.astimezone(timezone.utc) - datetime.fromtimestamp(
         os.stat(newest).st_mtime, timezone.utc
     )
@@ -866,12 +888,9 @@ def _worst(checks: list[Check]) -> str:
 
 def _render(overall: str, checks: list[Check], recovery: bool) -> str:
     sync = next(item for item in checks if item.name == "sync_backup")
-    if overall == OVERALL_OK and sync.status == SKIPPED:
-        first = "OK — sync backup SKIPPED, no study_sync.db yet"
-    else:
-        first = f"{overall} — sync backup {sync.status}"
-        if sync.detail:
-            first += f", {sync.detail}"
+    first = f"{overall} — sync backup {sync.status}"
+    if sync.detail:
+        first += f", {sync.detail}"
     lines = [first]
     if recovery:
         lines.append("recovery: a previous warning or failure cleared")
