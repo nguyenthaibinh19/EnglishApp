@@ -1,6 +1,6 @@
 # Free Public Beta — Account Registration, AI Quotas, Cost Proposal & Learning-Statistics Contract
 
-> Status: **Live Production VPS runs deployed PR #50 (`1bab9a279188`, `PUBLIC_REGISTRATION_ENABLED=0`, `gpt-6-luna`, durable activation marker present); PR #51 (`feat/public-beta-privacy-and-age-closure`, impl `5a5e8742eca8`) adds 18+ enforcement, OpenAI `store=False`, monotonic non-reusable `user_id` & GDPR erasure safety — PENDING TECH LEAD REVIEW. PR #51 NOT MERGED / NOT DEPLOYED. PUBLIC REGISTRATION CLOSED.**
+> Status: **Live Production VPS runs deployed PR #50 (`1bab9a279188`, `PUBLIC_REGISTRATION_ENABLED=0`, `gpt-6-luna`, durable activation marker present); PR #51 (`feat/public-beta-privacy-and-age-closure`, impl `5a5e8742eca8` + recovery closure `d2b88f5b6038`) adds 18+ enforcement, OpenAI `store=False`, monotonic non-reusable `user_id` & GDPR erasure safety — PENDING TECH LEAD REVIEW. PR #51 NOT MERGED / NOT DEPLOYED. PUBLIC REGISTRATION CLOSED.**
 
 ## 1. Product Model & Identity Architecture (F1)
 
@@ -47,6 +47,7 @@ The previously proposed 10,500 global AI calls/day is **retired**. The implement
 - `app/account_store.py` performs additive, transactional, idempotent migrations (`BEGIN IMMEDIATE`, `busy_timeout=5000`, `WAL` compatible) guarded by an in-process lock for safe concurrent startup.
 - Pre-deployment backups MUST use SQLite online backup (`backup_accounts.py` / `sqlite3.Connection.backup()`, WAL-safe, mode `0600`), never raw `cp` of a live WAL database.
 - **Non-destructive code rollback rule:** Because schema changes are strictly additive (old code still reads `id, username, password_hash, salt, active, created_at`), rolling back application code **MUST NOT** automatically overwrite `accounts.db` with a pre-migration snapshot once any new user has registered or synced learning data in `study_sync.db`. Restore `accounts.db` only in a confirmed corruption disaster.
+- **Account ID recovery:** after a rollback to PR #50, existing accounts work but no account can be created (enforced inside `accounts.db`). After restoring any `accounts.db` snapshot, `reconcile_after_restore()` must succeed before the service starts. Steps and limits: [runbook](../.ai/procedures/PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md) Sections 5-6.
 - Root/guard privilege boundaries remain unchanged: `guard` runs `account_server.py` and health probes; root owns systemd drop-ins and backup archives (`0700`/`0600`).
 
 ## 4. Privacy, Legal Accuracy & Future Learning-Statistics Contract (F4)

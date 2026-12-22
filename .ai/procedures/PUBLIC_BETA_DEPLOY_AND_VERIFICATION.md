@@ -2,7 +2,7 @@
 
 > Status:
 > - **Live Production VPS (Deployed):** PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50) is **ALREADY DEPLOYED** on production at canonical `main` `1bab9a279188065e33fb214b66cf3f9296d47e64` with verified Public Beta accounts, durable root activation marker (`/var/backups/language-guard-admin/public-beta-activated.marker`), Resend credentials (`RESEND_API_KEY`, `EMAIL_PROVIDER=resend`), `OTP_HMAC_SECRET`, existing website routing (`/etc/caddy/Caddyfile`), `OPENAI_MODEL=gpt-6-luna` (OpenAI SDK `3.20.0`), and **`PUBLIC_REGISTRATION_ENABLED=0`** (public signup CLOSED).
-> - **PR [#51](https://github.com/nguyenthaibinh19/EnglishApp/pull/51) (Unmerged / Undeployed):** Branch `feat/public-beta-privacy-and-age-closure` (impl `5a5e8742eca8abe8b81088790a5a2d6cc55436e3`, `DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`) adds server-side **18+** registration attestation (`"age_confirmed_18_plus": true`), OpenAI `store=False` on official endpoints, monotonic non-reusable `user_id` allocation + `erased_user_ids` ledger + `erase_account_records()` GDPR erasure helper, and Beta-to-Beta upgrade/recovery verification. **PR #51 production upgrade: NOT STARTED. PR #51 live verification: PENDING. Public registration: CLOSED.**
+> - **PR [#51](https://github.com/nguyenthaibinh19/EnglishApp/pull/51) (Unmerged / Undeployed):** Branch `feat/public-beta-privacy-and-age-closure` (impl `5a5e8742eca8abe8b81088790a5a2d6cc55436e3` + recovery closure `d2b88f5b603866fd4680b25d19b189107ce84661`, `DEVELOPER-TESTED / PENDING TECH LEAD REVIEW`) adds server-side **18+** registration attestation (`"age_confirmed_18_plus": true`), OpenAI `store=False` on official endpoints, monotonic non-reusable `user_id` allocation + `erased_user_ids` ledger + `erase_account_records()` GDPR erasure helper, and Beta-to-Beta upgrade/recovery verification. **PR #51 production upgrade: NOT STARTED. PR #51 live verification: PENDING. Public registration: CLOSED.**
 > - **Coordinated Website Dependency:** Before opening public registration after PR #51 deploys, `langstudyguard-web` must ship its coordinated **18+** update submitting `"age_confirmed_18_plus": true` on `POST /api/register` and updating visible eligibility copy to **18+**.
 > - **Compliance Status (2026-12-21):** Hetzner, Resend, and OpenAI DPAs executed & reviewed by Owner (kept offline; never committed to Git); OpenAI API data sharing disabled across all three categories; `OpenAIProvider` explicitly sets `store=False` on official OpenAI endpoints (distinct from OpenAI's DPA/API abuse-monitoring retention — see Section 6).
 > - **Authorization Rule:** A documented procedure does not authorize execution. Production upgrade requires Tech Lead approval of PR #51, merge into canonical `main`, and explicit Owner SSH execution.
@@ -43,6 +43,7 @@ Running `--public-beta` updates **only** the bounded 15-file Python closure in `
    ```
    *(Omit `--set-model`; production already runs `gpt-6-luna`. Record the printed `backup=/var/backups/language-guard-admin/updates/<backup-id>` path for compatible Beta-to-Beta rollback if ever needed.)*
 4. **Verify dark-upgrade baseline (signup still closed, existing accounts & services healthy):**
+   - After the first sign-in, confirm `/opt/language-guard/accounts.identity-ledger.json` exists (`guard:guard`, `0600`) and `sudo journalctl -u language-guard.service` has no `account creation blocked` line. The first upgrade creates this file from the highest ID found in `accounts.db`, `study_sync.db`, `ai_quota.db` and `lemmatize_quota.db`; if one of them cannot be read, account creation stays blocked until it can.
    - Confirm `POST https://langstudyguard.com/api/register`, `/api/verify-email`, and `/api/resend-verification` all return HTTP `503` (`"Public registration is currently disabled."`).
    - Confirm existing verified Public Beta accounts (`scrypt$`) and legacy PBKDF2 accounts still log in cleanly with unchanged `user_id`s, Desktop `v1.6.1` `session_still_valid()` consumes **0 rows** in `ai_quota.db`, Cloud Sync operates unchanged, and all 5 AI endpoints respond `200` on `gpt-6-luna`.
    - Confirm Caddy `X-Real-IP` forwarding remains intact at the Caddy boundary (client-spoofed `X-Forwarded-For` / `X-Real-IP` headers are ignored).
@@ -113,6 +114,9 @@ Temporarily setting `PUBLIC_REGISTRATION_ENABLED=1` alone does **not** make a li
    sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard-admin/updates/<backup-id>
    ```
    - Stops `language-guard.service` before inspecting state; validates that the backup preserves `ai_quota.py`, `auth_limits.py`, `scrypt$` `account_store.py`, and guarded `account_server.py`; restores only the backed-up code files; verifies the **actual** backed-up `OPENAI_MODEL` (`gpt-6-luna`); preserves live `accounts.db`, `study_sync.db`, all `user_id`s (including post-upgrade accounts and additive columns/triggers), `.env` secrets, Caddyfile, and durable activation marker.
+   - **PR #50 after a rollback is a restricted recovery mode.** Existing accounts can sign in, sync and reset passwords. Web sign-up (`/api/verify-email`) and `account_server.py add` cannot create an account: a trigger inside `accounts.db` aborts the insert, whatever `PUBLIC_REGISTRATION_ENABLED` says. PR #50 reports this as "account already exists" / "could not be completed". The script prints `ACCOUNT_CREATION_GUARD_CHECKED`, or stops with `no files were changed` if it cannot confirm the trigger.
+   - **Do not erase an account while PR #50 is running.** PR #50 has no erasure code. Raw SQL is not blocked by the database, is unsupported, and leaves companion data behind. Deploy PR #51 or later first; creation and erasure then work again.
+   - **Do not restore an `accounts.db` snapshot while PR #50 is running.** PR #50 does not read the identity ledger, and a snapshot from before PR #51 has no trigger. Deploy PR #51 or later first.
    - **NEVER restore `accounts-pre-migration.db` during ordinary rollback.** `accounts-pre-migration.db` (`root:root`, `0600`, excluded from `manifest.txt`) is strictly a last-resort disaster archive for catastrophic SQLite file corruption.
 4. **Preferred recovery after public activation:** Keep `PUBLIC_REGISTRATION_ENABLED=0` and/or `AI_EMERGENCY_DISABLE=1` as needed and deploy a targeted forward fix via `--public-beta`.
 
@@ -148,28 +152,43 @@ Temporarily setting `PUBLIC_REGISTRATION_ENABLED=1` alone does **not** make a li
     - `study_sync.db`: `vocabulary_entities`, `vocabulary_changes`, `learning_attempts`, `user_progress`, `progress_changes`, and `sync_meta` (`key = 'user_preferences_v1:<USER_ID>'`).
     - `ai_quota.db` & `lemmatize_quota.db`: pseudonymous daily/window usage rows for `user_id`.
   - Mark fulfilled request in `accounts.db`: `UPDATE data_requests SET status = 'completed' WHERE id = <REQ_ID>;`.
-- **Safe Manual Erasure Procedure (Monotonic Non-Reusable `user_id` + Cross-DB Cleanup + Non-Resurrection):**
-  - **NEVER** erase an account via bare `DELETE FROM users WHERE id = ?` alone (which leaves companion DB rows orphaned). Even if raw SQL deletion ever occurs, PR #51 enforces monotonic `schema_meta['last_allocated_user_id']` + SQLite `AFTER DELETE`/`AFTER INSERT` triggers so a deleted `user_id` can **never** be assigned to a future registrant.
-  - Execute full cross-database erasure via `account_store.erase_account_records()` as `guard` (stopping `language-guard.service` briefly during erasure if desired to avoid concurrent writes):
+- **Safe Manual Erasure Procedure (offline, retryable):**
+  - **NEVER** erase an account with bare `DELETE FROM users WHERE id = ?`: it leaves companion data behind. (The ID would still not be reused.)
+  - Replace `USER_ID` and `ACCOUNT_EMAIL_OR_USERNAME`. The command refuses to run while the service is active, refuses an ID that does not belong to that account, and exits non-zero unless the erasure is complete:
     ```bash
+    sudo systemctl stop language-guard.service
+    systemctl is-active --quiet language-guard.service && echo "STOP: service is still running" || \
     sudo -u guard /opt/language-guard/venv/bin/python -c "
     import sys; sys.path.insert(0, '/opt/language-guard')
     import account_store
-    print(account_store.erase_account_records(
+    result = account_store.erase_account_records(
         USER_ID,
+        expected_identifier='ACCOUNT_EMAIL_OR_USERNAME',
         folder='/opt/language-guard',
         sync_db_path='/opt/language-guard/study_sync.db',
         ai_quota_db_path='/opt/language-guard/ai_quota.db',
         lemmatize_quota_db_path='/opt/language-guard/lemmatize_quota.db',
         auth_limits_db_path='/opt/language-guard/auth_limits.db',
-    ))
+    )
+    print(result); sys.exit(0 if result['complete'] else 1)
     "
     ```
-    This atomically:
-    1. Advances and preserves `schema_meta['last_allocated_user_id'] >= USER_ID`.
-    2. Appends `(USER_ID, utc_timestamp)` to the non-PII `erased_user_ids` ledger in `accounts.db`.
-    3. Deletes `sessions`, `password_reset_codes` (by `user_id` and email), `pending_registrations` (by email), `data_requests`, and `users` in `accounts.db`.
-    4. Purges all `USER_ID` rows in `study_sync.db` (`vocabulary_entities`, `vocabulary_changes`, `learning_attempts`, `user_progress`, `progress_changes`, and `sync_meta` `user_preferences_v1:<USER_ID>`), `ai_quota.db` (`ai_window_hits`, `ai_daily_user_usage`), `lemmatize_quota.db` (`window_hits`, `daily_user_usage`), and hashed `auth_limits.db` (`auth_hits`) buckets for `USER_ID` and its username/email.
-  - **Backup Non-Resurrection Rule (Mandatory on Any Disaster Restore):**
-    - Maintain a non-PII root-only ledger copy of erased integer IDs (`sudo -u guard sqlite3 -readonly /opt/language-guard/accounts.db "SELECT user_id FROM erased_user_ids ORDER BY user_id;"`) alongside disaster-recovery notes (e.g. `/var/backups/language-guard-admin/erased-user-ids.txt`, `root:root`, `0600`, integers + UTC date only — zero PII).
-    - If a catastrophic corruption disaster ever requires restoring `accounts.db` or `study_sync.db` from a rolling snapshot or pre-migration archive, keep `language-guard.service` **STOPPED**, restore the snapshot, and **before restarting the service**, run `account_store.erase_account_records(uid, ...)` for every `uid` in the erased-ID ledger so erased accounts and their synced data are **never resurrected** and previously allocated `user_id`s remain permanently retired.
+    If `STUDY_SYNC_DIR`, `AI_QUOTA_DIR`, `LEMMATIZE_QUOTA_DIR` or `AUTH_LIMITS_DIR` is set in `.env`, use those paths. If a database was never created, pass `absent_databases=('lemmatize_quota',)` (names: `study_sync`, `ai_quota`, `lemmatize_quota`, `auth_limits`) instead of its path.
+  - Only after `'complete': True`: copy the ledger (below), then `sudo systemctl start language-guard.service`.
+  - **If it fails:** nothing is reported complete. Keep the service stopped, repair the database named in the error, and run the same command again. A missing or corrupt database is caught before anything is deleted. If a later step fails, the account and its sessions are already gone, and `erasure_journal` keeps the hashed `auth_limits` bucket keys (never the email) so the retry finds everything. `account_store.list_pending_erasures()` lists unfinished ones. Running a completed erasure again is harmless.
+  - The five databases are separate files, so this is **not** atomic across them; it is ordered to be repeatable. Stopping the service is what prevents concurrent writes. The final check detects rows written before it runs, not after.
+- **Identity ledger (`/opt/language-guard/accounts.identity-ledger.json`):**
+  - Holds the highest user ID ever allocated plus erased IDs and times. These are **pseudonymous operational records**, not anonymous data.
+  - Never edit, delete or restore it together with `accounts.db`. The rolling backups do not include it.
+  - Keep a root-only copy, taken while the service is stopped: `sudo install -o root -g root -m 0600 /opt/language-guard/accounts.identity-ledger.json /var/backups/language-guard-admin/`. A copy is only as good as its date: it does not know about accounts created after it was taken.
+- **Disaster Restore Procedure (mandatory after restoring `accounts.db` or any companion database):**
+  1. Keep `language-guard.service` **stopped**, with PR #51 or later deployed.
+  2. Restore the snapshot over `accounts.db` (remove the old `accounts.db-wal` and `accounts.db-shm`). **Leave the live identity ledger in place.**
+  3. Run this in the same way as the erasure command, with the same five paths and without `USER_ID` or `expected_identifier`: `account_store.reconcile_after_restore(folder=..., sync_db_path=..., ai_quota_db_path=..., lemmatize_quota_db_path=..., auth_limits_db_path=...)`.
+  4. It raises the ID boundary to the ledger's value and erases every recorded erased ID again. Start the service only if it returns `'complete': True`.
+  5. If it raises `IdentityRecoveryError`, the ledger is missing, damaged, foreign or older than the data. Do not start public sign-up and do not recreate the ledger by hand. There is deliberately no bypass: this needs an Owner and Tech Lead decision.
+- **What disaster recovery does not guarantee:**
+  - If the whole server is lost, the ledger is lost with it. An old root-only copy is refused when the restored data proves it is stale, but a stale copy that nothing contradicts cannot be detected.
+  - Restoring a snapshot from before PR #51 onto a server with no ledger looks like a first upgrade. The only protection then is the highest ID in the companion databases.
+  - A restored snapshot also brings back passwords, sessions and permissions as they were at that time. Accounts created after the snapshot are lost; their IDs stay retired.
+  - Erased data stays in older snapshots until they are rotated or removed (see the retention classes above).
