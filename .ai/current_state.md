@@ -32,6 +32,8 @@
 
 ## Current task / review checkpoint
 
+- **In review, not merged, not deployed (2026-12-22): privacy maintenance** (branch `fix/privacy-maintenance`). GDPR-RET-01, GDPR-ERASE-01 and GDPR-LOG-01 have a tested code part and **stay OPEN**. Tech Lead findings F2 (the count-only run initialized databases) and F3 (request text in the log) are closed. F4 (unexpected triggers and a foreign `study_sync.db` were accepted at `5a83b5761110`) is corrected and waits for review. Nothing starts the clean-up yet, no log period is chosen, and production still behaves as before. Decisions R1, R2, E1, L1 and L2: [GDPR_OPERATIONS.md](procedures/GDPR_OPERATIONS.md) Section 1.4.
+
 - **In review, not merged, not deployed (2026-12-22): backup monitor and alerts** (branch `fix/backup-monitor-and-alerts`). Production still runs the earlier collector.
   - Reproduced locally through the real monitor (SQLite 3.45.1, 3.46.1, 3.55.0): a clean WAL-format accounts snapshot fails with `SQLITE_READONLY_DIRECTORY` in a folder the user cannot write to, and the old cache kept that `FAILED`. `accounts.db` changed to WAL in PR #50. This fits the Owner's 22 December evidence. The live exception text is unknown, so the production cause is **not confirmed**.
   - Tech Lead finding F1 corrected: at `2fcf5e46f03f` a retained `VERIFIED` hid a sidecar, a writer lock, an unsafe path, the live file or a lost permission. The conditions now run on every check, and only the content check of an unchanged file is skipped.

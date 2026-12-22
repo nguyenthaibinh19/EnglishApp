@@ -83,6 +83,83 @@ systemctl list-timers 'language-guard*' --no-pager
 ```
 If the first line prints `(0,)`, tell the Tech Lead **before** carrying out any erasure.
 
+### 1.4 Prepared remediation (in review, not merged, not deployed)
+
+Branch `fix/privacy-maintenance`, authorized by the Owner on 2026-12-22 for the first maintenance release. **Until it is deployed and checked, Sections 1.1–1.3 still describe production, and all three items stay OPEN.** Tested with synthetic data only.
+
+| Item | Prepared in the code | Still needed |
+|---|---|---|
+| **GDPR-RET-01** | `account_server.py cleanup` counts, `cleanup --apply` deletes. `account_store.purge_expired_records()` | R1, R2, deployment, then a count of 0 on the server |
+| **GDPR-ERASE-01** | `secure_delete=ON` on every server connection to `accounts.db`, `study_sync.db`, `ai_quota.db`, `lemmatize_quota.db` and `auth_limits.db`. An erasure reads it back on each database and stops before deleting if it is not exactly on | E1, deployment |
+| **GDPR-LOG-01** | The request log holds only the peer address, a method and route from fixed lists (`other` or `invalid` for everything else) and the status. Paths, queries, headers, malformed requests and exception texts are not written | L1, L2, live inspection, the server change below |
+
+**What the clean-up deletes**
+
+| Rows | Deleted when | Origin of the value |
+|---|---|---|
+| `pending_registrations` | More than 24 hours after expiry; never sent: 1 hour after creation | Existing rule, until now run only by a new registration |
+| `password_reset_codes` | The same two rules | 24 hours: remedy A. 1 hour: existing rule |
+| `sessions` | At expiry. A valid session is never touched | Remedy A |
+| `auth_hits`, `ai_window_hits`, `window_hits` | 24 hours old, the longest limit window in use | Remedy A |
+| Daily email, AI and lemmatize counts | Older than 14 days | Existing rule |
+
+It never touches `users`, `data_requests`, `erased_user_ids`, `erasure_journal`, `schema_meta`, the erasure receipts, the identity ledger, `study_sync.db` or any backup. One run deletes at most 20,000 rows per table, in transactions of 500. An interrupted run is safe and the next run continues. `complete: false` or exit code 1 means run it again or read `errors`. It refuses to run when the identity ledger is missing, foreign or older than the data: old quota rows can be the only proof of a stale restore. Finish recovery first.
+
+It never creates, migrates or repairs a database or the ledger. Before anything is counted or deleted, every existing database is checked read-only, and one bad database stops the whole run with nothing changed. The output then names the `database` and a `reason`: `not-a-file`, `empty`, `not-a-database`, `unreadable`, `unexpected-schema` (something that this code creates is missing or has another definition, or the schema version is not supported), `unsafe-schema` (a trigger that is not the server's own, a foreign key or a virtual table, because a delete could then reach other rows), `damaged` or `no-identity-metadata`. A missing optional database is listed under `absent` and is not an error. The cleaned tables, and the `study_sync.db` tables that prove which user IDs exist, must have exactly the server's columns. Other extra plain tables, indexes and columns are allowed. `study_sync.db` is accepted in schema versions 1, 2 and 3, because the server migrates it only when a sync request opens it. For the other databases an old schema is refused until the server itself has opened that database once. With `--apply` the schema is checked again on the writing connection, and a run stops if the schema changes between batches. Do not create or edit a database by hand to clear a refusal.
+
+Counting uses read-only connections. A closed WAL database is read into memory, because SQLite would otherwise leave `-wal` and `-shm` files beside it. If the server has the database open, or it is larger than 256 MiB, it is opened with `mode=ro`; SQLite may then touch or leave those two helper files, but never the database or the content of the WAL.
+
+**Limits of secure deletion**
+
+- It works from the moment it is on. Text that SQLite copied or freed earlier **with the setting off** can survive an erasure. Reproduced: rows written with it off left 22 traces after a complete erasure, and none when it had been on. The Owner's live check showed it on, but not since when. Only `VACUUM` rewrites the file (decision E1).
+- While any connection is open, deleted text can remain in the `-wal` file. It goes when the last connection closes, which is why an erasure runs with the service stopped.
+- It does not change existing snapshots, pre-upgrade archives, or blocks the file system or provider has already freed. Section 2.6 still applies.
+
+**Log retention: scoped proposal, not applied**
+
+A setting in `journald.conf` would change the whole server. This one covers only the account service. The Owner fills in the period.
+
+```ini
+# /etc/systemd/system/language-guard.service.d/log-namespace.conf
+[Service]
+LogNamespace=language-guard
+
+# /etc/systemd/journald@language-guard.conf
+[Journal]
+MaxRetentionSec=<period from decision L1>
+MaxFileSec=1day
+```
+
+- `MaxFileSec` is needed. Journald removes whole files, so without it an entry can stay up to a month longer than the period.
+- The change takes effect after `daemon-reload` and a service restart. Logs are then read with `journalctl --namespace=language-guard -u language-guard.service`. Any runbook command or script that reads this service's log must be changed at the same time.
+- Old entries stay in the main journal. This proposal does not delete them.
+- To undo it, remove both files, run `daemon-reload` and restart the service.
+- It was not tested on a systemd host. Test it in staging first.
+- Caddy is separate. Its access log is off in the repository template, but the live file differs, and its error log can hold IP addresses. Run the read-only checks in Section 1.3 before choosing. The same `LogNamespace=` drop-in is possible for Caddy.
+
+**Decisions for the Owner**
+
+| # | Decision | Recommendation |
+|---|---|---|
+| R1 | Approve the values in the clean-up table | Approve. They delete only rows without effect |
+| R2 | What starts the clean-up | The daily timer `language-guard-cleanup.timer` (template, not installed), after one count-only run. The alternative is a manual weekly run, which can be forgotten |
+| E1 | Whether to run one `VACUUM` of `accounts.db` and `study_sync.db` to remove possible older traces | Only if secure deletion may have been off before. It needs the service stopped, a verified fresh backup, free disk space and a separate approval |
+| L1 | Log period for the account service | Owner's choice. 30 days was the earlier example, not a decision |
+| L2 | Whether and for how long Caddy may log IP addresses | Decide after the live inspection |
+
+**After deployment (Owner only).** The code files are part of the normal `--public-beta` deployment and need no database migration. The timer and the log change are separate steps.
+
+1. Count only, then read the output:
+   ```bash
+   cd /opt/language-guard && sudo -u guard venv/bin/python account_server.py cleanup
+   ```
+2. Check that a good new snapshot exists. After approval of R1, run it with `--apply` and repeat step 1. Every count must be 0, apart from rows that expired in between.
+3. Only after approval of R2, install the two templates and enable the timer.
+
+To undo: disable the timer and roll back the code. Deleted rows are not restored, and nothing uses them. Older snapshots keep them until rotation. After restoring one, reconcile first and then run the clean-up.
+
+**Handoff to `langstudyguard-web`** (not edited here). The Privacy Notice must keep describing the behaviour in Sections 1.1 and 1.2 until the clean-up runs on the server. After that, and only with the approved values, it can say: with a clean-up that runs every day, codes and unfinished registrations are removed within two days after they expire, expired sessions within a day, limit records within two days after the request, and daily usage counts within 16 days. Backups can hold older copies. Give no log period before L1 and L2 are decided and applied. This is input for the notice, not legal approval.
+
 ## 2. Access and erasure requests
 
 ### 2.1 Deadline

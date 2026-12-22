@@ -8,6 +8,7 @@ Quản trị tài khoản CLI:
     python account_server.py password ten_tai_khoan
     python account_server.py list
     python account_server.py disable ten_tai_khoan
+    python account_server.py cleanup [--apply]
 """
 
 from __future__ import annotations
@@ -153,6 +154,26 @@ _FORBIDDEN_REGISTRATION_PII_FIELDS = frozenset(
         "identity_document",
         "passport",
         "national_id",
+    }
+)
+
+
+_LOG_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+_LOG_ROUTES = (
+    _AUTH_PUBLIC_PATHS
+    | sync_http.SYNC_PATHS
+    | {
+        "/",
+        "/api/account/data-request",
+        "/api/enrich",
+        "/api/grade",
+        "/api/lemmatize",
+        "/api/listening",
+        "/api/logout",
+        "/api/password",
+        "/api/preferences/consent",
+        "/api/reading",
+        "/api/session",
     }
 )
 
@@ -719,8 +740,32 @@ class Handler(BaseHTTPRequestHandler):
                 _LEMMATIZE_GUARD.release(uid)
             _AI_QUOTA_GUARD.release(uid, "lemmatize")
 
-    def log_message(self, fmt, *args):
-        sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+    # The request line, the path and the standard library's error texts are written by the
+    # visitor and can hold personal data or credentials. Only values from fixed lists and the
+    # numeric status are logged, never those texts, not even shortened or escaped.
+
+    def _log_fields(self, status) -> None:
+        method = getattr(self, "command", None)
+        # The method is None until a request line was accepted; a path is then not from it.
+        route = getattr(self, "path", None) if method else None
+        sys.stderr.write(
+            "%s - method=%s route=%s status=%s\n"
+            % (
+                self.address_string(),
+                method if method in _LOG_METHODS else "other" if method else "invalid",
+                route if route in _LOG_ROUTES else "other" if method else "invalid",
+                int(status) if isinstance(status, int) else "-",
+            )
+        )
+
+    def log_request(self, code="-", size="-"):
+        self._log_fields(code)
+
+    def log_error(self, format, *args):
+        """An error answer is logged by ``log_request``. Its text repeats the request."""
+
+    def log_message(self, format, *args):
+        """Nothing in this server logs free text through the request handler."""
 
     def _send(self, status: int, payload: dict):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -902,11 +947,17 @@ def _lemmatize(payload: dict) -> dict:
     return validated.as_dict()
 
 
+class _Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        # The default prints a traceback, whose last line can quote the request.
+        sys.stderr.write("[server] connection failed: %s\n" % type(sys.exc_info()[1]).__name__)
+
+
 def serve():
     if not config.looks_like_api_key(config.OPENAI_API_KEY):
         print("Can OPENAI_API_KEY trong .env tren may dev. Key khong dua cho nguoi hoc.")
         return 1
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    server = _Server((HOST, PORT), Handler)
     print(f"Account server: http://127.0.0.1:{PORT}")
     if HOST in ("127.0.0.1", "localhost", "::1"):
         print("Chi nghe noi bo. Nguoi hoc vao qua HTTPS.")
@@ -958,6 +1009,24 @@ def _password():
     return 0
 
 
+def _cleanup(arguments: list) -> int:
+    """Count expired rows, or delete them with ``--apply``. Prints counts only."""
+    if arguments not in ([], ["--apply"]):
+        print("Dung: python account_server.py cleanup [--apply]")
+        return 2
+    apply = bool(arguments)
+    try:
+        result = account_store.purge_expired_records(apply=apply)
+    except Exception as error:
+        refusal = {"applied": False, "refused": type(error).__name__}
+        if isinstance(error, account_store.CleanupRefusedError):
+            refusal.update(database=error.database, reason=error.reason)
+        print(json.dumps(refusal))
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return 0 if result["complete"] or (not apply and not result["errors"]) else 1
+
+
 def main():
     command = sys.argv[1] if len(sys.argv) > 1 else "serve"
     if command == "add":
@@ -980,9 +1049,11 @@ def main():
             return 1
         print("Da khoa tai khoan.")
         return 0
+    if command == "cleanup":
+        return _cleanup(sys.argv[2:])
     if command == "serve":
         return serve()
-    print("Lenh: serve, add, password, list, disable")
+    print("Lenh: serve, add, password, list, disable, cleanup [--apply]")
     return 1
 
 

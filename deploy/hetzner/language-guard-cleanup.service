@@ -1,0 +1,15 @@
+# TEMPLATE ONLY. Not installed and not enabled by setup.sh or the deploy script.
+# Whether and how the clean-up runs is an open Owner decision (GDPR-RET-01).
+[Unit]
+Description=Remove expired Language Guard codes, sessions and limit rows
+
+[Service]
+Type=oneshot
+User=guard
+Group=guard
+WorkingDirectory=/opt/language-guard
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ExecStart=/opt/language-guard/venv/bin/python account_server.py cleanup --apply
+TimeoutStartSec=300
