@@ -1,0 +1,183 @@
+# GDPR operations: retention, requests, breaches and archive removal
+
+> Status: **DRAFT, pending Tech Lead review.** Documentation only. A documented step does not authorize running it: every production command is Owner-only.
+> Register, legal assessments, transfer checklist and open decisions: [PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md](../plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md).
+> Exact erasure and restore commands: [PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md](PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md) Section 6. They are not repeated here.
+> Never put request details, exports, names, addresses or incident evidence in Git, issues, pull requests or chat.
+
+## 1. What is really kept, and for how long
+
+Read from the source at `8f044268a8d4`. The password-reset, session, pending-registration, `auth_hits`, `ai_quota.db` and `secure_delete` behaviour was also reproduced on 2026-12-22 with synthetic data in a temporary folder. The live server was not inspected.
+
+### 1.1 Databases
+
+"Validity" is when a record stops working. It is not when the row is deleted.
+
+| Data | Validity | When rows are actually deleted |
+|---|---|---|
+| `pending_registrations` (email, password hash, code hash) | 15 minutes | More than 24 hours after expiry (failed sends about 1 hour after creation), but **only when someone starts a registration with a new email**. While registration is closed, nothing removes them |
+| `password_reset_codes` (email, code hash) | 15 minutes | Undelivered rows: at that user's next reset request, after 1 hour. **Used and expired rows: never**, except by erasure |
+| `sessions` (token, user ID) | 30 days | At logout, password change or reset, deactivation or erasure. **Expired rows: never** otherwise |
+| `auth_limits.db` `auth_hits` (hashed IP, email, username or user ID) | 15 minutes to 24 hours | Only when the **same** bucket is used again. **A bucket that is never used again stays**, for example an IP address seen once |
+| `auth_limits.db` `email_daily_usage` (counts only) | 1 day | Older than 14 days, when the next email is sent |
+| `ai_quota.db` request times | 60 seconds | At the next successful AI request on the same route |
+| `ai_quota.db` daily counts | 1 day | Older than 14 days, at the next successful AI request |
+| `lemmatize_quota.db` | 60 seconds / 1 day | Same rules, at the next successful `/api/lemmatize` request |
+| `data_requests` | None | Only by erasure of the account |
+| `users`, `study_sync.db` | Life of the account | Only by erasure. Words deleted by the user leave a deletion record and earlier versions in the change history |
+| Erased-account identity records | None | Never. Reviewed every 12 months (assessment 3.2) |
+
+So "14 days" and "24 hours" are clean-up rules that run on later activity, **not guaranteed maximum periods**. Do not publish them as maximums.
+
+### 1.2 Backups, archives and logs
+
+| Item | Behaviour |
+|---|---|
+| `accounts.db` snapshots (`/var/backups/language-guard`) | The **14 newest** scheduled snapshots. Not a guaranteed 14 days: if the timer stops, old ones stay |
+| `study_sync.db` snapshots (`…/study-sync`) | Also the 14 newest. The timer was recorded as active on 2026-11-24; confirm it is |
+| Pre-upgrade archives (`/var/backups/language-guard-admin/updates/<backup-id>/`) | `accounts-pre-migration.db` is a full copy of `accounts.db`. No automatic removal. Section 5 |
+| Off-site backup | Not configured |
+| App log (systemd journal) | Method, path, status and error type. Behind Caddy the logged address is the loopback proxy. No email, code, token or learning text was found in the log calls |
+| Caddy log | The repository's template turns on no access log. Caddy's error log can include visitor IP addresses. **The live Caddyfile differs and was not inspected** |
+| Journal retention | **No limit is defined in this repository.** By default systemd limits size, not age |
+
+### 1.3 Gaps and proposed remedies
+
+Nothing below was executed. **Remedies A–C change the product or the server: STOP until the Tech Lead and Owner approve each one.**
+
+| Gap | Finding |
+|---|---|
+| G1 | Used and expired password-reset rows, with the email address, are never removed |
+| G2 | Expired session rows are never removed. Tokens are stored unhashed, so a stolen database or snapshot would contain usable tokens for sessions that are still valid |
+| G3 | Rate-limit rows for buckets that are not used again are never removed |
+| G4 | Old pending registrations, including password hashes, stay while registration is closed |
+| G5 | Quota rows of a quiet service stay past 14 days |
+| G6 | No time limit for the journal, and the live Caddy logging is unknown |
+| G7 | Erased data can stay readable in free space of the database file, and be copied into new snapshots, if SQLite's `secure_delete` is off. The code does not set it. Reproduced: with it off, an erased email was still in the live file **and** the next snapshot although the erasure reported `complete`; with it on, it was gone. Ubuntu's own Python has it on by default |
+
+- **Remedy A (backend, closes G1, G3, G4, G5 and the expired rows in G2).** One small function that deletes only rows that no longer have any effect: reset codes and pending registrations 24 hours after expiry, expired sessions, rate-limit rows older than 24 hours, quota rows older than 14 days. It must never touch `users`, `data_requests`, the identity records or `erasure_journal`, and must keep the rule against deleting unexpired `auth_limits` rows. Needs tests. How it is triggered is part of the approval.
+- **Remedy B (backend, closes G7).** Set `PRAGMA secure_delete=ON` on every connection that deletes personal data, with a test. Storing only a hash of session tokens (rest of G2) is a larger change that affects active sessions; handle it separately.
+- **Remedy C (server, closes G6).** Owner chooses a journal time limit, for example 30 days, after checking the live settings.
+
+**Read-only checks for the Owner (they change nothing):**
+```bash
+sudo -u guard /opt/language-guard/venv/bin/python -c "import sqlite3; print(sqlite3.connect(':memory:').execute('PRAGMA secure_delete').fetchone())"   # (1,) = on
+sudo journalctl --disk-usage
+systemd-analyze cat-config systemd/journald.conf | grep -iE '^(MaxRetentionSec|SystemMaxUse|MaxFileSec|Storage)='
+sudo grep -nE '^\s*(log|output|format|roll_)' /etc/caddy/Caddyfile
+systemctl list-timers 'language-guard*' --no-pager
+```
+If the first line prints `(0,)`, tell the Tech Lead **before** carrying out any erasure.
+
+## 2. Access and erasure requests
+
+### 2.1 Deadline
+
+- Reply **without undue delay and within one month of receipt**. Count from the day the request arrives, by any route, not the day it is noticed. Example: received 10 January, reply by 10 February.
+- For complex or numerous requests the period can be extended by up to two further months. The person must be told, with reasons, within the first month.
+- If a request is refused, say why within one month and mention the right to complain to the Autoriteit Persoonsgegevens and to go to court.
+
+### 2.2 Intake
+
+1. Requests arrive as a row in `data_requests` (from a signed-in user) or as an email. **The server sends the Owner no alert.** Check both at least weekly with the read-only query in the runbook, Section 6.
+2. Write each request in the **private request log**: reference, date received, route, type, user ID, deadline, identity check, actions, date closed. Do this first: erasure deletes the `data_requests` row, so this log is the only remaining proof.
+3. Confirm receipt.
+
+### 2.3 Identity check
+
+- **Request from a signed-in account:** the session is normally enough. Ask for more only if there is a real doubt.
+- **Request by email:** it must come from, or be confirmed by a reply from, the verified email address of the account. A "From" line alone can be forged, so send a message to the stored address and wait for the answer.
+- **Older accounts without an email:** ask the person to sign in and submit the request there.
+- Do not ask for an identity document by default. Never ask for a password or code.
+- If the check fails, release and delete nothing, and explain what is missing.
+
+### 2.4 Access
+
+1. Collect the data read-only, following the export list in the runbook, Section 6. Add sign-in session expiry times and any open verification or reset records (dates only).
+2. Never include password hashes, salts, code hashes, session tokens or other people's data.
+3. Include the information Article 15 requires: purposes, categories, recipients, retention, rights, source, and transfers with their safeguards. Take it from the register. State open items honestly.
+4. Say that snapshots contain older copies of the same data, and that records on the user's own device are not on the server.
+5. Deliver to the verified address in a protected file, with the password through another route. Delete the working copy after delivery, mark the request `completed` as in the runbook, and close the log entry.
+
+### 2.5 Erasure
+
+1. Confirm the user ID **and** the account name or email. Tell the person that erasure is final and offer an export first.
+2. Note the newest `accounts-*.db` and `study-sync-*.db` snapshot and every pre-upgrade archive that still exists.
+3. Run the runbook procedure with the service stopped. It is finished only at `'complete': True`. **Never use raw SQL.**
+4. Copy the identity ledger as the runbook says and start the service.
+5. Reply: what was erased; that older snapshots still hold a copy until newer ones replace them, and pre-upgrade archives until their removal date; that an ID number and times are kept so the ID is never reused and a restored backup is erased again; that local data on their computer is theirs to delete. **Do not promise a fixed number of days for backups.**
+6. Data already sent to OpenAI or Resend follows their retention. Neither receives an account ID from the app. Resend holds the email address, so if a copy may still be there, use the provider's own deletion route.
+
+### 2.6 Backup reconciliation
+
+- Keep the log entry open until no snapshot from before the erasure is left in either folder and every older archive is removed. Check by the timestamp in the file name (UTC).
+- Do not delete rolling snapshots by hand to speed this up. Faster removal needs an Owner decision and a check that a good newer snapshot exists.
+- **After any restore, `reconcile_after_restore()` is mandatory before the service starts** (runbook, Section 6). It erases every recorded person again. A restored `study_sync.db` counts too.
+
+## 3. Personal-data breach
+
+A breach is any loss, change, disclosure or unavailability of personal data, including a lost backup or an email to the wrong person.
+
+| Who | Responsible for |
+|---|---|
+| Owner (controller) | Every decision, the 72-hour clock, notifying the authority and the people affected, the private incident log |
+| Tech Lead | Technical assessment, containment plan, approving any fix |
+| Agents | Report to the Owner at once, keep evidence unchanged, take no production action without authorization |
+| Hetzner, OpenAI, Resend | Tell the controller without undue delay (public terms of OpenAI and Resend; confirm for Hetzner in the Owner's copy) |
+
+1. **Start the clock.** Write down when the Owner became aware (UTC). A provider's notice counts.
+2. **Contain** with the existing controls: close registration, `AI_EMERGENCY_DISABLE=1`, or stop the service (runbook, Sections 3.7 and 5). Replace exposed keys. Do not delete logs, databases or the ledger.
+3. **Assess:** which data, how many people, whether passwords, tokens or learning text are included, likely harm. If a database or snapshot leaked, treat its unexpired sessions as compromised.
+4. **Authority:** notify the Autoriteit Persoonsgegevens **within 72 hours** of becoming aware, unless a risk to people is unlikely. If information is missing, notify in time and complete it later. If late, give the reason.
+5. **People affected:** if the risk is high, tell them without undue delay, in plain language: what happened, likely effects, what was done, what they can do, contact.
+6. **Record every breach**, also those not notified, with facts, effects, action and the reason for the decision.
+7. **Afterwards:** cause, fix, and whether the register needs a change.
+
+The EU "Digital Omnibus" proposal would change these breach rules. In October 2026 it was still a [negotiating position, not law](https://legal247.no/en/insights/digital-omnibus-gdpr/). The 72-hour rule above applies until a change takes effect.
+
+## 4. Yearly check
+
+Every 12 months, and before registration opens: register and legal bases; both legitimate-interest assessments, including the erased-account review; provider and transfer checklist; Section 1 against the current code; open requests, breaches and archives.
+
+## 5. Manual removal of pre-upgrade archives
+
+**Rule (Owner):** remove a pre-upgrade archive **30 days after its deployment was verified as successful**, unless a hold applies. Removal is manual. No timer or script may do it.
+
+**What is removed:** `accounts-pre-migration.db`, the only file in the archive that holds user data. It is not listed in `manifest.txt`, so the code files stay usable for a compatible rollback. An archive made with `--set-model` also holds a copy of `.env` with secrets: decide about that file separately, because rollback needs it.
+
+**Never remove under this procedure:** `public-beta-activated.marker`, any identity ledger or its root-only copy, rolling snapshots, live databases, or `manifest.txt` and `files/`.
+
+**Schedule**
+
+| Archive | Verified | Due |
+|---|---|---|
+| `20261222-085348-RuWYvM` (PR #51) | 2026-12-22 | **2027-01-21** |
+| Older archives, including PR #50 | Date to be taken from the Owner's records | Verification date + 30 days |
+
+**Holds.** The Owner may postpone for one of these reasons only, written in the private archive log with a new review date at most 30 days ahead:
+- **Recovery:** the deployment is unstable, or no newer good snapshot exists.
+- **Security:** the archive is evidence in an open incident.
+- **Legal:** a claim, an authority's request or a legal duty needs it.
+
+**Steps (Owner only, one archive at a time)**
+
+1. List the archives. This changes nothing:
+   ```bash
+   sudo find /var/backups/language-guard-admin -name 'accounts-pre-migration.db' -printf '%TY-%Tm-%Td %s bytes %p\n'
+   ```
+2. Check all of these. If one fails, stop and record a hold:
+   - 30 days have passed since verification, and no hold applies.
+   - `language-guard.service` is healthy, and no restore, rollback or unfinished erasure is in progress.
+   - A newer scheduled snapshot exists and passes this check, which prints `ok`:
+     ```bash
+     sudo -u guard bash -c 'f=$(ls -1 /var/backups/language-guard/accounts-*.db | tail -1); echo "$f"; /usr/bin/python3 -I -c "import sqlite3,sys; print(sqlite3.connect(\"file:\"+sys.argv[1]+\"?mode=ro&immutable=1\", uri=True).execute(\"PRAGMA integrity_check\").fetchone()[0])" "$f"'
+     ```
+3. Write the backup ID, file size, reason and date in the private archive log **before** removing anything.
+4. Remove exactly one file, by its full path, with no wildcard. `rm -i` asks for confirmation:
+   ```bash
+   sudo rm -i -- /var/backups/language-guard-admin/updates/<backup-id>/accounts-pre-migration.db
+   ```
+   `shred` gives no guarantee on journaling file systems or virtual disks, so do not claim forensic destruction.
+5. Run step 1 again, confirm that only that file is gone, and complete the log entry. Then update open erasure requests that were waiting for it (Section 2.6).
+
+If a provider snapshot of the whole server exists, it contains the same archives. Include it in the review.

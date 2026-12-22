@@ -1,0 +1,125 @@
+# Public Beta GDPR register, legitimate-interest assessment and transfer checklist
+
+> Status: **DRAFT, pending Tech Lead review and Owner sign-off.** Not legal advice, not a certification, and not a claim that the service is compliant.
+> Checked against `main` at `8f044268a8d45305c624a22b11ac8fd704a3cb97` (`app/` and `deploy/` identical to production `7994dc59f467`) on 2026-12-22. "Source" means read in this repository. "Owner" means stated by the Owner. Nothing here was observed on the live server.
+> This repository is public. The controller's name, signed agreements, account references, request logs and incident logs stay in the Owner's private compliance register.
+> How to act on a request, an incident or an old archive: [GDPR_OPERATIONS.md](../procedures/GDPR_OPERATIONS.md). Real retention behaviour and its gaps are also there (Section 1).
+
+## 1. Controller and scope
+
+- **Controller:** the Owner, an independent developer in the Netherlands (full identity in the private register and, before launch, in the website Privacy Notice). Contact: `mrbin12192003@gmail.com`.
+- **Service:** Free Public Beta, registration for people aged 18 or older. Registration is currently **closed**.
+- **People concerned:** registered users, people who started a registration, and people who write to the contact address.
+- **Hosting:** one Hetzner server in Falkenstein, Germany (`fsn1`) (Owner).
+- **Why a register is kept:** the exemption for small organisations in GDPR Article 30(5) does not cover processing that is more than occasional. Running user accounts is continuous.
+- **Not covered:** `langstudyguard-web`, which is documented by its own repository.
+
+## 2. Register of processing activities (Article 30 draft)
+
+Legal bases are **proposals** until the Owner signs them off. Retention is summarised; the exact behaviour is in [GDPR_OPERATIONS.md](../procedures/GDPR_OPERATIONS.md) Section 1.
+
+| # | Activity and purpose | Data | Proposed legal basis (Art. 6(1)) | Recipients | Retention |
+|---|---|---|---|---|---|
+| P1 | **Account and sign-in** | User ID, username, email, password hash and salt, status, plan and feature flags, timestamps; session tokens with expiry | (b) contract | Hetzner | Until erasure. Session validity 30 days |
+| P2 | **Email verification and password reset** | Email, hash of the one-time code, attempt count, expiry; pending registrations also hold a password hash and the preference and 18+ flags | (b) contract | Hetzner; Resend (address and message, including the code) | Code valid 15 minutes. Rows stay longer |
+| P3 | **18+ eligibility** | `age_confirmed_18_plus` and time of confirmation. No date of birth or identity document | (f) legitimate interest, Section 3.1 | Hetzner | With the account |
+| P4 | **Cloud Sync of learning data** | Vocabulary, meanings and examples the user enters, answers, results, progress, device ID, preferences | (b) contract | Hetzner | Until erasure |
+| P5 | **AI features** (grading, reading, listening, enrichment, word lookup in context) | Words, meanings, sentences, language and level. No user ID, name, email, password, code or token is sent | (b) contract | Hetzner; OpenAI | Not stored in the server databases. OpenAI: Section 4 |
+| P6 | **AI quota and cost control** | User ID, route, day, counts, request times | (f) legitimate interest: fair use and cost limits | Hetzner | 14-day rule, applied on later use |
+| P7 | **Abuse protection** | Hashes of IP address, email, username or user ID, with time | (f) legitimate interest: security | Hetzner | Longest window 24 hours. Rows can stay longer |
+| P8 | **Service logs** | Time, method, path, status, error type. The app logs the proxy's address, not the visitor's. Caddy's own logs can hold IP addresses | (f) legitimate interest: security and fault finding | Hetzner | No limit defined in this repository |
+| P9 | **Backups and pre-upgrade archives** | Copies of P1–P4 data | (f) legitimate interest, supporting Article 32 | Hetzner | 14 newest scheduled snapshots; archives removed by hand after 30 days |
+| P10 | **Data-subject requests** | Request type, status, time, user ID; emails and the private request log | (c) legal obligation | Hetzner; Google as the mailbox provider | Database row until erasure. Private log: decision D5 |
+| P11 | **Erased-account identity records** | User ID and erasure times; short-lived hashed keys while an erasure is unfinished | (f) legitimate interest, Section 3.2 | Hetzner | Reviewed every 12 months |
+| P12 | **Research preference** | `research_opt_in` and time | (a) consent, if research ever starts | Hetzner | With the account. No analytics exist, so nothing is processed for research |
+
+**Notes**
+
+- User IDs, quota counters and the hashed buckets are **pseudonymous personal data**, not anonymous data. The hashes have no secret key, so someone could test a guessed email or IP address against them.
+- Learning text is free text. Users can type personal or sensitive details about themselves or others. The Privacy Notice should ask them not to.
+- Operational alerts (Brevo, Telegram) carry service status and backup file names to the Owner. No user data was found in their source.
+- **Desktop `v1.6.1` contacts some services directly from the user's computer**, so each sees the user's IP address: MyMemory (`api.mymemory.translated.net`, receives the word or phrase when no local dictionary entry is found), WikDict (dictionary download) and GitHub (update check). None of them receives account data. None is in the Owner's list of agreements: decision D3.
+- Practice records, sentence history and guest data stay on the user's device. Server erasure does not remove them.
+
+**Security measures (source):** HTTPS through Caddy, backend on loopback only; `scrypt` password hashes (older accounts PBKDF2 until changed); one-time codes stored as keyed hashes with 5 attempts; rate limits; sessions revoked on password reset; server-side secrets in a `0600` file; `0600` backups; separate service users; retryable erasure with an identity ledger. **Known limits:** session tokens are stored unhashed, there is no off-site backup, and backups are not encrypted by the application.
+
+## 3. Legitimate-interest assessments (proposed)
+
+Method: EDPB Guidelines 1/2024, [version 2.0, 10 November 2026](https://www.edpb.europa.eu/system/files/2026-11/edpb_guidelines_202401_legitimateinterest_v2_en.pdf): a legitimate interest, necessity, and a balance against the person's interests. Both assessments must be signed off **before registration opens**.
+
+### 3.1 18+ attestation
+
+| Test | Assessment |
+|---|---|
+| **Interest** | Offer the beta only to adults, and be able to show that each new user confirmed this |
+| **Necessity** | One yes/no value and one time. Without a record, the rule cannot be shown to have been applied. Asking for a date of birth or an identity document would collect more, so both are refused (`400`) |
+| **Impact and expectations** | Low. The question is asked openly at sign-up, the answer reveals only "adult", and it is not used for profiling or shared |
+| **Safeguards** | Strict server-side check, no birth data, deleted with the account |
+| **Limits** | A self-declaration does not prove age. Accounts from before PR #51 have no confirmation recorded (`0`) and must not be described as confirmed |
+| **Proposed result** | The interest is not overridden. If a user is found to be under 18, close and erase the account |
+| **Review** | Every 12 months, or when the age rule or sign-up flow changes |
+
+### 3.2 Minimal erased-account identity records
+
+**Records:** `erased_user_ids` and `last_allocated_user_id` in `accounts.db`; `accounts.identity-ledger.json`; the receipt `erased_user:<id>` in `auth_limits.db`; `erasure_journal` only while an erasure is unfinished. They hold a number and times, never a name, email or a hash of either once the erasure is complete.
+
+| Test | Assessment |
+|---|---|
+| **Interest** | Never give an old user ID to a new person, which could show them someone else's data; and erase a person again if an older backup is restored |
+| **Necessity** | A highest-ID counter alone prevents reuse, but cannot tell which accounts to erase again after a restore. Keeping an email or its hash would be more intrusive. The time is needed to decide whether restored rate-limit rows predate the erasure |
+| **Impact and expectations** | Very low. The number has no meaning outside this service and is not used for contact, analytics or decisions. People may not expect any record after erasure, so the Privacy Notice and the erasure reply must say it |
+| **Safeguards** | Minimal fields, `0600` file, service-only access, no other use |
+| **Remaining link** | The number can still be linked to a person through an older snapshot or the private request log. Treat it as personal data |
+| **Proposed result** | The interest is not overridden, and keeping the record serves the erased person. The legal reviewer must confirm the ground for keeping it after an erasure request (Article 17(1)(c) and 17(3)): decision D2 |
+| **Objection (Art. 21)** | Assess each one individually and record the reasons. The burden of showing compelling grounds is on the controller |
+
+**Periodic retention review (every 12 months; first by 2027-12-22; also after a restore, an architecture change or an objection).** Record in the private register: number of records; whether any snapshot or archive could still bring an erased account back; whether fewer fields would do; result and date.
+
+**The review never deletes or edits the ledger, the erased IDs or the high-water mark.** Any reduction is a product change that needs Owner and Tech Lead approval and must keep account IDs non-reusable ([invariants.md](../invariants.md)).
+
+## 4. Provider and transfer checklist
+
+**Three different things. Never report one as another.**
+
+1. **Agreement:** a data processing agreement exists (Article 28).
+2. **Transfer mechanism:** the agreement names an adequacy decision (Article 45) or Standard Contractual Clauses, SCCs (Article 46).
+3. **Transfer-impact assessment (TIA):** the controller has assessed the law and practice of the destination for this data and recorded the result.
+
+| | Hetzner | OpenAI | Resend |
+|---|---|---|---|
+| Role and data | Hosting; P1–P11 server data | AI requests (P5) | Verification and reset emails (P2) |
+| 1. Agreement | Obtained (Owner) | Obtained (Owner) | Obtained (Owner) |
+| 2. Mechanism in the provider's **public** terms | EU locations: server data processed only in the EU ([Hetzner](https://docs.hetzner.com/general/company-and-policy/data-protection-at-hetzner)) | EEA customers contract with OpenAI Ireland Ltd.; onward transfers under SCCs or an adequacy decision ([DPA](https://openai.com/policies/data-processing-addendum/)) | Processing mainly in the US; SCCs, and the provider states Data Privacy Framework (DPF) certification ([DPA](https://resend.com/legal/dpa)) |
+| Mechanism confirmed in the Owner's own copy | **OPEN** | **OPEN** | **OPEN** |
+| 3. TIA | Expected not to be needed if EU-only is confirmed. **OPEN** | **NOT COMPLETED** | **NOT COMPLETED** |
+| Provider retention (public) | Set by the controller | Abuse-monitoring logs up to 30 days by default, longer in listed cases ([docs](https://developers.openai.com/api/docs/guides/your-data)) | Email content and logs 30 days on standard plans ([page](https://resend.com/security/gdpr)) |
+
+- **Resend's "EU" region is only a sending region.** Resend states that `eu-west-1` controls routing and that stored data, including message content, is in the **United States**. Never write that Resend keeps this data in the EU.
+- **OpenAI:** data sharing is disabled (Owner) and `store=false` is sent (source). Neither stops abuse-monitoring retention. **Zero Data Retention is not in place and must not be claimed.**
+- **DPF:** the EU–US adequacy decision was upheld by the EU General Court on 3 September 2025 (T-553/23) and an appeal was reported pending in 2026 ([overview](https://europeanmartech.eu/blog/eu-us-data-privacy-framework-2026-status), secondary source). Check its status again before launch.
+
+**To complete for OpenAI and Resend (Owner, evidence kept privately):**
+
+- [ ] Contracting entity, version and date in the Owner's own copy match the public terms.
+- [ ] Transfer mechanism, and SCC module where used, written down.
+- [ ] If relying on DPF: active listing for the exact legal entity and data type checked on the official DPF list, with date.
+- [ ] If relying on SCCs: TIA written, covering destination, data, access laws and practice, extra measures and conclusion.
+- [ ] Sub-processor list saved, and change notices sent to a mailbox that is read.
+- [ ] Provider retention, deletion and breach-notice terms recorded.
+- [ ] Repeated every 12 months and whenever a provider, region, plan or adequacy decision changes.
+
+For Hetzner: confirm the `fsn1` location and the sub-processor list in the Owner's copy, and that no snapshot or volume is kept outside the EU.
+
+## 5. Open decisions
+
+| # | Decision | Recommendation |
+|---|---|---|
+| D1 | Approve the legal bases in Section 2 and the assessment in 3.1 | Approve after legal review |
+| D2 | Ground for keeping erased-account records after an erasure request | Approve 3.2 after legal review |
+| D3 | How to treat MyMemory, WikDict and GitHub, which the Desktop app contacts directly | Name them in the Privacy Notice now; have the role question reviewed |
+| D4 | The contact mailbox is a personal Gmail address, so Google receives request emails and no agreement for it is recorded | Decide whether to move privacy mail to a provider with a data processing agreement |
+| D5 | How long to keep the private request and incident logs | Proposal: 24 months after closure, without copies of exported data |
+| D6 | Unused accounts are kept without a limit | Set a rule and publish it; no automatic deletion without a separate approval |
+| D7 | Existing accounts without an 18+ confirmation | Owner confirms their age outside the product, or asks for a confirmation flow later |
+| D8 | Complete the OpenAI and Resend checklist in Section 4 | Complete before registration opens |
+| D9 | Retention gaps in [GDPR_OPERATIONS.md](../procedures/GDPR_OPERATIONS.md) Section 1.3 | Approve remedy A as one small backend change before registration opens |

@@ -359,18 +359,21 @@ A passed private smoke is **not** a decision to open registration, and neither i
 
 ## 6. Retention Classification & Safe Manual GDPR Access / Deletion Procedure
 
+> Workflow, deadlines, identity checks, breach steps, measured retention gaps and the archive-removal procedure: [GDPR_OPERATIONS.md](GDPR_OPERATIONS.md) (draft, pending Tech Lead review). This section keeps the exact erasure and restore commands.
+
 - **Controller & Contact:** Independent individual developer in the Netherlands (`mrbin12192003@gmail.com`). Signed DPAs (Hetzner, Resend, OpenAI — executed 2026-12-21) and private controller details are stored offline by the Owner and **never** committed to Git.
 - **Exact Retention Classification (Never conflate count-based, time-based, archive, and processor retention):**
   1. **Rolling local database backups — COUNT-BASED retention (NOT guaranteed 14-day wall-clock expiry):**
      - `deploy/hetzner/backup_accounts.py` retains the **14 newest** `0600` SQLite snapshots (`KEEP = 14`) in `/var/backups/language-guard`. If the backup timer runs less than daily or is paused/triggered manually, older snapshots can remain on disk longer than 14 calendar days. Do **not** claim all backups automatically expire within 14 calendar days unless time-based pruning is implemented and verified.
   2. **Actual time-based pruning (verified in source code):**
-     - `ai_quota.db` (`ai_window_hits`, `ai_daily_user_usage`, `ai_daily_route_usage`, `ai_daily_combined_usage`), `lemmatize_quota.db` (`window_hits`, `daily_user_usage`, `daily_global_usage`), and `auth_limits.db` (`email_daily_usage`): rows older than **14 days** (`keep_days=14`) are pruned automatically on subsequent requests.
-     - `auth_limits.db` (`auth_hits`): stores SHA-256 bucket digests only and prunes expired timestamps per bucket on next access.
-     - `pending_registrations`: expired rows older than **24 hours** past expiry are pruned on subsequent registrations.
+     - `ai_quota.db` (`ai_window_hits`, `ai_daily_user_usage`, `ai_daily_route_usage`, `ai_daily_combined_usage`), `lemmatize_quota.db` (`window_hits`, `daily_user_usage`, `daily_global_usage`), and `auth_limits.db` (`email_daily_usage`): daily counters older than **14 days** (`keep_days=14`) are pruned by the next successful request of that kind, so a quiet service keeps them longer. Request times are pruned after their 60-second window in the same way.
+     - `auth_limits.db` (`auth_hits`): stores SHA-256 bucket digests only and prunes expired timestamps only when the **same** bucket is used again. A bucket that is never used again is not pruned.
+     - `pending_registrations`: expired rows older than **24 hours** past expiry are pruned only when a later registration with a new email starts, so not while registration is closed.
+     - **Not pruned at all:** used or expired `password_reset_codes`, expired `sessions`, and `data_requests` (removed only by erasure). Proposed remedies: [GDPR_OPERATIONS.md](GDPR_OPERATIONS.md) Section 1.3.
   3. **Offsite backups (Phase 18B.9):**
      - Currently **PAUSED / NOT CONFIGURED** (Google Drive not configured; no active offsite upload schedule).
   4. **Root-owned pre-migration / deployment archives:**
-     - `/var/backups/language-guard-admin/updates/<backup-id>/accounts-pre-migration.db` (`root:root`, `0600`, excluded from `manifest.txt`) is **NOT automatically rotated** by `backup_accounts.py`. The Owner must manually review and securely delete (`shred -u` / `rm`) superseded pre-migration DB archives on a documented maintenance schedule (e.g. within 14–30 days after upgrade stability is confirmed) so erased user data does not linger indefinitely in root-owned archives.
+     - `/var/backups/language-guard-admin/updates/<backup-id>/accounts-pre-migration.db` (`root:root`, `0600`, excluded from `manifest.txt`) is **NOT automatically rotated** by `backup_accounts.py`. Owner rule: remove the archive manually **30 days after the deployment was verified as successful**, unless a documented recovery, security or legal hold applies. For PR #51 that is **2027-01-21**. Follow [GDPR_OPERATIONS.md](GDPR_OPERATIONS.md) Section 5; no automatic removal.
   5. **OpenAI processor handling (three distinct controls):**
      - **Data sharing / training:** Disabled across all three categories in OpenAI org settings (Owner-verified 2026-12-21).
      - **API content storage:** Disabled via explicit `store=False` in `OpenAIProvider._build_chat_kwargs()` on official OpenAI endpoints (zero account PII, passwords, OTPs, or tokens sent in AI payloads).
