@@ -1,15 +1,17 @@
 # Public Beta Backend Upgrade, Private Smoke, Activation, Pause & Recovery Procedure
 
 > Status:
-> - **Live Production VPS (Deployed):** PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50) is **ALREADY DEPLOYED** on production at canonical `main` `1bab9a279188065e33fb214b66cf3f9296d47e64` with verified Public Beta accounts, durable root activation marker (`/var/backups/language-guard-admin/public-beta-activated.marker`), Resend credentials (`RESEND_API_KEY`, `EMAIL_PROVIDER=resend`), `OTP_HMAC_SECRET`, existing website routing (`/etc/caddy/Caddyfile`), `OPENAI_MODEL=gpt-6-luna` (OpenAI SDK `3.20.0`), and **`PUBLIC_REGISTRATION_ENABLED=0`** (public signup CLOSED).
-> - **PR [#51](https://github.com/nguyenthaibinh19/EnglishApp/pull/51) (Merged / Undeployed):** Branch `feat/public-beta-privacy-and-age-closure` (impl `5a5e8742eca8abe8b81088790a5a2d6cc55436e3` + recovery closures `d2b88f5b603866fd4680b25d19b189107ce84661`, `14078cade23d9c1749014d3d0b7bb0b5a066ea65`, `TECH LEAD ACCEPTED` at review HEAD `333c6da2ac52bcb853bf29f13db9164514802a9c`, merge commit `f90176cadc05f693d65ce927205c2f834ace40a9`) adds server-side **18+** registration attestation (`"age_confirmed_18_plus": true`), OpenAI `store=False` on official endpoints, monotonic non-reusable `user_id` allocation + `erased_user_ids` ledger + `erase_account_records()` GDPR erasure helper, and Beta-to-Beta upgrade/recovery verification. **PR #51 production upgrade: NOT STARTED. PR #51 live verification: PENDING. Public registration: CLOSED.**
-> - **Coordinated Website Dependency:** Before opening public registration after PR #51 deploys, `langstudyguard-web` must ship its coordinated **18+** update submitting `"age_confirmed_18_plus": true` on `POST /api/register` and updating visible eligibility copy to **18+**.
+> - **Live Production VPS (Deployed):** PR [#51](https://github.com/nguyenthaibinh19/EnglishApp/pull/51) is **DEPLOYED** on production at canonical `main` `7994dc59f4670c6636bc13382e2fa5bbfdfa3365` (dark deployment executed by the Owner, 2026-12-22; previous production `1bab9a279188065e33fb214b66cf3f9296d47e64`, PR [#50](https://github.com/nguyenthaibinh19/EnglishApp/pull/50)) with verified Public Beta accounts, durable root activation marker (`/var/backups/language-guard-admin/public-beta-activated.marker`), Resend credentials (`RESEND_API_KEY`, `EMAIL_PROVIDER=resend`), `OTP_HMAC_SECRET`, existing website routing (`/etc/caddy/Caddyfile`), `OPENAI_MODEL=gpt-6-luna` (OpenAI SDK `3.20.0`), and **`PUBLIC_REGISTRATION_ENABLED=0`** (public signup CLOSED).
+> - **PR [#51](https://github.com/nguyenthaibinh19/EnglishApp/pull/51) (Merged / Deployed dark):** Branch `feat/public-beta-privacy-and-age-closure` (impl `5a5e8742eca8abe8b81088790a5a2d6cc55436e3` + recovery closures `d2b88f5b603866fd4680b25d19b189107ce84661`, `14078cade23d9c1749014d3d0b7bb0b5a066ea65`, `TECH LEAD ACCEPTED` at review HEAD `333c6da2ac52bcb853bf29f13db9164514802a9c`, merge commit `f90176cadc05f693d65ce927205c2f834ace40a9`) adds server-side **18+** registration attestation (`"age_confirmed_18_plus": true`), OpenAI `store=False` on official endpoints, monotonic non-reusable `user_id` allocation + `erased_user_ids` ledger + `erase_account_records()` GDPR erasure helper, and Beta-to-Beta upgrade/recovery verification. **PR #51 production upgrade: COMPLETED (Owner-provided evidence in `.ai/current_state.md`). Private registration smoke (Section 3): NOT STARTED. Public registration: CLOSED.**
+> - **Coordinated Website Dependency:** Before opening public registration, `langstudyguard-web` must ship its coordinated **18+** update submitting `"age_confirmed_18_plus": true` on `POST /api/register` and updating visible eligibility copy to **18+**.
 > - **Compliance Status (2026-12-21):** Hetzner, Resend, and OpenAI DPAs executed & reviewed by Owner (kept offline; never committed to Git); OpenAI API data sharing disabled across all three categories; `OpenAIProvider` explicitly sets `store=False` on official OpenAI endpoints (distinct from OpenAI's DPA/API abuse-monitoring retention — see Section 6).
-> - **Authorization Rule:** A documented procedure does not authorize execution. PR #51 is approved and merged; the production upgrade still requires explicit Owner SSH execution (Section 2A).
+> - **Authorization Rule:** A documented procedure does not authorize execution. The PR #51 production upgrade is complete. Private smoke (Section 3) and public registration (Section 4) each still need their own explicit Owner authorization. A website deployment authorizes neither.
 
 ## 1. Upgrade Scope & Preserved Production State (Public Beta → Public Beta)
 
-Because production already runs PR #50 (`1bab9a279188065e33fb214b66cf3f9296d47e64`), deploying PR #51 is a **compatible Public-Beta-to-Public-Beta backend upgrade**, NOT a first-time deployment.
+> Sections 1, 2 and 2A record the PR #51 upgrade that the Owner completed on 2026-12-22. They are kept as history and as the pattern for later Beta-to-Beta upgrades; do not run them again for PR #51.
+
+Because production ran PR #50 (`1bab9a279188065e33fb214b66cf3f9296d47e64`) at that time, deploying PR #51 was a **compatible Public-Beta-to-Public-Beta backend upgrade**, NOT a first-time deployment.
 
 Running `--public-beta` updates **only** the bounded 15-file Python closure in `/opt/language-guard`:
 
@@ -44,25 +46,27 @@ Running `--public-beta` updates **only** the bounded 15-file Python closure in `
    *(Omit `--set-model`; production already runs `gpt-6-luna`. Record the printed `backup=/var/backups/language-guard-admin/updates/<backup-id>` path for compatible Beta-to-Beta rollback if ever needed.)*
 4. **Verify dark-upgrade baseline (signup still closed, existing accounts & services healthy):**
    - After the first sign-in, confirm `/opt/language-guard/accounts.identity-ledger.json` exists (`guard:guard`, `0600`) and `sudo journalctl -u language-guard.service` has no `account creation blocked` line. The first upgrade creates this file from the highest ID found in `accounts.db`, `study_sync.db`, `ai_quota.db` and `lemmatize_quota.db`; if one of them cannot be read, account creation stays blocked until it can.
-   - Confirm `POST https://langstudyguard.com/api/register`, `/api/verify-email`, and `/api/resend-verification` all return HTTP `503` (`"Public registration is currently disabled."`).
+   - Confirm `POST https://langstudyguard.com/api/register`, `/api/verify-email`, and `/api/resend-verification` all return HTTP `503`, **and record which layer answered**. From the VPS or the permitted Owner connection the body must be `Public registration is currently disabled.` (backend). From outside, the existing gate answers instead: `X-LSG-Gate: private` and `Public registration is currently closed.` (Caddy). See Section 3.4.
    - Confirm existing verified Public Beta accounts (`scrypt$`) and legacy PBKDF2 accounts still log in cleanly with unchanged `user_id`s, Desktop `v1.6.1` `session_still_valid()` consumes **0 rows** in `ai_quota.db`, Cloud Sync operates unchanged, and all 5 AI endpoints respond `200` on `gpt-6-luna`.
    - Confirm Caddy `X-Real-IP` forwarding remains intact at the Caddy boundary (client-spoofed `X-Forwarded-For` / `X-Real-IP` headers are ignored).
 
-## 2A. Pinned Owner SSH Procedure — PR #51 Dark Upgrade (NOT EXECUTED)
+## 2A. Pinned Owner SSH Procedure — PR #51 Dark Upgrade (EXECUTED by the Owner, 2026-12-22)
+
+**Completed; do not run blocks A–E again.** `main` has moved past this pin, and block B expects the PR #50 code. Block F (compatible rollback) stays available with backup `/var/backups/language-guard-admin/updates/20261222-085348-RuWYvM`.
 
 Owner-only. Run the blocks in order, in one SSH session (`bash`), and stop at the first unexpected result. Nothing here opens registration, edits `.env` or Caddy, or changes the model. Blocks A and B only read production (B also writes a root-only baseline folder); block C is the upgrade.
 
 **Pins**
-- Currently deployed: `1bab9a279188065e33fb214b66cf3f9296d47e64` (PR #50)
+- Deployed before this upgrade: `1bab9a279188065e33fb214b66cf3f9296d47e64` (PR #50)
 - PR #51 merge commit, which fixes the product code: `f90176cadc05f693d65ce927205c2f834ace40a9`
-- Final canonical `main`: the documentation commit directly on top of it. A commit cannot contain its own SHA, so take it from the merge handoff report.
+- Final canonical `main`, now deployed: `7994dc59f4670c6636bc13382e2fa5bbfdfa3365`, the documentation commit directly on top of it.
 
 **A. Pin the source** (in a clean root- or admin-owned checkout on the VPS; never one that `guard` can write to)
 ```bash
 cd <CLEAN_ENGLISHAPP_CHECKOUT>
 OLD=1bab9a279188065e33fb214b66cf3f9296d47e64
 PRODUCT=f90176cadc05f693d65ce927205c2f834ace40a9
-TARGET=<FINAL_MAIN_SHA>
+TARGET=7994dc59f4670c6636bc13382e2fa5bbfdfa3365
 git fetch origin
 [ "$(git rev-parse origin/main)" = "$TARGET" ] && echo MAIN_PIN_OK || echo "STOP: main is not the approved SHA"
 git checkout --detach "$TARGET"
@@ -119,7 +123,7 @@ systemctl is-active language-guard.service caddy.service
 systemctl list-timers 'language-guard*' --no-pager   # same timers as in B
 for host in http://127.0.0.1:8765 https://langstudyguard.com; do for r in register verify-email resend-verification; do
   curl -s -o /dev/null -w "%{http_code} $host/api/$r\n" -X POST "$host/api/$r" -H 'Content-Type: application/json' -d '{}'
-done; done                                           # all six must be 503
+done; done                                           # all six must be 503 (status only: Section 3.4 shows which layer answered)
 ```
 
 **E. Identity ledger.** The ledger is created the first time the new code opens `accounts.db`. Sign in once with an existing Owner account on the website or Desktop `v1.6.1`, then:
@@ -148,33 +152,157 @@ Expect `ACCOUNT_CREATION_GUARD_CHECKED`, then `ROLLBACK_COMPLETE`. If it stops w
 
 ## 3. Stage 2 — Owner-Authorized Private Live Smoke for PR #51 (With Real Edge Access Restriction)
 
-Temporarily setting `PUBLIC_REGISTRATION_ENABLED=1` alone does **not** make a live smoke private. Before opening registration publicly with the 18+-updated `langstudyguard-web` release, enforce a temporary Caddy edge allowlist restricted ONLY to the 3 signup endpoints while preserving the existing durable activation marker:
+Setting `PUBLIC_REGISTRATION_ENABLED=1` alone does **not** make a live smoke private: the backend then accepts signups from everyone. A Caddy gate must keep the 3 signup endpoints closed to every connection except the Owner's for the whole smoke.
 
-1. **Confirm the durable activation marker is present** (`/var/backups/language-guard-admin/public-beta-activated.marker`; idempotent check: `sudo ls -la /var/backups/language-guard-admin/public-beta-activated.marker`).
-2. **Apply temporary Caddy edge access restriction ONLY for `/api/register`, `/api/verify-email`, and `/api/resend-verification`:**
-   - Back up live Caddyfile first (root-only `0600`):
-     ```bash
-     sudo install -o root -g root -m 0600 /etc/caddy/Caddyfile /var/backups/language-guard-admin/Caddyfile.pre-smoke.bak
-     ```
-   - Inside the existing `langstudyguard.com` site block in `/etc/caddy/Caddyfile` (placed **before** `reverse_proxy /api/* 127.0.0.1:8765`, without touching website routes, `/api/login`, `/api/session`, `/api/password-reset/*`, `/api/sync/*`, AI routes, `header_up X-Real-IP {remote_host}`, or Brevo operational alerts), add ONLY this temporary matcher using the Owner's verified public IP (`<OWNER_PUBLIC_IP>/32`). In Caddyfile v2 syntax, `header` is a separate matched directive (not a subdirective inside `respond`):
-     ```caddy
-     @public_beta_signup_smoke_gate {
-         path /api/register /api/verify-email /api/resend-verification
-         not remote_ip <OWNER_PUBLIC_IP>/32
-     }
-     header @public_beta_signup_smoke_gate Content-Type "application/json; charset=utf-8"
-     header @public_beta_signup_smoke_gate Cache-Control "no-store"
-     respond @public_beta_signup_smoke_gate `{"error":"Public registration is currently closed."}` 503 {
-         close
-     }
-     ```
-   - Validate and reload Caddy:
-     ```bash
-     sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemctl reload caddy
-     ```
-   - **Verify edge isolation from a non-Owner IP** (e.g. mobile cellular): confirm `POST https://langstudyguard.com/api/register`, `/api/verify-email`, and `/api/resend-verification` return HTTP `503` at Caddy, while `/api/login`, `/api/session`, `/api/password-reset/request`, `/api/sync/*`, AI routes, and website pages continue operating normally.
-3. **Only after step 2 passes:** set `PUBLIC_REGISTRATION_ENABLED=1` in `/opt/language-guard/.env` and run `sudo systemctl restart language-guard.service` to open signup ONLY to `<OWNER_PUBLIC_IP>/32`.
-4. **Run all 6 live verification checks** from `<OWNER_PUBLIC_IP>` using a dedicated Owner test email (never modifying or deleting real learner accounts):
+**Three separate controls. Verify each one on its own; none of them proves another.**
+
+| | Control | Where | What proves it |
+|---|---|---|---|
+| A | Website visibility | Caddy website/preview routing (for example `handle @preview`) | A `GET` (not `HEAD`) of `/` and `/register/` from outside returns the intended HTML page (Section 3.4). Says nothing about `/api/*`. |
+| B | Registration edge isolation | Caddy signup gate | From outside, all 3 endpoints return the gate's status **and** `X-LSG-Gate: private` **and** the closed-registration body. |
+| C | Backend registration flag | `PUBLIC_REGISTRATION_ENABLED` in `/opt/language-guard/.env` | On the VPS, `http://127.0.0.1:8765` returns `503` `Public registration is currently disabled.` when off. |
+
+A bare `503` is **not** evidence for B. The disabled backend also returns `503`, so a gate that does nothing looks closed until the moment the flag is enabled.
+
+Private smoke is a test for one connection. It is not the public registration decision (Section 4). Deploying or revealing a website never authorizes registration, private or public.
+
+### 3.1 Inspect the live routing first (read-only)
+
+1. Confirm the durable activation marker is present: `sudo ls -la /var/backups/language-guard-admin/public-beta-activated.marker`. Never create, edit or remove it by hand, and never touch `accounts.identity-ledger.json` during a smoke.
+2. Read the live file, including any imported file, before proposing any change. Do not paste its IP addresses into Git, issues or reports.
+   ```bash
+   caddy version
+   sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+   sudo grep -nE 'import|order |handle|route|respond|reverse_proxy|X-LSG-Gate|X-Real-IP|remote_ip|client_ip|trusted_proxies|max_size|timeout|read_body' /etc/caddy/Caddyfile
+   ```
+3. Print the order Caddy really uses. Address ranges are counted, not shown:
+
+```bash
+sudo caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null | python3 -I -c '
+import json, sys
+def matcher(m):
+    out = []
+    for k, v in m.items():
+        if k in ("remote_ip", "client_ip"): out.append("%s(%d ranges)" % (k, len(v.get("ranges", []))))
+        elif k == "not": out.append("not[%s]" % " | ".join(matcher(x) for x in v))
+        else: out.append("%s=%s" % (k, json.dumps(v)))
+    return " & ".join(out)
+def walk(routes, depth):
+    for r in routes:
+        when = " OR ".join(matcher(m) for m in r.get("match", [])) or "(everything)"
+        names = [h["handler"] for h in r.get("handle", [])]
+        print("  " * depth + "%s%s -> %s" % ("[%s] " % r["group"] if "group" in r else "", when, ", ".join(names)))
+        for h in r.get("handle", []): walk(h.get("routes", []), depth + 1)
+for name, s in json.load(sys.stdin)["apps"]["http"]["servers"].items():
+    print(name, s.get("listen"), "trusted_proxies" if "trusted_proxies" in s else "no trusted_proxies"); walk(s.get("routes", []), 1)
+'
+```
+
+   Routes with the same `[group]` label are mutually exclusive, and the **first match from the top wins**. The signup gate must be in the same group as, and above, every route that can proxy the 3 signup paths.
+4. Check every site block and hostname that reaches `127.0.0.1:8765`. A gate in one site block does not protect another.
+
+**Protected baseline (Owner-verified, 2026-12-22, Caddy v2.11.4, backend flag `0`).** The live file is valid and has `@signupBlocked` with its own `handle @signupBlocked`, a separate `handle @preview`, a fallback `handle` with `reverse_proxy`, and `header_up X-Real-IP {remote_host}`. The Owner observed:
+
+| Request | Permitted Owner Wi-Fi | Outside (cellular) |
+|---|---|---|
+| `POST` to each of the 3 signup endpoints | `503` from the backend: `Public registration is currently disabled.` | `503` from Caddy: `X-LSG-Gate: private`, `Public registration is currently closed.` |
+| `/` | `HEAD`: `200`, `text/html` | `GET`: `200`, `application/json`, `Language Guard account server is running.` |
+| `HEAD /register/` | `200`, `text/html` | `501` from the backend, which does not implement `HEAD` |
+
+- The existing gate and `@preview` are protected. **Never duplicate them, and never remove them as an automatic cleanup step.**
+- The outside `GET /` result is the **preview fallback** reaching the backend's health answer. It is not the website, and the website is **not** publicly available.
+- This covers the two connections tested with the flag at `0`. Still open: the complete matcher, IPv6, other networks, and isolation while the flag is `1`. Repeat 3.4 before every smoke.
+
+### 3.2 Why placement alone is not enough
+
+The former version of this section put a standalone `respond @matcher` "before" the API proxy. **Do not use that pattern.** Caddy does not run Caddyfile directives from top to bottom:
+
+- **Different directives** run in Caddy's fixed order: `header` … `handle` … `respond` … `reverse_proxy`. Any matching `handle` therefore answers before a site-level `respond`, wherever `respond` is written. With `handle`-based API routing the old gate never ran and outside signups reached the backend. (It worked only next to a bare `reverse_proxy`.)
+- **Sibling `handle` blocks** are mutually exclusive: only the first match runs. A block without a matcher is always sorted last. Blocks whose matcher has exactly one path are sorted most specific first. Any other matcher, including this gate's (three paths plus an address), **keeps its written order**. So the gate must be written above `handle /api/*` and above any other matched `handle` that can proxy `/api/*`, including `@preview`.
+- **`route` blocks or a global `order` option** change these rules. That is why 3.1 step 3 reads the adapted result.
+- **The marker must be set inside the gate's own `handle`.** A site-level `header @matcher X-LSG-Gate private` is also added to responses that come from the backend, which would make a broken gate look correct.
+
+### 3.3 Reuse the existing gate, or add one
+
+- **A signup gate exists (the live case): preserve and reuse it. Do not add a second one.** Confirm that its matcher covers exactly `/api/register`, `/api/verify-email` and `/api/resend-verification`. If it has no Owner exception, or an old address, change only that one line in the existing matcher.
+- **No gate exists:** add this one inside the existing site block, above every matched `handle` that can proxy `/api/*`:
+  ```caddy
+  @signupBlocked {
+      path /api/register /api/verify-email /api/resend-verification
+      not remote_ip <OWNER_PUBLIC_IPV4>/32
+  }
+  handle @signupBlocked {
+      header Content-Type "application/json; charset=utf-8"
+      header Cache-Control "no-store"
+      header X-LSG-Gate "private"
+      respond `{"error":"Public registration is currently closed."}` 503
+  }
+  ```
+  If the site proxies with a bare `reverse_proxy` and has no `handle` blocks, this block still works, because `handle` runs before `reverse_proxy`. If it uses `route`, stop and ask the Tech Lead.
+- **IPv4 and IPv6.** `remote_ip` compares one address family at a time. An Owner connection that uses IPv6 does not match an IPv4 `/32` and is blocked, which is the safe direction. Either test with `curl -4` and an IPv4-only connection, or add the Owner's exact IPv6 address as `/128` on the same `not remote_ip` line. Do not allow a wider range. Check `dig +short A langstudyguard.com` and `dig +short AAAA langstudyguard.com`.
+- **Proxy topology.** `remote_ip` and `{remote_host}` are the address that connects **directly** to Caddy. This gate is valid only while clients connect straight to Caddy. If the DNS answers belong to a CDN or load balancer, or `trusted_proxies` is configured, stop: allowing the proxy's address would open signup to everyone behind it. Never decide access from a client-supplied `X-Forwarded-For` or `X-Real-IP`. The backend must keep trusting only loopback (`TRUSTED_PROXY_IPS=127.0.0.1,::1`).
+- **Shared addresses.** With carrier NAT, a VPN or shared Wi-Fi, other people have the same public IP and would pass the gate. Use a connection whose address only the Owner uses.
+- **Leave unchanged:** `header_up X-Real-IP {remote_host}`, API routing, `request_body max_size`, server and proxy timeouts, website routes, and the `@preview` restriction **for the whole private OTP smoke**. The Owner opens the website through the preview on the permitted connection; outsiders keep getting the backend fallback on `GET /`, which health monitoring also reads (`HEALTH_PUBLIC_URL` expects `Language Guard account server is running.`).
+
+If a change is needed, back up, edit, validate, repeat 3.1 step 3, and only then reload:
+```bash
+sudo install -o root -g root -m 0600 /etc/caddy/Caddyfile /var/backups/language-guard-admin/Caddyfile.pre-smoke.bak
+sudoedit /etc/caddy/Caddyfile
+sudo diff /var/backups/language-guard-admin/Caddyfile.pre-smoke.bak /etc/caddy/Caddyfile     # only the intended lines
+sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemctl reload caddy
+```
+
+### 3.4 Prove isolation while the backend flag is still `0`
+
+`{}` creates no account and sends no email in any state. Define this in each shell that runs a check:
+```bash
+signup_probe() {  # usage: signup_probe -4 https://langstudyguard.com
+  for r in register verify-email resend-verification; do
+    echo "== $r"
+    curl "$1" -sS -i --max-time 10 -X POST "$2/api/$r" -H 'Content-Type: application/json' -d '{}' \
+      | tr -d '\r' | grep -iE '^HTTP/|^x-lsg-gate:|^cache-control:|^content-type:|^\{'; echo
+  done
+}
+```
+
+| Run from | Command | Required for **all three** endpoints |
+|---|---|---|
+| VPS loopback (control C) | `signup_probe -4 http://127.0.0.1:8765` | `503`, no `X-LSG-Gate`, `Public registration is currently disabled.` |
+| Known non-Owner connection (control B), for example a phone on mobile data with Wi-Fi and VPN off | `signup_probe -4 https://langstudyguard.com` | The gate's status (`503`), `X-LSG-Gate: private`, `Cache-Control: no-store`, JSON content type, and the gate's closed-registration body |
+| The same, over IPv6 | `signup_probe -6 https://langstudyguard.com` | The same gate response. If there is no AAAA record or no IPv6 connection, record "not applicable" or "not tested", never "passed" |
+| Permitted Owner connection | `signup_probe -4 https://langstudyguard.com` | `503`, **no** `X-LSG-Gate`, `Public registration is currently disabled.` This proves the Owner reaches the backend |
+
+- Confirm that the outside connection really has a different public address from the Owner's.
+- If an existing gate uses a different status or body, write down the exact intended values from the Caddyfile first and compare with those. The marker is required in every case.
+- Always record the connection, method, status, content type, `X-LSG-Gate` and body. Never infer the layer from the status:
+
+  | `503` profile | Answered by | Expected from |
+  |---|---|---|
+  | No `X-LSG-Gate`, `Public registration is currently disabled.` | Backend, flag off | VPS loopback and the permitted Owner connection |
+  | `X-LSG-Gate: private`, `Public registration is currently closed.` | Caddy private gate | Every other connection |
+
+- The backend profile from outside means the request **passed the gate**. That is a failure, even though it is a `503`. The gate profile on the Owner connection means the smoke cannot run from there.
+- From outside, also confirm that `/api/login`, `/api/session`, `/api/password-reset/request`, `/api/sync/*` and the AI routes still answer from the backend without the marker. The Owner's 2026-12-22 checks did not cover these.
+- **Website visibility (control A)** is checked separately, with `GET`:
+  ```bash
+  for p in / /register/; do
+    curl -4 -sS --max-time 10 -o /tmp/page -w "$p %{http_code} %{content_type}\n" "https://langstudyguard.com$p"; head -c 300 /tmp/page; echo
+  done
+  ```
+  During the private stage, outside `GET /` must still return the backend JSON. The website counts as publicly available only when both pages return `200`, `text/html` **and the intended page content**, including the 18+ signup text on `/register/`. Backend JSON with `200`, a redirect, other HTML, or any `HEAD` result does not count.
+
+**Stop here if anything differs.** Leave the flag at `0`.
+
+### 3.5 Enable the backend and prove isolation again
+
+1. Only after every row of 3.4 passes, and with Owner authorization for this smoke: set `PUBLIC_REGISTRATION_ENABLED=1` in `/opt/language-guard/.env` and run `sudo systemctl restart language-guard.service`.
+2. **Before any real signup**, repeat the outside probe. All 3 endpoints must still return the full gate response. HTTP `400` from outside means signup is open to the public: go to 3.7 at once.
+3. Run the Owner probe. All 3 endpoints must now return HTTP `400` without the marker (the backend rejects `{}`).
+4. Repeat the outside probe after every Caddy reload or backend restart, and at the end of the smoke. Keep the gate in place for as long as the flag is `1`.
+
+### 3.6 Run the 6 live checks
+
+Run them from the permitted Owner connection with a dedicated Owner test email, never modifying or deleting real learner accounts. Keep both the signup gate and the `@preview` restriction in place throughout. Check 3 needs the coordinated 18+ website staged behind the preview; the build staged on 2026-12-22 is the older 16+ one, so until then check 3 stays pending.
 
 | # | Check | Verification Steps | Expected Pass Criteria |
 |---|-------|--------------------|------------------------|
@@ -185,16 +313,26 @@ Temporarily setting `PUBLIC_REGISTRATION_ENABLED=1` alone does **not** make a li
 | 5 | **Cloud Sync & all 5 AI features (`store=False`)** | With the test account, sync a test word and exercise `/api/grade`, `/api/reading`, `/api/listening`, `/api/enrich`, and `/api/lemmatize`. | Cloud Sync round-trips cleanly (`study_sync.db` separate from `accounts.db`); all 5 AI endpoints return valid `200` on `gpt-6-luna` with `store=False` and zero stored completions in OpenAI Dashboard. |
 | 6 | **Rate limits, AI kill switch & ops timers** | (a) Confirm `AI_GLOBAL_DAILY_LIMIT=600` in `.env` and test `AI_EMERGENCY_DISABLE=1` briefly (`503` on AI while `/api/session` stays `200`, then reset to `0` and restart); (b) check `systemctl list-timers 'language-guard*'`; (c) confirm Owner OpenAI billing enforcement settings directly in OpenAI Dashboard (never assume an unverified dollar cap is enforced). | `429` rate limits, `503` kill switch, Brevo ops alerts, `/etc/caddy/Caddyfile` website routing, and all backup/health timers remain healthy and untouched. |
 
+### 3.7 Unexpected behaviour: close the backend first
+
+1. Set `PUBLIC_REGISTRATION_ENABLED=0` in `/opt/language-guard/.env` and run `sudo systemctl restart language-guard.service`.
+2. On the VPS, `signup_probe -4 http://127.0.0.1:8765` must return `503` `Public registration is currently disabled.` for all 3 endpoints. If it does not, keep every gate and run `sudo systemctl stop language-guard.service`. This also stops login, Sync and AI.
+3. Only after closure is verified may any gate or Caddyfile change be reverted. Never remove a gate as the first reaction.
+4. Keep the activation marker, `accounts.db` and the identity ledger as they are. Do not roll back or restore a database for a routing problem. Record what happened and report to the Tech Lead.
+
 ## 4. Stage 3 — Explicit Public Activation Gate (or Return to Paused State)
 
-- **If NOT opening publicly immediately after smoke:**
+A passed private smoke is **not** a decision to open registration, and neither is a website release. The default after a smoke is to return to the paused state.
+
+- **Return to the paused state (default):**
   1. Set `PUBLIC_REGISTRATION_ENABLED=0` in `/opt/language-guard/.env` and run `sudo systemctl restart language-guard.service`.
-  2. Remove the temporary `@public_beta_signup_smoke_gate` block from `/etc/caddy/Caddyfile`, validate (`sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`), and reload (`sudo systemctl reload caddy`).
-  3. Confirm `/api/register`, `/api/verify-email`, and `/api/resend-verification` return `503` from backend while `/var/backups/language-guard-admin/public-beta-activated.marker` remains intact.
-- **If opening publicly after ALL 6 Stage 2 checks pass, the coordinated 18+ `langstudyguard-web` release is live, and Owner approves:**
-  1. Confirm `PUBLIC_REGISTRATION_ENABLED=1` in `/opt/language-guard/.env` (`language-guard.service` active) and durable marker intact.
-  2. Remove **only** the temporary `@public_beta_signup_smoke_gate` block from `/etc/caddy/Caddyfile` (preserving `header_up X-Real-IP {remote_host}` and all website/API routing), validate with `sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`, and reload with `sudo systemctl reload caddy`.
-  3. Confirm public `/api/register` enforces `"age_confirmed_18_plus": true` and website signup flow is live.
+  2. Verify closure on the VPS: `signup_probe -4 http://127.0.0.1:8765` returns `503` `Public registration is currently disabled.` for all 3 endpoints. Do this **before** touching any gate.
+  3. **Keep the signup gate and the preview restriction that existed before the smoke.** Undo only a change made for this smoke and recorded as such (compare with `Caddyfile.pre-smoke.bak`). If there is one, validate (`sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`) and reload (`sudo systemctl reload caddy`). If nothing was changed, do not touch Caddy.
+  4. Check both `503` profiles again (Section 3.4): backend-disabled from the Owner connection, private gate from outside. Confirm that `/var/backups/language-guard-admin/public-beta-activated.marker` is intact.
+- **Open publicly only if ALL of these hold:** all 6 Stage 2 checks pass, the coordinated 18+ `langstudyguard-web` release is independently accepted and passes the outside HTML content check in Section 3.4, and the Owner gives a **separate, explicit approval for public registration** that names the gate to be removed. Lifting the `@preview` restriction is its own Owner decision. If the preview still blocks the content check, public availability is not verified: do not open signup and do not weaken the check. Before the website replaces the outside `GET /` answer, the Owner must also decide what health monitoring reads.
+  1. If registration was paused after the smoke, repeat Sections 3.4 and 3.5 with the gate in place. Then confirm `PUBLIC_REGISTRATION_ENABLED=1` in `/opt/language-guard/.env` (`language-guard.service` active) and durable marker intact.
+  2. Under that approval, back up the Caddyfile, then remove **only** the signup gate (the `@signupBlocked` matcher and its `handle`), preserving `header_up X-Real-IP {remote_host}` and all website/API routing. Validate with `sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`, repeat Section 3.1 step 3, and reload with `sudo systemctl reload caddy`.
+  3. From outside, confirm the marker is gone, public `/api/register` enforces `"age_confirmed_18_plus": true` (`{}` returns `400`), and the website signup flow is live. On anything unexpected, follow Section 3.7.
   4. Record the live upgrade & verification checkpoint in `.ai/current_state.md` and `.ai/agent_playbook/ACTIVE_HANDOFF.md`, then run Personal AI Brain sync (`sync-brain.cmd`).
 
 ## 5. Stage 4 — Pause, Emergency Controls & Compatible Beta-to-Beta Recovery Policy
@@ -203,11 +341,12 @@ Temporarily setting `PUBLIC_REGISTRATION_ENABLED=1` alone does **not** make a li
 
 1. **Pause new public signups immediately (non-destructive, preferred incident control):**
    - Set `PUBLIC_REGISTRATION_ENABLED=0` in `/opt/language-guard/.env` and run `sudo systemctl restart language-guard.service`.
+   - Verify closure on the VPS as in Section 3.7 step 2 **before** changing or removing any Caddy signup gate.
    - Immediately blocks `/api/register`, `/api/verify-email` (including previously pending registrations), and `/api/resend-verification` (`503`) while keeping existing PBKDF2 and `scrypt` logins, password recovery, Cloud Sync, and AI 100% online.
 2. **Stop AI spending immediately (non-destructive kill switch):**
    - Set `AI_EMERGENCY_DISABLE=1` in `/opt/language-guard/.env` and restart `language-guard.service`. All 5 AI routes fail closed (`503`) while auth and Cloud Sync stay online.
    - Server-side `AI_GLOBAL_DAILY_LIMIT=600` (`ai_quota.db`) and `AI_EMERGENCY_DISABLE=1` are the verified application-layer spending controls. Do **not** treat an unverified OpenAI dollar budget (e.g. \$50) as a verified hard cap unless billing enforcement is explicitly confirmed in the OpenAI Dashboard.
-3. **Compatible Public-Beta-to-Public-Beta rollback (e.g. PR #51 back to deployed PR #50 `1bab9a279188`):**
+3. **Compatible Public-Beta-to-Public-Beta rollback (e.g. deployed PR #51 back to PR #50 `1bab9a279188`):**
    ```bash
    sudo bash deploy/hetzner/deploy_lemmatize_update.sh --rollback /var/backups/language-guard-admin/updates/<backup-id>
    ```
