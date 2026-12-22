@@ -22,7 +22,6 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Callable, Optional
 from zoneinfo import ZoneInfo
 
@@ -47,6 +46,19 @@ ACCOUNTS_FAILED = timedelta(hours=48)
 # leave only one hour of grace across the October fall-back. A stopped timer
 # does not stay VERIFIED after the deadline.
 VERIFY_FUTURE_SKEW = timedelta(minutes=5)
+# Accounts snapshot check. The collector reads the opened file once and checks
+# those bytes in memory, so the backup directory never needs to be writable.
+SNAPSHOT_MAX_BYTES = 128 * 1024 * 1024
+SNAPSHOT_ATTEMPTS = 3
+SNAPSHOT_RETRY_SECONDS = 1.0
+_SQLITE_MAGIC = b"SQLite format 3\x00"
+# SQLite's PENDING byte, RESERVED byte and SHARED range. A writer in any
+# rollback-journal state holds a write lock somewhere in these 512 bytes.
+_SQLITE_LOCK_START = 0x40000000
+_SQLITE_LOCK_LENGTH = 512
+# Conditions a backup that is still being written can cause. They are tried
+# again within the run. If they last, they are reported as FAILED.
+_TRANSIENT_REASONS = frozenset({"missing", "incomplete", "locked", "changed"})
 DISK_WARNING = 0.80
 DISK_FAILED = 0.95
 LOCK_TIMEOUT = 5.0
@@ -112,43 +124,148 @@ def amsterdam_date(moment: datetime) -> str:
     return moment.astimezone(AMSTERDAM).date().isoformat()
 
 
-def file_identity(path: str) -> str:
-    info = os.stat(path)
-    return f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}"
+class SnapshotError(RuntimeError):
+    """The snapshot was not proved sound. ``reason`` is a fixed safe code.
+
+    Codes: ``missing``, ``unreadable``, ``symlink``, ``not-a-file``,
+    ``live-path``, ``incomplete``, ``locked``, ``changed``, ``sidecar``,
+    ``too-large``, ``malformed`` and ``check-error``. Only ``malformed``
+    describes the database content. The others mean it was not checked.
+    """
+
+    def __init__(self, reason: str, message: str = "") -> None:
+        self.reason = reason
+        super().__init__(message or f"snapshot not checked: {reason}")
+
+
+def _stat_identity(info: os.stat_result) -> str:
+    # ctime changes on an in-place rewrite even when mtime is put back.
+    return f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
 
 
 def snapshot_integrity(path: str, live_db: str) -> str:
-    """Open one completed snapshot read-only. Refuse the live accounts file.
+    """Check one completed snapshot. Refuse the live accounts file.
+
+    Returns ``VERIFIED``, or ``FAILED`` when ``PRAGMA integrity_check`` ran and
+    did not answer ``ok``. Raises ``SnapshotError`` for everything else.
 
     Symlinks are not followed. A hard link to the live database is the same
-    file identity and is refused before SQLite reads it.
+    file identity and is refused before its content is read. SQLite is given
+    the bytes read from the checked descriptor, never the path: opening a
+    WAL-format file read-only needs a ``-shm`` file beside it, which a
+    read-only directory does not allow, and ``immutable=1`` would hide a
+    writer or a required ``-wal``.
     """
-    _assert_no_symlink(path)
-    _assert_no_symlink(live_db)
+    _refuse_symlink(path)
+    _refuse_symlink(live_db)
     if os.path.abspath(path) == os.path.abspath(live_db):
-        raise RuntimeError("refusing to open the live accounts database")
-    flags = os.O_RDONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
+        raise SnapshotError("live-path", "refusing to open the live accounts database")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0)
     try:
         descriptor = os.open(path, flags)
+    except FileNotFoundError as error:
+        raise SnapshotError("missing") from error
     except OSError as error:
-        raise RuntimeError("refusing to open the snapshot") from error
+        raise SnapshotError("unreadable") from error
     try:
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode):
-            raise RuntimeError("refusing to open the snapshot")
+            raise SnapshotError("not-a-file")
         live_identity = _live_file_identity(live_db)
         if live_identity is not None and (info.st_dev, info.st_ino) == live_identity:
-            raise RuntimeError("refusing to open the live accounts database")
-        connection = _connect_snapshot(descriptor, path)
-        try:
-            connection.execute("PRAGMA query_only=ON")
-            row = connection.execute("PRAGMA integrity_check").fetchone()
-        finally:
-            connection.close()
+            raise SnapshotError("live-path", "refusing to open the live accounts database")
+        content = _read_frozen_snapshot(descriptor, path, info)
+    except SnapshotError:
+        raise
+    except OSError as error:
+        raise SnapshotError("unreadable") from error
     finally:
         os.close(descriptor)
+    return _check_snapshot_bytes(content)
+
+
+def _refuse_symlink(path: str) -> None:
+    try:
+        _assert_no_symlink(path)
+    except OSError as error:
+        raise SnapshotError("symlink") from error
+
+
+def _read_frozen_snapshot(descriptor: int, path: str, info: os.stat_result) -> bytearray:
+    """Read the whole file, or refuse if it is not one finished standalone file.
+
+    The writer locks and sidecars are looked at before and after the read, and
+    the file must be the same unchanged file at the same path afterwards.
+    """
+    if info.st_size > SNAPSHOT_MAX_BYTES:
+        raise SnapshotError("too-large")
+    _refuse_writer_or_sidecar(descriptor, path)
+    if info.st_size == 0:
+        raise SnapshotError("incomplete")
+    content = bytearray()
+    while len(content) <= info.st_size:
+        piece = os.read(descriptor, 1024 * 1024)
+        if not piece:
+            break
+        content += piece
+    _refuse_writer_or_sidecar(descriptor, path)
+    try:
+        published = os.lstat(path)
+    except FileNotFoundError as error:
+        raise SnapshotError("changed") from error
+    expected = _stat_identity(info)
+    if (
+        len(content) != info.st_size
+        or _stat_identity(os.fstat(descriptor)) != expected
+        or _stat_identity(published) != expected
+    ):
+        raise SnapshotError("changed")
+    return content
+
+
+def _refuse_writer_or_sidecar(descriptor: int, path: str) -> None:
+    if sys.platform != "win32":
+        import fcntl
+
+        # Taken and released at once, so a backup never waits for this check.
+        try:
+            fcntl.lockf(
+                descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB, _SQLITE_LOCK_LENGTH, _SQLITE_LOCK_START
+            )
+            fcntl.lockf(descriptor, fcntl.LOCK_UN, _SQLITE_LOCK_LENGTH, _SQLITE_LOCK_START)
+        except (BlockingIOError, PermissionError) as error:
+            raise SnapshotError("locked") from error
+    for suffix in ("-wal", "-journal"):
+        try:
+            sidecar = os.lstat(path + suffix)
+        except FileNotFoundError:
+            continue
+        if sidecar.st_size or not stat.S_ISREG(sidecar.st_mode):
+            raise SnapshotError("sidecar")
+
+
+def _check_snapshot_bytes(content: bytearray) -> str:
+    if not content.startswith(_SQLITE_MAGIC):
+        raise SnapshotError("malformed")
+    # Header bytes 18 and 19 only say whether the file uses a WAL. An in-memory
+    # database cannot, so this private copy is marked as rollback-journal. That
+    # is safe here because a file with a non-empty WAL was already refused.
+    if content[18] == 2 and content[19] == 2:
+        content[18] = content[19] = 1
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.deserialize(content)
+        connection.execute("PRAGMA query_only=ON")
+        row = connection.execute("PRAGMA integrity_check").fetchone()
+    except sqlite3.Error as error:
+        code = (getattr(error, "sqlite_errorcode", None) or 0) & 0xFF
+        damaged = code in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB}
+        raise SnapshotError("malformed" if damaged else "check-error") from error
+    except (AttributeError, MemoryError, OverflowError) as error:
+        raise SnapshotError("check-error") from error
+    finally:
+        connection.close()
     if row and row[0] == "ok":
         return VERIFIED
     return FAILED
@@ -371,52 +488,87 @@ def _public(probes: dict) -> Check:
 
 
 def _accounts(config: HealthConfig, state: dict, moment: datetime) -> list[Check]:
+    for attempt in range(SNAPSHOT_ATTEMPTS):
+        if attempt:
+            time.sleep(SNAPSHOT_RETRY_SECONDS)
+        checks, transient = _accounts_once(config, state, moment)
+        if not transient:
+            break
+    return checks
+
+
+def _accounts_once(
+    config: HealthConfig, state: dict, moment: datetime
+) -> tuple[list[Check], bool]:
+    """Check the newest snapshot once. The flag asks for another short try."""
+
+    def unavailable(reason: str) -> tuple[list[Check], bool]:
+        return [
+            Check("accounts_backup_age", FAILED, reason),
+            Check("accounts_integrity", FAILED, reason),
+        ], False
+
     directory = config.accounts_backup_dir
     if not os.path.isdir(directory):
-        return [
-            Check("accounts_backup_age", FAILED, "missing"),
-            Check("accounts_integrity", FAILED, "missing"),
-        ]
-    names = [
-        name
-        for name in os.listdir(directory)
-        if name.startswith("accounts-") and name.endswith(".db")
-    ]
-    if not names:
-        return [
-            Check("accounts_backup_age", FAILED, "missing"),
-            Check("accounts_integrity", FAILED, "missing"),
-        ]
-    newest = max(names, key=lambda name: os.stat(os.path.join(directory, name)).st_mtime_ns)
+        return unavailable("missing")
+    try:
+        found = _newest_accounts_snapshot(directory)
+    except OSError:
+        return unavailable("unreadable")
+    if found is None:
+        return unavailable("missing")
+    newest, info = found
     path = os.path.join(directory, newest)
     if os.path.abspath(path) == os.path.abspath(config.accounts_live_db):
-        return [
-            Check("accounts_backup_age", FAILED, "live-path"),
-            Check("accounts_integrity", FAILED, "live-path"),
-        ]
-    modified = datetime.fromtimestamp(os.stat(path).st_mtime, timezone.utc)
-    age = moment.astimezone(timezone.utc) - modified
+        return unavailable("live-path")
+    age = moment.astimezone(timezone.utc) - datetime.fromtimestamp(info.st_mtime, timezone.utc)
     if age >= ACCOUNTS_FAILED:
         age_status = FAILED
     elif age >= ACCOUNTS_WARNING:
         age_status = WARNING
     else:
         age_status = VERIFIED
-    identity = file_identity(path)
+    identity = _stat_identity(info)
     cached = state.get("integrity") or {}
-    if cached.get("identity") == identity and cached.get("status") in {VERIFIED, FAILED}:
-        integrity = cached["status"]
+    reason = ""
+    # Only a pass is reused. Every other result is checked again on the next
+    # scheduled run, so a repaired permission clears without editing the state.
+    if cached.get("identity") == identity and cached.get("status") == VERIFIED:
+        integrity = VERIFIED
     else:
         try:
             integrity = snapshot_integrity(path, config.accounts_live_db)
+            if integrity != VERIFIED:
+                reason = "integrity-failed"
+        except SnapshotError as error:
+            integrity = FAILED
+            reason = error.reason
         except Exception:
             integrity = FAILED
+            reason = "check-error"
         state["integrity"] = {"identity": identity, "status": integrity, "name": newest}
+        if reason:
+            state["integrity"]["reason"] = reason
     hours = int(age.total_seconds() // 3600)
     return [
         Check("accounts_backup_age", age_status, f"utc_age_hours={hours}"),
-        Check("accounts_integrity", integrity, newest),
-    ]
+        Check("accounts_integrity", integrity, reason or newest),
+    ], reason in _TRANSIENT_REASONS
+
+
+def _newest_accounts_snapshot(directory: str) -> Optional[tuple[str, os.stat_result]]:
+    """Newest snapshot by mtime. Retention may delete an older one meanwhile."""
+    newest = None
+    for name in os.listdir(directory):
+        if not (name.startswith("accounts-") and name.endswith(".db")):
+            continue
+        try:
+            info = os.lstat(os.path.join(directory, name))
+        except FileNotFoundError:
+            continue
+        if newest is None or info.st_mtime_ns > newest[1].st_mtime_ns:
+            newest = (name, info)
+    return newest
 
 
 def _disk(probes: dict) -> Check:
@@ -979,30 +1131,16 @@ def _atomic_write(path: str, payload: bytes, mode: int = 0o600) -> None:
 
 
 def _live_file_identity(path: str):
-    if not path or os.path.islink(path) or not os.path.isfile(path):
-        return None
-    flags = os.O_RDONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    try:
-        descriptor = os.open(path, flags)
-    except OSError:
+    """Identity of the live file. It is not opened, so it need not be readable."""
+    if not path:
         return None
     try:
-        info = os.fstat(descriptor)
-    finally:
-        os.close(descriptor)
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
     if not stat.S_ISREG(info.st_mode):
         return None
     return (info.st_dev, info.st_ino)
-
-
-def _connect_snapshot(descriptor: int, path: str):
-    if sys.platform != "win32":
-        uri = f"file:/proc/self/fd/{descriptor}?mode=ro"
-        return sqlite3.connect(uri, uri=True)
-    uri = Path(path).resolve().as_uri() + "?mode=ro"
-    return sqlite3.connect(uri, uri=True)
 
 
 def _thread_lock(path: str) -> threading.Lock:
