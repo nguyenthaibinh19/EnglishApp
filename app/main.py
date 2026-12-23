@@ -4,6 +4,12 @@ Từ vựng luôn bắt buộc. Bài đọc và các phần sau này chỉ bắt
 Xong hết các phần đang bật mới đóng được app.
 """
 
+if __name__ == "__main__":
+    # Before config: importing it can already change data. See single_instance.
+    import single_instance
+
+    single_instance.claim()
+
 import json
 import os
 import traceback
@@ -19,6 +25,7 @@ import install
 import language_setup
 import languages
 import setup_wizard
+import single_instance
 import street_scene
 import tk_lifetime
 import ui_common
@@ -2537,6 +2544,12 @@ def main():
         run_diagnostics()
         return
 
+    instance = single_instance.current()
+    if instance is not None and instance.problem:
+        if not _resolve_blocked_start(instance):
+            return
+        config.reload()  # the copy that just closed may have changed the settings
+
     try:
         stay = install.prepare()
     except Exception as error:
@@ -2560,10 +2573,119 @@ def main():
     with tk_lifetime.window_collection() as collector:
         root = tk.Tk()
         collector.attach(root)
+        if instance is not None:
+            instance.serve(
+                root,
+                show=lambda: _bring_forward(root),
+                lock=lambda: _lock_for_new_start(root, allow_lock=allow_lock),
+                close=lambda: _close_for_new_start(root),
+            )
         try:
             _run_window(root, guest_trial=guest_trial, allow_lock=allow_lock)
+        except tk.TclError:
+            if not _closed_for_new_start:
+                raise  # otherwise a later start closed the window during sign-in or setup
         finally:
             _stop_account_sync()
+
+
+def _resolve_blocked_start(instance) -> bool:
+    import emergency_credential
+    import start_blocked_app
+    from learning_runtime import screen_lock_activation_allowed
+
+    lock = (
+        config.LOCK_SCREEN
+        and screen_lock_activation_allowed()
+        and emergency_credential.screen_lock_enabled()
+    )
+    return start_blocked_app.resolve(instance, lock=lock)
+
+
+def _bring_forward(root: tk.Tk) -> bool:
+    """The learner opened the app again: show the window that is already there."""
+    import updater
+
+    if updater.session_locked(root):
+        root._screen_guard.force_focus()
+        return True
+    if root.state() == "iconic":
+        root.deiconify()
+    children = [child for child in root.winfo_children() if isinstance(child, tk.Toplevel)]
+    for window in [root, *children]:
+        if window.winfo_viewable():
+            window.lift()
+            window.focus_force()
+    return True
+
+
+def _native_dialog_open(root: tk.Tk) -> bool:
+    """A Windows message box disables its parent window, and a page behind it stays dead."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    enabled = ctypes.windll.user32.IsWindowEnabled
+    enabled.argtypes = [wintypes.HWND]
+    windows = [root] + [c for c in root.winfo_children() if isinstance(c, tk.Toplevel)]
+    return any(not enabled(int(window.wm_frame(), 16)) for window in windows)
+
+
+# A ``--lock`` start came during language setup. The setup goes on, then the app locks.
+_lock_after_setup = False
+
+
+def _lock_eligible(*, allow_lock: bool) -> bool:
+    import emergency_credential
+
+    return allow_lock and config.LOCK_SCREEN and emergency_credential.lock_allowed()
+
+
+def _lock_for_new_start(root: tk.Tk, *, allow_lock: bool) -> bool:
+    """A ``--lock`` start came while the app was open. False: closing, so that it can lock."""
+    global _lock_after_setup
+    import updater
+
+    home = getattr(root, "_free_home", None)
+    if home is None and getattr(root, "_study_master", None) is None:
+        _lock_after_setup = True  # checked again when the setup is done
+    if updater.session_locked(root):
+        return _bring_forward(root)
+    if not _lock_eligible(allow_lock=allow_lock):
+        return _bring_forward(root)  # that start would not have been locked either
+    try:
+        if home is not None and root.grab_current() is None and not _native_dialog_open(root):
+            home.start_locked_study()
+            if updater.session_locked(root):
+                return True
+    except Exception:
+        traceback.print_exc()
+    _close_window_for_new_start(root)
+    return False
+
+
+def _close_for_new_start(root: tk.Tk) -> bool:
+    """A ``--lock`` start in another Windows session needs the data. A locked page stays."""
+    import updater
+
+    if updater.session_locked(root):
+        return True
+    _close_window_for_new_start(root)
+    return False
+
+
+_closed_for_new_start = False
+
+
+def _close_window_for_new_start(root: tk.Tk) -> None:
+    global _closed_for_new_start
+    _closed_for_new_start = True
+    study = getattr(root, "_study_master", None)
+    if study is not None and getattr(root, "_free_home", None) is None:
+        study._force_emergency_terminate()  # saves the progress, then closes everything
+        return
+    root.destroy()
 
 
 def _stop_account_sync():
@@ -2611,7 +2733,10 @@ def _run_window(root: tk.Tk, *, guest_trial: bool, allow_lock: bool):
 
     import emergency_credential
 
-    if emergency_credential.screen_lock_enabled() and allow_lock:
+    locked = emergency_credential.screen_lock_enabled() and allow_lock
+    if _lock_after_setup and _lock_eligible(allow_lock=allow_lock):
+        locked = True
+    if locked:
         StudyMasterApp(root)
     else:
         FreeHome(root)
@@ -2621,7 +2746,7 @@ def _run_window(root: tk.Tk, *, guest_trial: bool, allow_lock: bool):
         # RC smoke / local candidate never schedule the production auto-updater.
         if updater.updates_allowed():
             # Chờ desktop ổn định rồi mới hỏi cập nhật — tránh tranh focus lúc login.
-            delay = 3500 if emergency_credential.screen_lock_enabled() else 800
+            delay = 3500 if locked else 800
             root.after(delay, lambda: updater.prompt_if_needed(root))
     root.mainloop()
 

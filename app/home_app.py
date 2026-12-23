@@ -96,6 +96,7 @@ class FreeHome:
     def __init__(self, root: tk.Tk):
         ui_common.reset_window(root)
         self.root = root
+        root._free_home = self  # a later --lock start turns this page into the locked one
         self.bank_window = None
         self.mistake_window = None
         self.progress_window = None
@@ -677,6 +678,10 @@ class FreeHome:
     def _start_adaptive_study(self):
         """Unlocked Adaptive Study entry for development / synthetic sessions."""
         self._launch_study_master(prefer_adaptive=True)
+
+    def start_locked_study(self):
+        """Another start asked for the screen lock. ScreenGuard locks the study page."""
+        self._launch_study_master()
 
     def _launch_study_master(self, *, prefer_adaptive: bool = False):
         self.refresh()  # avoid stale plan before launch

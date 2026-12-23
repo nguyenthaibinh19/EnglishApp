@@ -14,6 +14,7 @@ import sys
 
 import brand
 import config
+import single_instance
 
 
 def _same_path(a: str, b: str) -> bool:
@@ -332,6 +333,8 @@ def prepare() -> bool:
         _notify_existing_startup()
         return False
 
+    # Nothing is written after this: the installed copy becomes the owner of the data.
+    single_instance.release()
     try:
         subprocess.Popen([dest], cwd=os.path.dirname(dest), close_fds=True)
     except OSError as error:

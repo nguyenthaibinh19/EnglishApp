@@ -66,6 +66,7 @@ def reset_window(window: tk.Misc):
             pass
     # The guard of the old screen, for example language setup, no longer locks anything.
     window._screen_guard = None
+    window._free_home = None  # set again by FreeHome
     for sequence in ("<Return>", "<KP_Enter>", "<FocusOut>", "<Alt-F4>", "<Escape>"):
         try:
             window.unbind(sequence)
