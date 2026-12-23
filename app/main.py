@@ -20,6 +20,7 @@ import language_setup
 import languages
 import setup_wizard
 import street_scene
+import tk_lifetime
 import ui_common
 import ui_foundation
 from daily_study import plan_for_language
@@ -2467,7 +2468,6 @@ def _stop_before_startup(message: str) -> None:
 def main():
     import sys
 
-    from home_app import FreeHome
     from learning_runtime import (
         isolated_rc_isolation_error,
         is_isolated_rc,
@@ -2537,7 +2537,28 @@ def main():
         import account_client
         account_client.session_still_valid()
 
-    root = tk.Tk()
+    # Before the first background thread: see tk_lifetime.
+    with tk_lifetime.window_collection() as collector:
+        root = tk.Tk()
+        collector.attach(root)
+        try:
+            _run_window(root, guest_trial=guest_trial, allow_lock=allow_lock)
+        finally:
+            _stop_account_sync()
+
+
+def _stop_account_sync():
+    try:
+        from account_sync_engine import stop_active
+
+        stop_active()
+    except Exception:
+        traceback.print_exc()
+
+
+def _run_window(root: tk.Tk, *, guest_trial: bool, allow_lock: bool):
+    from home_app import FreeHome
+
     if config.is_frozen() and not config.is_ready():
         # Guest trials: synthetic data — skip mandatory account setup/login.
         if not guest_trial:

@@ -13,6 +13,7 @@ from typing import Callable, Optional
 from listening import ListeningAudioError
 from listening_speech import WindowsSpeechProvider
 from listening_windows_tts import NORMAL_RATE
+import tk_lifetime
 
 _lock = threading.Lock()
 _busy = False
@@ -98,6 +99,11 @@ def play_async(
     engine = provider if provider is not None else shared_provider()
     spoken_language = str(language_code or "")
 
+    # Only this list keeps the window and its callbacks for the worker, so that the
+    # window thread can release them when the clip ends after the window closed.
+    held = [window, scope, on_done, on_error, on_settled]
+    del window, scope, on_done, on_error, on_settled
+
     def runner():
         error: Optional[Exception] = None
         try:
@@ -113,6 +119,7 @@ def play_async(
             current = finish_playback(token)
 
         def deliver():
+            window, scope, on_done, on_error, on_settled = held
             alive = True
             try:
                 if window is None or not window.winfo_exists():
@@ -132,9 +139,11 @@ def play_async(
                 on_settled()
 
         try:
-            window.after(0, deliver)
+            held[0].after(0, deliver)
         except Exception:
             pass
+        finally:
+            tk_lifetime.release_on_window(held)
 
     threading.Thread(target=runner, name="languageguard-speech", daemon=True).start()
     return True
