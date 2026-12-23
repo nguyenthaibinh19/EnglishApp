@@ -10,10 +10,16 @@ a crash, so nothing stays behind. The name comes from the resolved data folder: 
 staging and RC builds do not block each other, and two paths to one folder do. A later start
 asks the owner through named events to come forward, to lock its page, or to close.
 
-Only one start at a time asks: it holds a second mutex, the turn, and sets its event once.
-It takes the event back when it gives up. Windows gives the event to one process only, so
-either the owner has accepted the request before that, or it never sees it. When the turn is
-free, nobody waits for an answer, and the owner ignores what a crashed start left behind.
+A request and its answer belong to one start. Three more mutexes see to that:
+
+- The turn: only the start that holds it may ask.
+- The desk: a start holds it while it clears what is left of earlier requests and sends its
+  own. The owner holds it from taking a request until the answer is out. So a new request
+  never meets an old event, and an old answer never comes after a new request.
+- The sender: the start holds it from sending until it has the answer or gives up. Windows
+  frees it after a crash. When it is free, the owner drops the request.
+
+Nobody waits for the desk without a limit, and giving up does not need it.
 
 Other systems have no installed app; there every process counts as the owner.
 """
@@ -177,6 +183,10 @@ def object_name(folder: str) -> str:
     return f"Global\\langstudyguard-{digest[:32]}"
 
 
+def _left(deadline: float) -> float:
+    return max(0.0, deadline - time.monotonic())
+
+
 class Instance:
     """This process and the named objects of its data folder."""
 
@@ -184,8 +194,9 @@ class Instance:
         self._system = system
         self._name = name
         self._mutex = None
-        self._turn = None
-        self._asking = False  # this process holds the turn
+        self._turn = self._desk = self._sender = None
+        self._has_turn = False
+        self._asked = False  # the request is out, and this process holds the sender mutex
         self._events = {}
         self._session_mark = None
         self.owner = False
@@ -201,6 +212,8 @@ class Instance:
         try:
             self._mutex = self._system.mutex(self._name)
             self._turn = self._system.mutex(self._name + "-turn")
+            self._desk = self._system.mutex(self._name + "-desk")
+            self._sender = self._system.mutex(self._name + "-sender")
             if self._system.wait([self._mutex], 0) is not None:
                 self._become_owner()
                 return True
@@ -227,11 +240,11 @@ class Instance:
         ``withdraw`` to give up.
         """
         deadline = time.monotonic() + seconds
-        if not self._asking and not self._ask(seconds):
+        if not self._asked and not self._ask(deadline):
             return True
         done = self._event(self.request + " done")
-        left = max(0.0, deadline - time.monotonic())
-        answer = self._system.wait([done, self._mutex], left)
+        # The answer counts first: the owner may have ended right after it.
+        answer = self._system.wait([done, self._mutex], _left(deadline))
         if answer is None:
             self.problem = SILENT
             return True
@@ -244,35 +257,60 @@ class Instance:
             return False
         return True
 
-    def _ask(self, seconds: float) -> bool:
-        """Take the turn and send the request. False: became the owner, or no turn yet."""
-        free = self._system.wait([self._mutex, self._turn], seconds)
-        if free is None:
-            self.problem = SILENT
-            return False
+    def _get(self, mutex, deadline: float) -> bool:
+        """Wait for ``mutex``. False: nobody answered, or this process is the owner now."""
+        free = self._system.wait([self._mutex, mutex], _left(deadline))
         if free == 0:
+            self.withdraw()
             self._become_owner()
+        elif free is None:
+            self.problem = SILENT
+        return free == 1
+
+    def _ask(self, deadline: float) -> bool:
+        """Send the request. False: became the owner, or another request is still busy."""
+        if not self._has_turn:
+            if not self._get(self._turn, deadline):
+                return False
+            self._has_turn = True
+        if not self._get(self._desk, deadline):
             return False
-        self._asking = True
-        for kind in (SHOW, LOCK, CLOSE):  # left by a start that crashed
-            self._system.wait([self._event(kind)], 0)
-        self._system.wait([self._event(self.request + " done")], 0)
-        self._system.set(self._event(self.request))
+        try:
+            for kind in (SHOW, LOCK, CLOSE):
+                self._system.wait([self._event(kind)], 0)
+                self._system.wait([self._event(kind + " done")], 0)
+            # Free: its last holder had the turn before, and the owner needs the desk.
+            self._system.wait([self._sender], 0)
+            self._asked = True
+            self._system.set(self._event(self.request))
+        finally:
+            self._system.release(self._desk)
         return True
 
     def withdraw(self) -> None:
-        """Take back a request that the owner has not accepted yet."""
-        if self._asking:
+        """Take back a request that the owner has not accepted yet. Never waits."""
+        if self._asked:
+            self._asked = False
             self._system.wait([self._event(self.request)], 0)
-            self._asking = False
+            self._system.release(self._sender)
+        if self._has_turn:
+            self._has_turn = False
             self._system.release(self._turn)
 
-    def _requested(self, kind: str) -> bool:
-        """Accept a request of a start that is still waiting for the answer."""
-        if self._system.wait([self._turn], 0) is not None:
-            self._system.release(self._turn)
-            return False
-        return self._system.wait([self._event(kind)], 0) is not None
+    def _answer(self, kind: str, action) -> None:
+        """Do what a waiting start asked for, if it did, and tell it."""
+        if self._system.wait([self._desk], 0) is None:
+            return  # a start is just sending: next time
+        try:
+            if self._system.wait([self._event(kind)], 0) is None:
+                return
+            if self._system.wait([self._sender], 0) is not None:
+                self._system.release(self._sender)
+                return  # that start gave up or crashed
+            if action():
+                self._system.set(self._event(kind + " done"))
+        finally:
+            self._system.release(self._desk)
 
     def _owner_in_this_session(self) -> bool:
         mark = f"{self._name}-session-{self._system.session()}"
@@ -318,10 +356,7 @@ class Instance:
         def poll():
             jobs.clear()
             for kind, action in actions.items():
-                if not self._requested(kind):
-                    continue
-                if action():
-                    self._system.set(self._event(kind + " done"))
+                self._answer(kind, action)
             try:
                 jobs.append(root.after(POLL_MS, poll))
             except tk.TclError:

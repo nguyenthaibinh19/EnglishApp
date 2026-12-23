@@ -94,7 +94,8 @@ class Process:
 
     def release(self, mutex):
         with self.windows.changed:
-            del self.windows.owners[mutex[1]]
+            if self.windows.owners.get(mutex[1]) is self:
+                del self.windows.owners[mutex[1]]
             self.windows.changed.notify_all()
 
     def session(self):
@@ -293,6 +294,223 @@ def test_overlapping_starts_do_not_touch_each_others_request(windows, frozen, fi
     frozen.asked.clear()
     assert frozen.resumes() == [kinds[second]]
     assert two.wait_for_answer(0) is False
+
+
+# Requests and answers belong to one start (F4): another process acts between two calls.
+
+
+class Interrupted:
+    """A process that lets something else happen right before or after its n-th call."""
+
+    CALLS = ("mutex", "event", "event_exists", "set", "wait", "release")
+
+    def __init__(self, process, number, act, *, after=False):
+        self._process = process
+        self._left = number
+        self._act = act
+        self._after = after
+        self.acted = False
+
+    def __getattr__(self, name):
+        value = getattr(self._process, name)
+        if name not in self.CALLS:
+            return value
+
+        def call(*args):
+            self._left -= 1
+            now = self._left == 0
+            if now and not self._after:
+                self.acted = True
+                self._act()
+            result = value(*args)
+            if now and self._after:
+                self.acted = True
+                self._act()
+            return result
+
+        return call
+
+
+class Crash(Exception):
+    pass
+
+
+def every_call(run):
+    """``run(n)`` for the first, second, ... call until there is no n-th call any more."""
+    number = 1
+    while run(number):
+        number += 1
+        assert number < 200
+    assert number > 5  # it did interrupt something
+
+
+def test_owner_polls_when_the_turn_is_taken_after_a_crash(windows, frozen):
+    """Case A of the review: the old LOCK must not count for the new SHOW."""
+    crashed = waiting_start(windows, "--lock")
+    windows.end(crashed._system)
+    process = windows.process()
+    wait = process.wait
+    seen = []
+
+    def wait_then_poll(handles, seconds):
+        index = wait(handles, seconds)
+        if index is not None and handles[index][1].endswith("-turn") and not seen:
+            frozen.root.fire()
+            seen.append(list(frozen.asked))
+        return index
+
+    process.wait = wait_then_poll
+    start = Instance(process, "app")
+    assert start.claim(["main.py"])
+    assert seen == [[]]
+    assert frozen.resumes() == [SHOW]
+    assert start.wait_for_answer(0) is False
+
+
+@pytest.mark.parametrize("ending", ["withdraws", "crashes"])
+def test_answer_for_a_start_that_ended_is_not_for_the_next_one(windows, monkeypatch, ending):
+    """Case B of the review: the first LOCK is still being handled when the second starts."""
+    monkeypatch.setattr(single_instance, "ANSWER_SECONDS", 0.05)
+    starts = []
+
+    def during_the_first():
+        if len(starts) == 1:
+            if ending == "withdraws":
+                starts[0].withdraw()
+            else:
+                windows.end(starts[0]._system)
+            starts.append(waiting_start(windows, "--lock"))
+
+    app = FrozenApp(windows, before_answer=during_the_first)
+    starts.append(waiting_start(windows, "--lock"))
+    app.root.fire()
+    assert app.asked == [LOCK]
+    second = starts[1]
+    assert second.wait_for_answer(0) is True and second.problem == SILENT
+    app.root.fire()
+    assert app.asked == [LOCK, LOCK]
+    assert second.wait_for_answer(0) is False
+    assert app.resumes() == [LOCK, LOCK]
+
+
+@pytest.mark.parametrize("after", [False, True])
+@pytest.mark.parametrize("ending", ["withdraws", "crashes"])
+@pytest.mark.parametrize("old, new", [("--lock", None), (None, "--lock"), ("--lock", "--lock")])
+def test_owner_polls_at_any_moment_of_a_new_start(monkeypatch, after, ending, old, new):
+    monkeypatch.setattr(single_instance, "ANSWER_SECONDS", 0)
+    kinds = {"--lock": LOCK, None: SHOW}
+
+    def run(number):
+        windows = Windows()
+        app = FrozenApp(windows)
+        first = waiting_start(windows, *filter(None, [old]))
+        if ending == "withdraws":
+            first.withdraw()
+        else:
+            windows.end(first._system)
+        process = Interrupted(windows.process(), number, app.root.fire, after=after)
+        start = Instance(process, "app")
+        waiting = start.claim(["main.py", *filter(None, [new])])
+        while waiting:
+            app.root.fire()
+            waiting = start.wait_for_answer(0)
+        assert app.resumes() == [kinds[new]], number
+        assert app.instance.owner and not start.owner
+        return process.acted
+
+    every_call(run)
+
+
+def test_start_crashes_at_any_moment(monkeypatch):
+    monkeypatch.setattr(single_instance, "ANSWER_SECONDS", 0)
+
+    def crash():
+        raise Crash
+
+    def run(number):
+        windows = Windows()
+        app = FrozenApp(windows)
+        process = Interrupted(windows.process(), number, crash)
+        try:
+            Instance(process, "app").claim(["main.py", "--lock"])
+        except Crash:
+            windows.end(process._process)
+            fresh = waiting_start(windows)
+            assert app.resumes() == [SHOW], number
+            assert fresh.wait_for_answer(0) is False
+        return process.acted
+
+    every_call(run)
+
+
+@pytest.mark.parametrize("ending", ["withdraws", "crashes"])
+def test_start_gives_up_at_any_moment_of_the_owner(monkeypatch, ending):
+    """The next start gets its own answer, whenever the earlier one gave up."""
+    monkeypatch.setattr(single_instance, "ANSWER_SECONDS", 0)
+
+    def run(number):
+        windows = Windows()
+        app = FrozenApp(windows)
+        first = waiting_start(windows, "--lock")
+        starts = []
+        before = []
+
+        def give_up():
+            before.append(len(app.asked))
+            if ending == "withdraws":
+                first.withdraw()
+            else:
+                windows.end(first._system)
+            starts.append(waiting_start(windows, "--lock"))
+
+        system = Interrupted(app.system, number, give_up)
+        app.instance._system = system
+        app.root.fire()
+        if not starts:
+            return False
+        while starts[0].wait_for_answer(0):
+            app.root.fire()
+        # Exactly one more: the second request was carried out itself, and the first was
+        # either carried out before it gave up, or not at all.
+        assert len(app.resumes()) == before[0] + 1, number
+        return True
+
+    every_call(run)
+
+
+def test_owner_that_ended_right_after_its_answer_is_not_replaced(windows, frozen):
+    start = waiting_start(windows, "--lock")
+    assert frozen.resumes() == [LOCK]
+    windows.end(frozen.system)  # for example through the emergency exit
+    assert start.wait_for_answer(0) is False and not start.owner
+
+
+def test_owner_that_ends_while_it_works_on_a_request_is_replaced(windows, frozen):
+    start = waiting_start(windows, "--lock")
+
+    def end():
+        windows.end(frozen.system)
+        raise Crash
+
+    frozen.before_answer = end
+    with pytest.raises(Crash):
+        frozen.root.fire()
+    assert start.wait_for_answer(0) and start.owner
+
+
+def test_giving_up_does_not_wait_for_a_busy_owner(windows, monkeypatch):
+    monkeypatch.setattr(single_instance, "ANSWER_SECONDS", 0.05)
+    times = []
+
+    def busy():
+        started = time.monotonic()
+        start.withdraw()
+        times.append(time.monotonic() - started)
+
+    app = FrozenApp(windows, before_answer=busy)
+    start = waiting_start(windows, "--lock")
+    assert app.resumes() == [LOCK]
+    assert times[0] < 0.05
 
 
 def test_waiting_start_takes_over_and_serves_the_next_one(windows, frozen):
@@ -1030,6 +1248,50 @@ def test_real_locked_page_opens_up_and_the_app_recovers(start):
     second.ends()
     start("--lock").ends()
     first.wait(owner=True, locked=True)
+
+
+@windows_only
+@covers_the_screen
+def test_real_start_that_is_ended_while_the_app_is_frozen(start):
+    """F4 case A: its --lock must not count for the normal start after it."""
+    first = start()
+    first.wait(owner=True, home=True)
+    first.tell("freeze")
+    time.sleep(1)
+    second = start("--lock")
+    second.wait(owner=False, problem=SILENT, locked=True)
+    second.process.kill()
+    second.process.wait(START)
+    third = start()
+    time.sleep(5)  # it waits up to 15 seconds for its answer
+    first.tell("resume")
+    third.ends()
+    time.sleep(2)
+    first.wait(owner=True, home=True, locked=False, requests=[SHOW])
+
+
+@windows_only
+@covers_the_screen
+def test_real_answer_is_not_for_the_next_start(start):
+    """F4 case B: the first --lock ends while the app is still working on it."""
+    first = start()
+    first.wait(owner=True, home=True)
+    busy = first.command_file.with_suffix(".busy")
+    busy.write_text("")
+    second = start("--lock")
+    working = first.command_file.with_suffix(".working")
+    deadline = time.monotonic() + START
+    while not working.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert working.exists()
+    second.process.kill()
+    second.process.wait(START)
+    third = start("--lock")
+    time.sleep(5)
+    assert third.runs()
+    busy.unlink()
+    third.ends()
+    first.wait(owner=True, locked=True, requests=[LOCK, LOCK])
 
 
 @windows_only

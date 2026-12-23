@@ -19,6 +19,7 @@ state_file, command_file = sys.argv[1:3]
 arguments = sys.argv[3:]
 repository = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 create = tk.Tk.__init__
+requests = []  # what other starts asked for and this window did
 
 
 def widgets(parent):
@@ -37,6 +38,7 @@ def write_state(root):
         "locked": bool(guard is not None and guard.enabled),
         "study": getattr(root, "_study_master", None) is not None,
         "home": getattr(root, "_free_home", None) is not None,
+        "requests": requests,
         "time": time.time(),
     }
     with open(state_file + ".tmp", "w", encoding="utf-8") as handle:
@@ -136,11 +138,36 @@ def obey(root, command):
             root._screen_guard.on_close_attempt()
 
 
+def count_requests():
+    """Note each request, and stay in it while COMMAND_FILE.busy exists."""
+    instance_class = sys.modules["single_instance"].Instance
+    serve = instance_class.serve
+    if serve.__name__ == "counted":
+        return  # a start that waited has a second window
+
+    def noted(kind, action):
+        def act():
+            result = action()
+            requests.append(kind)
+            while os.path.exists(command_file + ".busy"):
+                open(command_file + ".working", "w").close()
+                time.sleep(0.05)
+            return result
+
+        return act
+
+    def counted(self, root, **actions):
+        serve(self, root, **{kind: noted(kind, act) for kind, act in actions.items()})
+
+    instance_class.serve = counted
+
+
 def created(self, *args, **kwargs):
     create(self, *args, **kwargs)
     import dictionary
 
     dictionary.is_ready = lambda *_args: True  # no download
+    count_requests()
 
     def tick():
         write_state(self)
