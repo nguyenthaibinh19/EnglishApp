@@ -9,6 +9,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+import brand
 import config
 import ui_common
 import ui_foundation
@@ -46,7 +47,7 @@ class ProgressApp:
         except tk.TclError:
             pass
         window.title(
-            f"{config.APP_NAME} — {config.ui('Bạn', 'You')}"
+            f"{brand.NAME} — {config.ui("Tiến độ của bạn", "Your progress")}"
         )
         window.geometry("600x720")
         window.minsize(500, 540)
@@ -56,7 +57,7 @@ class ProgressApp:
         header = ctk.CTkFrame(self.shell, fg_color="transparent", corner_radius=0)
         header.pack(fill=tk.X)
         ui_foundation.ctk_label(
-            header, config.ui("Bạn", "You"), size=22, weight="bold"
+            header, config.ui("Tiến độ của bạn", "Your progress"), size=22, weight="bold"
         ).pack(side=tk.LEFT)
         ui_foundation.ctk_quiet_button(
             header,
@@ -151,8 +152,8 @@ class ProgressApp:
             ui_foundation.ctk_label(
                 headline,
                 config.ui(
-                    "Chưa có từ trong kho. Thêm từ ở mục Từ để bắt đầu.",
-                    "No words in your library yet. Add words under Words to begin.",
+                    "Bạn chưa có từ nào. Hãy thêm từ để bắt đầu.",
+                    "You have no words yet. Add some to begin.",
                 ),
                 size=12,
                 muted=True,
@@ -165,8 +166,8 @@ class ProgressApp:
             ui_foundation.ctk_label(
                 recent,
                 config.ui(
-                    "Chưa có hoạt động trong 7 ngày gần đây.",
-                    "No activity in the last 7 days.",
+                    "Bạn chưa học trong 7 ngày gần đây.",
+                    "You have not studied in the last 7 days.",
                 ),
                 size=12,
                 muted=True,
@@ -176,7 +177,7 @@ class ProgressApp:
                 block = ctk.CTkFrame(recent, fg_color="transparent", corner_radius=0)
                 block.pack(fill=tk.X, pady=3)
                 date_lbl = ui_foundation.ctk_label(block, row.date_label, size=12)
-                date_lbl.configure(width=96)
+                date_lbl.configure(width=120)
                 date_lbl.pack(side=tk.LEFT)
                 bar_width = max(4, int(130 * row.bar_ratio)) if row.attempt_count else 6
                 canvas = tk.Canvas(
@@ -198,7 +199,7 @@ class ProgressApp:
                 ).pack(side=tk.LEFT)
 
         # 3. Words to practice (Mistake Book attention — not due reviews)
-        practice = self._section(config.ui("Từ cần luyện", "Words to practice"))
+        practice = self._section(config.ui("Từ hay sai", "Tricky words"))
         self._render_practice_block(practice, view)
 
         # 4. Recent independent vocabulary answers
@@ -213,7 +214,7 @@ class ProgressApp:
         else:
             for item in view.recent_attempts[:8]:
                 block = ctk.CTkFrame(
-                    answers, fg_color=ui_foundation.COLOR_BG, corner_radius=10
+                    answers, fg_color=ui_foundation.COLOR_FIELD, corner_radius=10
                 )
                 block.pack(fill=tk.X, anchor="w", pady=(0, 6))
                 inner = ctk.CTkFrame(block, fg_color="transparent", corner_radius=0)
@@ -243,8 +244,8 @@ class ProgressApp:
             ui_foundation.ctk_label(
                 parent,
                 config.ui(
-                    "Không có từ nào cần chú ý lúc này.",
-                    "No words need attention right now.",
+                    "Chưa có từ nào cần luyện lại.",
+                    "No words to practice again right now.",
                 ),
                 size=12,
                 muted=True,
@@ -269,10 +270,7 @@ class ProgressApp:
             count = int(getattr(summary, "attention_count", 0) or 0)
             if prompt and len(prompt) > 40:
                 prompt = prompt[:37] + "…"
-            detail = prompt or config.ui(
-                f"{count} lần cần chú ý",
-                f"{count} attention event(s)",
-            )
+            detail = prompt or config.ui(f"chưa nhớ {count} lần", f"missed {count}×")
             ui_foundation.ctk_label(
                 parent, f"• {word} — {detail}", size=12, muted=True
             ).pack(anchor="w", pady=1)
@@ -292,7 +290,7 @@ class ProgressApp:
             ui_foundation.set_widget_enabled(practice_btn, False)
         ui_foundation.ctk_secondary_button(
             actions,
-            config.ui("Mở sổ lỗi", "Open Mistake Book"),
+            config.ui("Xem tất cả", "See all"),
             self._open_mistake_book,
             height=36,
             font_size=12,
@@ -419,7 +417,7 @@ class ProgressApp:
             required=False,
             locked=False,
             allow_manage=False,
-            window_title=config.ui("Luyện từ lỗi", "Practice mistakes"),
+            window_title=config.ui("Luyện lại", "Practice again"),
             on_closed=on_closed,
         )
 
@@ -461,10 +459,7 @@ class ProgressApp:
         frame.pack(padx=18, pady=16)
         ui_foundation.ctk_label(
             frame,
-            config.ui(
-                "Xem tiến độ ngôn ngữ nào?",
-                "Progress for which language?",
-            ),
+            config.ui("Xem tiến độ tiếng nào?", "Progress for which language?"),
             size=14,
             weight="bold",
         ).pack(anchor="w", pady=(0, 12))

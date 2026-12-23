@@ -252,7 +252,10 @@ def test_contextual_grammar_rule_selection():
     )
     assert uncertain is not None
     assert uncertain.guidance_only
-    assert "not a specific error diagnosis" in uncertain.beginner.lower() or "chẩn đoán" in uncertain.beginner.lower()
+    assert (
+        "not necessarily your mistake" in uncertain.beginner.lower()
+        or "chưa chắc đây là lỗi" in uncertain.beginner.lower()
+    )
 
 
 def test_progress_is_distinct_levels_not_raw_correct_count():

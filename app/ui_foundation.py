@@ -7,43 +7,65 @@ answers, write SRS, or complete a study session.
 from __future__ import annotations
 
 import logging
+import sys
 import tkinter as tk
 from typing import Callable, Optional
 
+import brand
+import config
+
 _LOGGER = logging.getLogger(__name__)
 
-# Initial palette. Text on the filled primary color is white.
-# Text on the soft fills stays the dark green so contrast holds.
-COLOR_PRIMARY = "#34765B"
-COLOR_PRIMARY_ACTIVE = "#2C654E"
-COLOR_SOFT_GREEN = "#DFEEE4"
-COLOR_BG = "#FAF8F3"
-COLOR_WARM = "#F6DEAC"
-COLOR_SOFT_BLUE = "#DCE9F6"
-COLOR_TEXT = "#29433A"
+# Palette of langstudyguard.com. Navy acts, paper sits behind, amber asks for
+# attention, green only ever means a correct answer or a finished step.
+COLOR_PRIMARY = "#283D6B"
+COLOR_PRIMARY_ACTIVE = "#1E2F55"
+COLOR_ON_PRIMARY = "#F5F2E8"
+COLOR_SOFT = "#EDF1F7"
+COLOR_SOFT_HOVER = "#DEE5F0"
+# The sky over the street on every page, and the paper of fields inside a card.
+COLOR_BG = "#E1EBF5"
+COLOR_FIELD = "#FAF9F6"
+COLOR_TRACK = "#C3D0DF"
+COLOR_SAND = "#F4EFE7"
 COLOR_CARD = "#FFFFFF"
-COLOR_BORDER = "#E6DFD4"
-COLOR_ON_PRIMARY = "#FFFFFF"
-COLOR_ERROR_BG = "#F8E4E0"
-COLOR_ERROR_TEXT = "#7A2E24"
-COLOR_MUTED = "#5C7268"
-COLOR_SOFT_GREEN_HOVER = "#D1E6D8"
-COLOR_NEUTRAL_BTN = "#EFEAE2"
-COLOR_NEUTRAL_BTN_HOVER = "#E4DDD2"
-COLOR_DANGER_SOFT = "#F8E4E0"
-COLOR_DANGER_SOFT_HOVER = "#F0D1CA"
-COLOR_SCROLLBAR = "#CFC7BA"
-COLOR_SCROLLBAR_HOVER = "#B7AEA0"
+COLOR_BORDER = "#E2DFD7"
+COLOR_TEXT = "#1B2438"
+COLOR_MUTED = "#5A667E"
+COLOR_DISABLED = "#8790A3"
+COLOR_FOX = "#D96B38"
+COLOR_OK = "#33583F"
+COLOR_OK_SOFT = "#E5EEE7"
+COLOR_OK_BORDER = "#3F6A50"
+COLOR_WARM = "#FBEFD3"
+COLOR_WARM_HOVER = "#F5E2B8"
+COLOR_WARM_TEXT = "#6B4A12"
+COLOR_WARM_BORDER = "#E8B05C"
+COLOR_SOFT_BLUE = COLOR_SOFT
+COLOR_ERROR_BG = "#F9E6DF"
+COLOR_ERROR_TEXT = "#8E3F2A"
+COLOR_DANGER_SOFT = COLOR_ERROR_BG
+COLOR_DANGER_SOFT_HOVER = "#F2D5CA"
+COLOR_NEUTRAL_BTN = COLOR_SAND
+COLOR_NEUTRAL_BTN_HOVER = "#E9E2D6"
+COLOR_SCROLLBAR = "#93A7BF"
+COLOR_SCROLLBAR_HOVER = "#6F86A3"
+
+# Pixels per wheel step; one notch on Windows is 20 steps.
+WHEEL_STEP = 4
 
 _CTK_INITIALIZED = False
 
-FONT_BRAND = ("Segoe UI", 16, "bold")
-FONT_GREETING = ("Segoe UI", 22, "bold")
-FONT_CARD_TITLE = ("Segoe UI", 18, "bold")
-FONT_BODY = ("Segoe UI", 12)
-FONT_SMALL = ("Segoe UI", 10)
-FONT_BUTTON = ("Segoe UI", 13, "bold")
-FONT_NAV = ("Segoe UI", 10)
+FONT_BRAND = (brand.FONT_DISPLAY_FAMILY, 16, "bold")
+FONT_GREETING = (brand.FONT_DISPLAY_FAMILY, 22, "bold")
+FONT_CARD_TITLE = (brand.FONT_DISPLAY_FAMILY, 18, "bold")
+FONT_BODY = (brand.FONT_BODY_FAMILY, 12)
+FONT_SMALL = (brand.FONT_BODY_FAMILY, 10)
+FONT_BUTTON = (brand.FONT_BODY_FAMILY, 13, "bold")
+FONT_NAV = (brand.FONT_BODY_FAMILY, 10)
+
+# Bold text from this pixel size up is a heading and uses the display face.
+DISPLAY_FONT_MIN_SIZE = 18
 
 PAD_PAGE = 28
 PAD_CARD = 20
@@ -71,7 +93,7 @@ def sync_status_kind(label: str) -> str:
 
 def sync_status_colors(kind: str) -> tuple[str, str]:
     if kind == "synced":
-        return COLOR_SOFT_GREEN, COLOR_TEXT
+        return COLOR_OK_SOFT, COLOR_OK
     if kind == "pending":
         return COLOR_WARM, COLOR_TEXT
     if kind == "offline":
@@ -79,7 +101,7 @@ def sync_status_colors(kind: str) -> tuple[str, str]:
     if kind == "conflict":
         return COLOR_WARM, COLOR_ERROR_TEXT
     if kind == "guest":
-        return "#EFEAE2", COLOR_TEXT
+        return COLOR_NEUTRAL_BTN, COLOR_MUTED
     return COLOR_ERROR_BG, COLOR_ERROR_TEXT
 
 
@@ -148,7 +170,7 @@ def primary_button(parent: tk.Misc, text: str, command: Callable[[], None]) -> t
 
 
 def quiet_button(parent: tk.Misc, text: str, command: Callable[[], None], *, selected: bool = False) -> tk.Button:
-    bg = COLOR_SOFT_GREEN if selected else COLOR_BG
+    bg = COLOR_SOFT if selected else COLOR_BG
     return tk.Button(
         parent,
         text=text,
@@ -156,9 +178,9 @@ def quiet_button(parent: tk.Misc, text: str, command: Callable[[], None], *, sel
         font=FONT_BODY,
         bg=bg,
         fg=COLOR_TEXT,
-        activebackground=COLOR_SOFT_GREEN,
+        activebackground=COLOR_SOFT,
         activeforeground=COLOR_TEXT,
-        disabledforeground="#8A9A93",
+        disabledforeground=COLOR_DISABLED,
         relief="flat",
         bd=0,
         padx=10,
@@ -190,6 +212,8 @@ def status_chip(parent: tk.Misc, text: str, kind: str, command: Optional[Callabl
 
 def environment_badge(identity) -> str:
     """Compact non-production marker. Production stays blank."""
+    if str(getattr(identity, "identity_error", "") or ""):
+        return "ENVIRONMENT ERROR"
     if bool(getattr(identity, "rc_smoke", False)):
         return "RC TEST"
     env = str(getattr(identity, "runtime_environment", "production") or "production")
@@ -202,11 +226,18 @@ def environment_badge(identity) -> str:
     return env.replace("_", " ").upper()
 
 
+def window_title(identity) -> str:
+    """Product name for learners. Any other build says which one it is."""
+    if environment_badge(identity):
+        return identity.display_title(brand.NAME)
+    return brand.NAME
+
+
 def environment_chip(parent: tk.Misc, text: str) -> tk.Label:
     return tk.Label(
         parent,
         text=text,
-        font=("Segoe UI", 9, "bold"),
+        font=(brand.FONT_BODY_FAMILY, 9, "bold"),
         bg=COLOR_WARM,
         fg=COLOR_TEXT,
         padx=8,
@@ -276,7 +307,7 @@ def rounded_panel(parent: tk.Misc, *, fill: str, radius: int = 18) -> tk.Frame:
 def feedback_banner(parent: tk.Misc, text: str, kind: str = "info") -> tk.Label:
     """Inline feedback. ``kind`` is ok, warn, or error. No score is implied."""
     if kind == "ok":
-        bg, fg = COLOR_SOFT_GREEN, COLOR_TEXT
+        bg, fg = COLOR_OK_SOFT, COLOR_OK
     elif kind == "warn":
         bg, fg = COLOR_WARM, COLOR_TEXT
     elif kind == "error":
@@ -319,6 +350,25 @@ def init_ctk():
     return ctk
 
 
+def ctk_brand_mark(parent: tk.Misc, *, bg: str = COLOR_BG, size: int = 17):
+    """Fox head and name, as in the header of the website."""
+    ctk = init_ctk()
+    row = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
+    fox = brand.pixel_label(row, "fox_head.png", scale=1, bg=bg)
+    if fox is not None:
+        fox.pack(side=tk.LEFT, padx=(0, 8))
+    ctk.CTkLabel(
+        row,
+        text=brand.NAME,
+        font=ctk.CTkFont(
+            family=brand.FONT_DISPLAY_FAMILY, size=int(size), weight="bold"
+        ),
+        text_color=COLOR_TEXT,
+        fg_color="transparent",
+    ).pack(side=tk.LEFT)
+    return row
+
+
 def _bind_ctk_activation(widget) -> None:
     try:
         from ctk_keyboard import bind_activation
@@ -330,11 +380,13 @@ def _bind_ctk_activation(widget) -> None:
 
 def ctk_font(size: int = 13, weight: str = "normal"):
     ctk = init_ctk()
-    return ctk.CTkFont(family="Segoe UI", size=int(size), weight=weight)
+    heading = weight == "bold" and int(size) >= DISPLAY_FONT_MIN_SIZE
+    family = brand.FONT_DISPLAY_FAMILY if heading else brand.FONT_BODY_FAMILY
+    return ctk.CTkFont(family=family, size=int(size), weight=weight)
 
 
 def ctk_shell(parent: tk.Misc, *, padx: int = 20, pady: int = 20):
-    """Outer warm-cream container frame."""
+    """Outer page frame."""
     ctk = init_ctk()
     paint_root(parent)
     outer = ctk.CTkFrame(parent, fg_color=COLOR_BG, corner_radius=0)
@@ -346,16 +398,74 @@ def ctk_shell(parent: tk.Misc, *, padx: int = 20, pady: int = 20):
     return outer
 
 
-def ctk_scrollable(parent: tk.Misc, *, fg_color: str = COLOR_BG):
-    """Warm scrollable frame with muted scrollbar colors."""
+def ctk_dialog_body(dialog: tk.Misc):
+    """Padded page for a small dialog that sizes itself to its content."""
     ctk = init_ctk()
-    return ctk.CTkScrollableFrame(
+    paint_root(dialog)
+    body = ctk.CTkFrame(dialog, fg_color=COLOR_BG, corner_radius=0)
+    body.pack(fill=tk.BOTH, expand=True, padx=24, pady=20)
+    return body
+
+
+def ctk_dialog_buttons(
+    parent: tk.Misc,
+    accept_text: str,
+    accept: Callable[[], None],
+    cancel_text: str,
+    cancel: Callable[[], None],
+):
+    """Cancel, then the main action on the right."""
+    ctk = init_ctk()
+    row = ctk.CTkFrame(parent, fg_color="transparent", corner_radius=0)
+    row.pack(fill=tk.X, pady=(18, 0))
+    ctk_primary_button(row, accept_text, accept, height=38, width=120).pack(side=tk.RIGHT)
+    ctk_quiet_button(row, cancel_text, cancel, height=38, width=84).pack(
+        side=tk.RIGHT, padx=(0, 8)
+    )
+    return row
+
+
+def ctk_scrollable(parent: tk.Misc, *, fg_color: str = COLOR_BG):
+    """Scrollable page with a bar that is easy to see and to grab."""
+    ctk = init_ctk()
+    frame = ctk.CTkScrollableFrame(
         parent,
         fg_color=fg_color,
         corner_radius=0,
         scrollbar_button_color=COLOR_SCROLLBAR,
         scrollbar_button_hover_color=COLOR_SCROLLBAR_HOVER,
     )
+    # CustomTkinter 5.2.2 has no public option for either of these. On Windows
+    # it moves 20 steps of one pixel for a wheel notch, which feels stuck.
+    try:
+        frame._scrollbar.configure(width=20)
+        if sys.platform == "win32":
+            frame._parent_canvas.configure(yscrollincrement=WHEEL_STEP)
+    except (AttributeError, tk.TclError, ValueError):
+        pass
+    return frame
+
+
+def size_window(window: tk.Misc, width: int, height: int) -> None:
+    """Open at this size, or shorter when the screen has less room."""
+    height = min(height, window.winfo_screenheight() - 90)
+    window.geometry(f"{width}x{height}")
+
+
+def bilingual(widget, vi: str, en: str):
+    """Give a widget a text that follows the learner's language."""
+    widget.ui_text = (vi, en)
+    widget.configure(text=config.ui(vi, en))
+    return widget
+
+
+def respeak(widget: tk.Misc) -> None:
+    """Show every ``bilingual`` text under ``widget`` in the current language."""
+    pair = getattr(widget, "ui_text", None)
+    if pair is not None:
+        widget.configure(text=config.ui(*pair))
+    for child in widget.winfo_children():
+        respeak(child)
 
 
 def ctk_card(
@@ -363,7 +473,7 @@ def ctk_card(
     *,
     fg_color: str = COLOR_CARD,
     corner_radius: int = 16,
-    border_width: int = 1,
+    border_width: int = 0,
     border_color: str = COLOR_BORDER,
 ):
     """Rounded card matching Today / Adaptive / Sentence surfaces."""
@@ -389,7 +499,7 @@ def ctk_label(
     justify: str = "left",
     anchor: str = "w",
 ):
-    """Consistent Segoe UI label with dark-green or muted foreground."""
+    """Label in the brand face with navy ink or muted foreground."""
     ctk = init_ctk()
     fg = color if color is not None else (COLOR_MUTED if muted else COLOR_TEXT)
     kwargs = {
@@ -412,7 +522,7 @@ def ctk_primary_button(
     height: int = 40,
     font_size: int = 13,
     width: int = 0,
-    corner_radius: int = 12,
+    corner_radius: int = 10,
 ):
     ctk = init_ctk()
     btn = ctk.CTkButton(
@@ -439,7 +549,7 @@ def ctk_secondary_button(
     height: int = 36,
     font_size: int = 13,
     width: int = 0,
-    corner_radius: int = 12,
+    corner_radius: int = 10,
 ):
     ctk = init_ctk()
     btn = ctk.CTkButton(
@@ -449,8 +559,8 @@ def ctk_secondary_button(
         height=height,
         width=width,
         corner_radius=corner_radius,
-        fg_color=COLOR_SOFT_GREEN,
-        hover_color=COLOR_SOFT_GREEN_HOVER,
+        fg_color=COLOR_SOFT,
+        hover_color=COLOR_SOFT_HOVER,
         text_color=COLOR_TEXT,
         font=ctk_font(size=font_size, weight="bold"),
     )
@@ -483,6 +593,27 @@ def ctk_quiet_button(
     )
     _bind_ctk_activation(btn)
     return btn
+
+
+def ctk_text_button(
+    parent: tk.Misc, text: str, command: Callable[[], None], *, font_size: int = 12
+):
+    """Muted link-like button for things people rarely need."""
+    ctk = init_ctk()
+    button = ctk.CTkButton(
+        parent,
+        text=text,
+        command=command,
+        width=0,
+        height=30,
+        corner_radius=10,
+        fg_color="transparent",
+        hover_color=COLOR_SOFT,
+        text_color=COLOR_MUTED,
+        font=ctk_font(font_size),
+    )
+    _bind_ctk_activation(button)
+    return button
 
 
 def ctk_danger_button(
@@ -527,9 +658,9 @@ def ctk_entry(
         "corner_radius": 10,
         "border_width": 1,
         "border_color": COLOR_BORDER,
-        "fg_color": COLOR_CARD,
+        "fg_color": COLOR_FIELD,
         "text_color": COLOR_TEXT,
-        "placeholder_text_color": "#8A9A93",
+        "placeholder_text_color": COLOR_DISABLED,
         "font": ctk_font(size=13),
     }
     if textvariable is not None:
@@ -603,13 +734,13 @@ def ctk_option_menu(
         "width": int(width),
         "height": int(height),
         "corner_radius": 10,
-        "fg_color": COLOR_CARD,
-        "button_color": COLOR_SOFT_GREEN,
-        "button_hover_color": COLOR_SOFT_GREEN_HOVER,
+        "fg_color": COLOR_SOFT,
+        "button_color": COLOR_SOFT,
+        "button_hover_color": COLOR_SOFT_HOVER,
         "text_color": COLOR_TEXT,
         "dropdown_fg_color": COLOR_CARD,
         "dropdown_text_color": COLOR_TEXT,
-        "dropdown_hover_color": COLOR_SOFT_GREEN,
+        "dropdown_hover_color": COLOR_SOFT,
         "font": ctk_font(size=13),
         "dropdown_font": ctk_font(size=12),
     }
@@ -647,7 +778,8 @@ def ctk_checkbox(
         "text_color": COLOR_TEXT,
         "fg_color": COLOR_PRIMARY,
         "hover_color": COLOR_PRIMARY_ACTIVE,
-        "border_color": COLOR_BORDER,
+        "border_color": COLOR_SCROLLBAR_HOVER,
+        "border_width": 2,
         "checkmark_color": COLOR_ON_PRIMARY,
         "corner_radius": 6,
         "onvalue": True,

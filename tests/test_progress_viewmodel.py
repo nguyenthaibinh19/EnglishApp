@@ -123,6 +123,6 @@ def test_nothing_due_and_no_attention_wording():
 def test_mastery_quality_label_not_words_mastered():
     vm = build_progress_view_model(_snap(), "Dutch")
     joined = f"{vm.mastery_answers_label} {vm.mastery_rate_label}".lower()
-    assert "mastery-quality" in joined or "chuẩn thuộc" in joined
+    assert "remembered" in joined or "nhớ đúng" in joined
     assert "words mastered" not in joined
     assert "từ đã thuộc" not in joined

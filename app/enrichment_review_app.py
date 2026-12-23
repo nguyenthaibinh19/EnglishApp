@@ -51,7 +51,7 @@ class EnrichmentReviewDialog:
         self.state = build_review_state(entry, draft, form_labels=labels)
 
         self.dialog = tk.Toplevel(parent)
-        self.dialog.title(config.ui("Xem xét làm giàu từ", "Review enrichment"))
+        self.dialog.title(config.ui("Thêm thông tin cho từ", "Add word details"))
         self.dialog.resizable(True, True)
         self.dialog.transient(parent)
         try:
@@ -67,13 +67,13 @@ class EnrichmentReviewDialog:
         shell = ui_foundation.ctk_shell(self.dialog, padx=20, pady=18)
 
         ui_foundation.ctk_label(
-            shell, config.ui("Xem xét làm giàu từ", "Review enrichment"), size=20, weight="bold"
+            shell, config.ui("Thêm thông tin cho từ", "Add word details"), size=20, weight="bold"
         ).pack(anchor="w", pady=(0, 6))
         ui_foundation.ctk_label(
             shell,
             config.ui(
-                "Chọn các gợi ý muốn áp dụng. Dữ liệu hiện tại không bị ghi đè nếu bạn không chọn.",
-                "Select suggestions to apply. Current data is not overwritten unless selected.",
+                "Chọn những thông tin bạn muốn thêm. Phần không chọn sẽ giữ nguyên.",
+                "Pick what you want to add. Anything you leave out stays as it is.",
             ),
             size=12,
             muted=True,
@@ -140,7 +140,7 @@ class EnrichmentReviewDialog:
         buttons.pack(fill=tk.X, pady=(12, 0))
         ui_foundation.ctk_primary_button(
             buttons,
-            config.ui("Áp dụng đã chọn", "Apply selected"),
+            config.ui("Thêm phần đã chọn", "Add selected"),
             self._apply,
             height=36,
             width=148,

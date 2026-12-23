@@ -71,8 +71,8 @@ def build_sentence_practice_summary(
     import config
 
     device_note = config.ui(
-        "Lịch sử luyện câu chỉ lưu trên thiết bị này (chưa đồng bộ đám mây).",
-        "Sentence practice history stays on this device (not cloud-synced).",
+        "Kết quả luyện câu chỉ lưu trên máy này.",
+        "Sentence results stay on this PC.",
     )
     title = config.ui("Luyện câu", "Sentence practice")
 
@@ -97,8 +97,8 @@ def build_sentence_practice_summary(
             status="unavailable",
             title=title,
             subtitle=config.ui(
-                "Không đọc được lịch sử luyện câu.",
-                "Sentence practice history could not be read.",
+                "Chưa đọc được kết quả luyện câu.",
+                "Sentence results could not be read.",
             ),
             reviewed_correct_count=0,
             assisted_count=0,
@@ -114,8 +114,8 @@ def build_sentence_practice_summary(
             status="empty",
             title=title,
             subtitle=config.ui(
-                "Chưa có bằng chứng luyện câu đáng tin trên thiết bị này.",
-                "No reliable sentence-practice evidence on this device yet.",
+                "Bạn chưa luyện câu trên máy này.",
+                "You have not practiced sentences on this PC yet.",
             ),
             reviewed_correct_count=0,
             assisted_count=0,
@@ -134,27 +134,19 @@ def build_sentence_practice_summary(
         )
         if decision.family_id and decision.preferred_kind:
             suggestion = config.ui(
-                f"Gợi ý luyện lại: {decision.preferred_kind.replace('_', ' ')} "
-                f"(gia đình bài liên quan).",
-                f"Suggested practice: {decision.preferred_kind.replace('_', ' ')} "
-                f"(related exercise family).",
+                "Có vài câu bạn nên luyện lại.",
+                "There are a few sentences worth practicing again.",
             )
 
     lines = [
-        config.ui(
-            f"{reviewed} câu đúng đã duyệt",
-            f"{reviewed} reviewed-correct sentence submissions",
-        ),
-        config.ui(
-            f"{assisted} lần luyện có hỗ trợ",
-            f"{assisted} assisted sentence practice events",
-        ),
+        config.ui(f"{reviewed} câu đúng", f"{reviewed} correct sentences"),
+        config.ui(f"{assisted} lần dùng gợi ý", f"{assisted} with a hint"),
     ]
     if provisional:
         lines.append(
             config.ui(
-                f"{provisional} kết quả AI tạm thời (không phải đúng đã duyệt)",
-                f"{provisional} provisional AI outcomes (not reviewed correctness)",
+                f"{provisional} câu do AI chấm, chưa chắc chắn",
+                f"{provisional} checked by AI, not certain",
             )
         )
 
@@ -162,10 +154,7 @@ def build_sentence_practice_summary(
         available=True,
         status="ok",
         title=title,
-        subtitle=config.ui(
-            "Tóm tắt từ lịch sử kỹ năng câu trên thiết bị.",
-            "Summary from on-device sentence skill history.",
-        ),
+        subtitle=config.ui("Kết quả của bạn trên máy này.", "Your results on this PC."),
         reviewed_correct_count=reviewed,
         assisted_count=assisted,
         provisional_count=provisional,

@@ -103,7 +103,7 @@ class QuizEngine:
         self.hint_used = True
         word = strip_tags(entry_word(entry))
         masked = "".join("_" if c.isalpha() else c for c in word[1:])
-        return f"{word[0]}{masked}  ({len(word)} ký tự)"
+        return f"{word[0]}{masked}  ({len(word)} {config.ui('ký tự', 'letters')})"
 
     # ---------- Chấm câu trả lời ----------
 

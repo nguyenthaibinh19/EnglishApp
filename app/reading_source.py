@@ -189,8 +189,8 @@ def build_test(store, progress, force_new: bool = False) -> dict:
         return local
 
     raise NoReadingAvailable(
-        "Chưa tạo được bài đọc.\n\n"
-        "Cần một trong hai thứ sau:\n"
-        "• API key OpenAI trong file .env (OPENAI_API_KEY=sk-...) để AI tự viết bài theo từ đã học.\n"
-        "• Hoặc một thư mục con trong Reading/ có file AnswerKey.json."
+        config.ui(
+            "Chưa có bài đọc nào. Hãy kiểm tra mạng rồi thử lại.",
+            "There is no reading yet. Check your internet and try again.",
+        )
     )

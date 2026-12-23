@@ -46,30 +46,36 @@ def install_guidance(language_code: str) -> str:
     primary, extra = _SPEECH_PACKS.get(code, ("", ""))
     name = config.language_name(code) if code else code
     pack = primary or name
-    extra_vi = f" {extra} cũng được." if extra else ""
-    extra_en = f" {extra} works as well." if extra else ""
+    extra_vi = f" ({extra} cũng được)" if extra else ""
+    extra_en = f" ({extra} works too)" if extra else ""
     return config.ui(
-        f"Máy này chưa có giọng System.Speech cho {name}.\n\n"
-        "Cách cài, không đổi ngôn ngữ hiển thị của Windows:\n"
-        "1. Mở Settings - Time & language - Language & region.\n"
-        f"2. Add a language. Chọn {pack}.{extra_vi}\n"
-        "3. Nếu có ô Text-to-speech, hãy chọn nó. Không đặt ngôn ngữ đó làm ngôn ngữ hiển thị.\n"
-        "4. Mở dấu ... của ngôn ngữ - Language options - Speech - Download.\n"
-        "5. Quay lại đây và bấm Làm mới giọng.\n\n"
-        "Gói ngôn ngữ hiển thị không phải lúc nào cũng kèm giọng đọc. "
-        "Giọng Natural của Windows 11 có thể không xuất hiện trong System.Speech. "
-        "LanguageGuard chỉ dùng giọng mà System.Speech chọn được, và không dùng giọng của ngôn ngữ khác.",
-        f"This PC has no System.Speech voice for {name}.\n\n"
-        "Install one without changing the Windows display language:\n"
-        "1. Open Settings - Time & language - Language & region.\n"
-        f"2. Choose Add a language. Add {pack}.{extra_en}\n"
-        "3. Include Text-to-speech if Windows offers that checkbox. Do not make it the display language.\n"
-        "4. Open the language ... menu - Language options - Speech - Download.\n"
-        "5. Come back here and choose Refresh voices.\n\n"
-        "A display-language pack does not always include a speaking voice. "
-        "Windows 11 natural voices may not appear in System.Speech. "
-        "LanguageGuard only uses a voice System.Speech can select, and it never borrows another language.",
+        f"Cách thêm giọng đọc {name}:\n\n"
+        "1. Mở Settings (Cài đặt) của Windows, chọn Time & language, rồi Language & region.\n"
+        f"2. Bấm Add a language và chọn {pack}{extra_vi}.\n"
+        "3. Đánh dấu Text-to-speech, bỏ dấu ở Set as my Windows display language, rồi cài.\n"
+        "4. Quay lại đây và bấm Tìm lại giọng.\n\n"
+        "Windows của bạn vẫn giữ nguyên ngôn ngữ như cũ. Nếu cài xong mà chưa thấy giọng, "
+        "hãy bấm dấu ... cạnh ngôn ngữ đó, chọn Language options, rồi tải mục Speech.",
+        f"How to add a {name} voice:\n\n"
+        "1. Open Windows Settings, then Time & language, then Language & region.\n"
+        f"2. Press Add a language and choose {pack}{extra_en}.\n"
+        "3. Tick Text-to-speech, untick Set as my Windows display language, then install.\n"
+        "4. Come back here and press Look again.\n\n"
+        "Windows itself stays in your current language. If no voice shows up, press ... next to "
+        "that language, choose Language options, and download Speech.",
     )
+
+
+def _short_name(voice: WindowsVoiceInfo) -> str:
+    return voice.name.removeprefix("Microsoft ").removesuffix(" Desktop")
+
+
+def _gender_label(gender: str) -> str:
+    known = {
+        "female": config.ui("giọng nữ", "female"),
+        "male": config.ui("giọng nam", "male"),
+    }
+    return known.get(str(gender or "").strip().lower(), "")
 
 
 class VoiceSettingsApp:
@@ -98,19 +104,21 @@ class VoiceSettingsApp:
         shell.pack(fill=tk.BOTH, expand=True, padx=16, pady=16)
         ctk.CTkLabel(
             shell,
-            text=config.ui("Giọng trên máy này", "Voices on this PC"),
-            font=ctk.CTkFont(family="Segoe UI", size=22, weight="bold"),
+            text=config.ui("Giọng đọc", "Voices"),
+            font=ui_foundation.ctk_font(22, "bold"),
             text_color=ui_foundation.COLOR_TEXT,
             fg_color=ui_foundation.COLOR_BG,
         ).pack(anchor="w")
         ctk.CTkLabel(
             shell,
             text=config.ui(
-                "Lựa chọn được lưu trên máy này, theo từng ngôn ngữ. Nó không được đồng bộ.",
-                "The choice stays on this PC, per language. It is not synced.",
+                "Mỗi ngôn ngữ có thể dùng một giọng riêng. App dùng giọng có sẵn trên "
+                "máy bạn.",
+                "Each language can have its own voice. The app uses the voices on your "
+                "PC.",
             ),
-            font=ctk.CTkFont(family="Segoe UI", size=13),
-            text_color="#5C7268",
+            font=ui_foundation.ctk_font(13),
+            text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_BG,
             wraplength=500,
             justify="left",
@@ -118,7 +126,8 @@ class VoiceSettingsApp:
 
         ctk.CTkLabel(
             shell,
-            text=config.ui("Ngôn ngữ học", "Study language"),
+            text=config.ui("Ngôn ngữ", "Language"),
+            font=ui_foundation.ctk_font(12, "bold"),
             text_color=ui_foundation.COLOR_TEXT,
             fg_color=ui_foundation.COLOR_BG,
         ).pack(anchor="w")
@@ -126,10 +135,17 @@ class VoiceSettingsApp:
             shell,
             values=[config.language_name(code) for code in codes],
             command=self._on_language,
-            fg_color=ui_foundation.COLOR_CARD,
-            button_color=ui_foundation.COLOR_PRIMARY,
-            button_hover_color=ui_foundation.COLOR_PRIMARY_ACTIVE,
+            height=38,
+            corner_radius=10,
+            fg_color=ui_foundation.COLOR_SOFT,
+            button_color=ui_foundation.COLOR_SOFT,
+            button_hover_color=ui_foundation.COLOR_SOFT_HOVER,
             text_color=ui_foundation.COLOR_TEXT,
+            dropdown_fg_color=ui_foundation.COLOR_CARD,
+            dropdown_text_color=ui_foundation.COLOR_TEXT,
+            dropdown_hover_color=ui_foundation.COLOR_SOFT,
+            font=ui_foundation.ctk_font(13),
+            dropdown_font=ui_foundation.ctk_font(13),
         )
         self.language_menu.set(config.language_name(self._language))
         self.language_menu.pack(fill=tk.X, pady=(4, 10))
@@ -137,6 +153,7 @@ class VoiceSettingsApp:
         ctk.CTkLabel(
             shell,
             text=config.ui("Giọng", "Voice"),
+            font=ui_foundation.ctk_font(12, "bold"),
             text_color=ui_foundation.COLOR_TEXT,
             fg_color=ui_foundation.COLOR_BG,
         ).pack(anchor="w")
@@ -144,16 +161,24 @@ class VoiceSettingsApp:
             shell,
             values=[config.ui("Đang tìm giọng…", "Looking for voices…")],
             command=self._on_voice,
-            fg_color=ui_foundation.COLOR_CARD,
-            button_color=ui_foundation.COLOR_PRIMARY,
-            button_hover_color=ui_foundation.COLOR_PRIMARY_ACTIVE,
+            height=38,
+            corner_radius=10,
+            fg_color=ui_foundation.COLOR_SOFT,
+            button_color=ui_foundation.COLOR_SOFT,
+            button_hover_color=ui_foundation.COLOR_SOFT_HOVER,
             text_color=ui_foundation.COLOR_TEXT,
+            dropdown_fg_color=ui_foundation.COLOR_CARD,
+            dropdown_text_color=ui_foundation.COLOR_TEXT,
+            dropdown_hover_color=ui_foundation.COLOR_SOFT,
+            font=ui_foundation.ctk_font(13),
+            dropdown_font=ui_foundation.ctk_font(13),
         )
         self.voice_menu.pack(fill=tk.X, pady=(4, 8))
         self.detail = ctk.CTkLabel(
             shell,
             text="",
-            text_color="#5C7268",
+            font=ui_foundation.ctk_font(12),
+            text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_BG,
             wraplength=500,
             justify="left",
@@ -161,26 +186,30 @@ class VoiceSettingsApp:
         self.detail.pack(anchor="w", pady=(0, 8))
         self.guidance = ctk.CTkTextbox(
             shell,
-            height=180,
+            height=230,
+            corner_radius=14,
+            border_width=1,
+            border_color=ui_foundation.COLOR_BORDER,
+            font=ui_foundation.ctk_font(12),
             fg_color=ui_foundation.COLOR_CARD,
             text_color=ui_foundation.COLOR_TEXT,
             wrap="word",
         )
-        self.guidance.pack(fill=tk.X, pady=(0, 8))
         self.guidance.insert("1.0", "")
         self.guidance.configure(state="disabled")
 
         row = ctk.CTkFrame(shell, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
         row.pack(fill=tk.X, pady=(4, 0))
-        self.normal_button = self._button(row, config.ui("Nghe thường", "Preview normal"), lambda: self._preview(NORMAL_RATE))
+        self.normal_button = self._button(row, config.ui("Nghe thử", "Listen"), lambda: self._preview(NORMAL_RATE))
         self.slow_button = self._button(row, config.ui("Nghe chậm", "Preview slow"), lambda: self._preview(SLOW_RATE))
-        self.refresh_button = self._button(row, config.ui("Làm mới giọng", "Refresh voices"), self._refresh)
+        self.refresh_button = self._button(row, config.ui("Tìm lại giọng", "Look again"), self._refresh)
         self.normal_button.pack(side=tk.LEFT, padx=(0, 8))
         self.slow_button.pack(side=tk.LEFT, padx=(0, 8))
         self.refresh_button.pack(side=tk.LEFT)
         self.status = ctk.CTkLabel(
             shell,
             text="",
+            font=ui_foundation.ctk_font(12),
             text_color=ui_foundation.COLOR_TEXT,
             fg_color=ui_foundation.COLOR_BG,
             wraplength=500,
@@ -195,9 +224,11 @@ class VoiceSettingsApp:
             text=text,
             command=command,
             height=36,
-            fg_color=ui_foundation.COLOR_PRIMARY,
-            hover_color=ui_foundation.COLOR_PRIMARY_ACTIVE,
-            text_color=ui_foundation.COLOR_ON_PRIMARY,
+            corner_radius=10,
+            fg_color=ui_foundation.COLOR_SOFT,
+            hover_color=ui_foundation.COLOR_SOFT_HOVER,
+            text_color=ui_foundation.COLOR_TEXT,
+            font=ui_foundation.ctk_font(13, "bold"),
         )
         bind_activation(button)
         return button
@@ -244,9 +275,22 @@ class VoiceSettingsApp:
         return None
 
     def _voice_label(self, voice: WindowsVoiceInfo) -> str:
-        gender = f" · {voice.gender}" if voice.gender else ""
-        kind = "Windows voice" if voice.provider == "winrt" else "System.Speech"
-        return f"{voice.name} · {voice.culture}{gender} · {kind}"
+        """Name first, plus what tells two voices apart. No engine names."""
+        name = _short_name(voice)
+        gender = _gender_label(voice.gender)
+        label = f"{name} · {gender}" if gender else name
+        twins = [
+            item
+            for item in self._voices
+            if item is not voice
+            and _short_name(item) == name
+        ]
+        # The menu maps labels back to voices, so two equal labels are not allowed.
+        if twins:
+            label = f"{label} · {voice.culture}"
+            if any(item.culture == voice.culture for item in twins):
+                label = f"{label} · {self._voices.index(voice) + 1}"
+        return label
 
     def _refresh(self):
         if self._loading:
@@ -313,8 +357,8 @@ class VoiceSettingsApp:
         self.voice_menu.configure(state="disabled")
         self.detail.configure(
             text=config.ui(
-                "Chưa có giọng Windows cho ngôn ngữ này.",
-                "No Windows voice is available for this language.",
+                "Máy này chưa có giọng đọc cho ngôn ngữ này.",
+                "This PC has no voice for this language yet.",
             )
         )
         self._set_guidance(install_guidance(self._language))
@@ -323,12 +367,10 @@ class VoiceSettingsApp:
         self.refresh_button.configure(state="normal")
 
     def _show_voice(self, voice: WindowsVoiceInfo):
-        gender = voice.gender or config.ui("không ghi", "not reported")
-        kind = "Windows voice" if voice.provider == "winrt" else "System.Speech"
         self.detail.configure(
             text=config.ui(
-                f"Ngôn ngữ giọng: {voice.culture}. Giới tính: {gender}. Nguồn: {kind}.",
-                f"Voice locale: {voice.culture}. Gender: {gender}. Source: {kind}.",
+                "Bấm Nghe thử để xem giọng này có hợp với bạn không.",
+                "Press Listen to hear whether this voice suits you.",
             )
         )
 
@@ -337,6 +379,9 @@ class VoiceSettingsApp:
         self.guidance.delete("1.0", "end")
         if text:
             self.guidance.insert("1.0", text)
+            self.guidance.pack(fill=tk.X, pady=(0, 8), after=self.detail)
+        else:
+            self.guidance.pack_forget()
         self.guidance.configure(state="disabled")
 
     def _set_enabled(self, enabled: bool):

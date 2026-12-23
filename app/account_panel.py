@@ -113,41 +113,44 @@ class AccountPanel:
         if self.embedded:
             self.frame = ui_foundation.ctk_card(
                 parent,
-                fg_color=ui_foundation.COLOR_BG,
-                corner_radius=12,
-                border_width=1,
-                border_color=ui_foundation.COLOR_BORDER,
+                fg_color="transparent",
+                corner_radius=0,
+                border_width=0,
             )
         else:
             self.frame = ui_foundation.ctk_card(parent)
         inner = ctk.CTkFrame(self.frame, fg_color="transparent", corner_radius=0)
-        inner.pack(fill=tk.X, padx=14, pady=12)
+        inner.pack(
+            fill=tk.X,
+            padx=0 if self.embedded else 16,
+            pady=0 if self.embedded else 14,
+        )
 
-        ui_foundation.ctk_label(
-            inner,
-            config.ui("Tài khoản", "Account"),
-            size=14 if not self.embedded else 13,
-            weight="bold",
-        ).pack(anchor="w", pady=(0, 6))
+        # Settings already prints the section title above an embedded panel.
+        if not self.embedded:
+            ui_foundation.bilingual(
+                ui_foundation.ctk_label(inner, "", size=14, weight="bold"),
+                "Tài khoản",
+                "Account",
+            ).pack(anchor="w", pady=(0, 4))
 
         self.status_label = ui_foundation.ctk_label(
-            inner, "", size=12, weight="bold", wraplength=520, justify="left"
+            inner, "", size=13, weight="bold", wraplength=460, justify="left"
         )
         self.status_label.pack(anchor="w")
         self.detail_label = ui_foundation.ctk_label(
-            inner, "", size=11, muted=True, wraplength=520, justify="left"
+            inner, "", size=12, muted=True, wraplength=460, justify="left"
         )
-        self.detail_label.pack(anchor="w", pady=(2, 6))
         self.sync_label = ui_foundation.ctk_label(
-            inner, "", size=11, muted=True, wraplength=520, justify="left"
+            inner, "", size=12, muted=True, wraplength=460, justify="left"
         )
-        self.sync_label.pack(anchor="w", pady=(0, 8))
+        self.sync_label.pack(anchor="w", pady=(2, 10))
 
         buttons = ctk.CTkFrame(inner, fg_color="transparent", corner_radius=0)
         buttons.pack(anchor="w", fill=tk.X)
         self.login_button = ui_foundation.ctk_primary_button(
             buttons,
-            config.ui("Đăng nhập", "Log in"),
+            "",
             self._login,
             height=34,
             font_size=12,
@@ -155,19 +158,25 @@ class AccountPanel:
         )
         self.logout_button = ui_foundation.ctk_quiet_button(
             buttons,
-            config.ui("Đăng xuất", "Log out"),
+            "",
             self._logout,
             height=34,
             font_size=12,
         )
         self.switch_button = ui_foundation.ctk_secondary_button(
             buttons,
-            config.ui("Đổi tài khoản", "Switch account"),
+            "",
             self._switch,
             height=34,
             font_size=12,
             corner_radius=10,
         )
+        for button, vi, en in (
+            (self.login_button, "Đăng nhập", "Log in"),
+            (self.logout_button, "Đăng xuất", "Log out"),
+            (self.switch_button, "Đổi tài khoản", "Switch account"),
+        ):
+            ui_foundation.bilingual(button, vi, en)
         self.refresh()
 
     def pack(self, **kwargs):
@@ -181,36 +190,34 @@ class AccountPanel:
         visible Settings panel so its hook cannot call back into the poller.
         """
         identity = config.environment_identity()
-        host = app_environment.backend_host(str(config.ACCOUNT_SERVER_URL or "")) or "(none)"
         sync_label, sync_detail = account_session.describe_cloud_sync()
         signed_in = account_session.is_signed_in()
         if signed_in:
-            status_text = config.ui(
-                f"Đã đăng nhập: {account_session.account_display_name()}",
-                f"Signed in: {account_session.account_display_name()}",
-            )
-            if identity.rc_smoke:
-                detail_text = config.ui(
-                    f"PRODUCTION BACKEND · RC TEST DATA · máy chủ {host}",
-                    f"PRODUCTION BACKEND · RC TEST DATA · backend {host}",
-                )
-            else:
-                detail_text = config.ui(
-                    f"Môi trường {identity.runtime_environment} · máy chủ {host}",
-                    f"Environment {identity.runtime_environment} · backend {host}",
-                )
+            name = account_session.account_display_name()
+            status_text = config.ui(f"Đang đăng nhập: {name}", f"Signed in as {name}")
         else:
-            status_text = config.ui("Khách / Chưa đăng nhập", "Guest / Not signed in")
-            detail_text = config.ui(
-                "Dữ liệu đang lưu local trên máy này. Đồng bộ tài khoản tắt.",
-                "Data stays local on this PC. Account sync is inactive.",
+            status_text = config.ui("Bạn chưa đăng nhập", "You are not signed in")
+        friendly = account_session.friendly_sync(sync_label)
+        sync_text = f"{friendly.short}. {friendly.sentence}".replace("….", "…")
+        # A test build must never pass for the real one, so it names its backend.
+        detail_text = ""
+        if ui_foundation.environment_badge(identity):
+            host = app_environment.backend_host(str(config.ACCOUNT_SERVER_URL or ""))
+            detail_text = (
+                f"{ui_foundation.environment_badge(identity)} · "
+                f"{identity.runtime_environment} · {host or '(none)'}"
             )
-        sync_text = f"Cloud Sync: {sync_label} — {sync_detail}"
         signature = (signed_in, status_text, detail_text, sync_text, self.allow_logout)
         if signature != getattr(self, "_display_signature", None):
             self._display_signature = signature
             self.status_label.configure(text=status_text)
             self.detail_label.configure(text=detail_text)
+            if detail_text:
+                self.detail_label.pack(
+                    anchor="w", pady=(2, 0), before=self.sync_label
+                )
+            else:
+                self.detail_label.pack_forget()
             self.sync_label.configure(text=sync_text)
             self._pack_account_actions(signed_in)
         if notify:

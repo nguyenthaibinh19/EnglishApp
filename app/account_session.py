@@ -39,28 +39,28 @@ class PendingSyncSummary:
         if self.pending_vocab:
             parts.append(
                 config.ui(
-                    f"{self.pending_vocab} thay đổi từ vựng chưa đồng bộ",
-                    f"{self.pending_vocab} vocabulary change(s) not synced",
+                    f"{self.pending_vocab} thay đổi về từ vựng chưa kịp lưu lên tài khoản",
+                    f"{self.pending_vocab} word change(s) not saved to your account yet",
                 )
             )
         if self.pending_progress:
             parts.append(
                 config.ui(
-                    f"{self.pending_progress} tiến độ chưa đồng bộ",
-                    f"{self.pending_progress} progress item(s) not synced",
+                    f"{self.pending_progress} mục tiến độ chưa kịp lưu lên tài khoản",
+                    f"{self.pending_progress} progress item(s) not saved to your account yet",
                 )
             )
         if self.prefs_dirty:
             parts.append(
-                config.ui("tùy chọn chưa đồng bộ", "preferences not synced")
+                config.ui("cài đặt chưa kịp lưu lên tài khoản", "settings not saved to your account yet")
             )
         if self.conflict:
             parts.append(
-                config.ui("còn xung đột cần xử lý", "open conflicts need attention")
+                config.ui("có nội dung cần bạn chọn bản muốn giữ", "some items need you to choose a version")
             )
         if self.offline:
             parts.append(
-                config.ui("đang offline với máy chủ", "currently offline from the server")
+                config.ui("máy đang không kết nối được", "this PC is offline")
             )
         if not parts:
             return ""
@@ -83,13 +83,8 @@ def account_display_name() -> str:
         return config.ui("Khách", "Guest")
     settings = config._read_settings()
     username = str(settings.get("account_username") or "").strip()
-    user_id = config.account_user_id()
-    if username and user_id:
-        return f"{username} (id {user_id})"
     if username:
         return username
-    if user_id:
-        return f"id {user_id}"
     return config.ui("Đã đăng nhập", "Signed in")
 
 
@@ -126,8 +121,74 @@ def pending_sync_summary() -> PendingSyncSummary:
         return PendingSyncSummary()
 
 
+@dataclass(frozen=True)
+class FriendlySync:
+    """What the learner reads. Never more certain than the state behind it."""
+
+    short: str
+    sentence: str
+
+
+def friendly_sync(label: str) -> FriendlySync:
+    """Plain words for a ``describe_cloud_sync`` label.
+
+    Only a confirmed "Synced" may say that the account holds the data.
+    """
+    state = str(label or "").strip().lower()
+    if state == "synced":
+        return FriendlySync(
+            config.ui("Đã đồng bộ", "Synced"),
+            config.ui(
+                "Từ vựng và tiến độ đã được lưu vào tài khoản của bạn.",
+                "Your words and progress are saved to your account.",
+            ),
+        )
+    if state == "pending":
+        return FriendlySync(
+            config.ui("Đang đồng bộ…", "Syncing…"),
+            config.ui(
+                "Đang lưu những thay đổi mới nhất vào tài khoản. Bạn cứ học tiếp.",
+                "Saving your latest changes to your account. You can keep studying.",
+            ),
+        )
+    if state == "offline":
+        return FriendlySync(
+            config.ui("Chờ kết nối mạng", "Waiting for internet"),
+            config.ui(
+                "Chưa kết nối được. Bài học vẫn lưu trên máy này và sẽ đồng bộ khi có mạng.",
+                "No connection. Your work is saved on this PC and will sync once you are online.",
+            ),
+        )
+    if state.startswith("conflict"):
+        return FriendlySync(
+            config.ui("Cần bạn chọn", "Needs your choice"),
+            config.ui(
+                "Hai máy đang có nội dung khác nhau. Hãy chọn bản bạn muốn giữ.",
+                "Two devices have different versions. Choose which one to keep.",
+            ),
+        )
+    if state.startswith("guest"):
+        return FriendlySync(
+            config.ui("Lưu trên máy này", "Saved on this PC"),
+            config.ui(
+                "Đăng nhập nếu bạn muốn học trên nhiều máy.",
+                "Sign in to study on more than one PC.",
+            ),
+        )
+    return FriendlySync(
+        config.ui("Chưa đồng bộ", "Not synced"),
+        config.ui(
+            "Đồng bộ tạm thời chưa dùng được. Bài học vẫn lưu trên máy này.",
+            "Sync is not available right now. Your work is still saved on this PC.",
+        ),
+    )
+
+
 def describe_cloud_sync() -> tuple[str, str]:
-    """User-readable Cloud Sync label + explanation. Never guess Synced."""
+    """Internal Cloud Sync state + support detail. Never guess Synced.
+
+    Learners see ``friendly_sync(label)``; these strings go to support details.
+    """
     import app_environment
 
     if not is_signed_in():
@@ -255,7 +316,7 @@ def confirm_leave_account(parent) -> bool:
             parent=parent,
         )
     return messagebox.askyesno(
-        config.ui("Còn dữ liệu chưa đồng bộ", "Unsynced changes"),
+        config.ui("Còn thay đổi chưa lưu lên tài khoản", "Changes not saved to your account"),
         summary.user_message()
         + "\n\n"
         + config.ui("Vẫn đăng xuất / đổi tài khoản?", "Still log out / switch account?"),

@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
+from friendly_time import friendly_iso_day, friendly_moment
 from learning_progress import LearningProgressSnapshot, RecentAttemptItem
 
 
@@ -65,10 +66,7 @@ def _format_rate(rate: Optional[float]) -> str:
     if rate is None:
         return config.ui("Chưa có lần trả lời", "No answers yet")
     pct = int(round(rate * 100))
-    return config.ui(
-        f"{pct}% câu trả lời đạt chuẩn thuộc",
-        f"{pct}% mastery-quality answers",
-    )
+    return config.ui(f"Nhớ đúng {pct}%", f"{pct}% remembered")
 
 
 def _result_label(item: RecentAttemptItem) -> str:
@@ -93,13 +91,7 @@ def _result_label(item: RecentAttemptItem) -> str:
 
 
 def _when_label(timestamp: str) -> str:
-    from srs import parse_utc
-
-    dt = parse_utc(timestamp)
-    if dt is None:
-        return timestamp or "—"
-    local = dt.astimezone()
-    return local.strftime("%Y-%m-%d %H:%M")
+    return friendly_moment(timestamp) or "—"
 
 
 def build_progress_view_model(
@@ -120,63 +112,54 @@ def build_progress_view_model(
 
     if empty:
         overview_hint = config.ui(
-            "Kho từ đang trống. Hãy thêm từ để theo dõi tiến độ.",
-            "Your vocabulary list is empty. Add words to track progress.",
+            "Bạn chưa có từ nào. Hãy thêm từ để bắt đầu.",
+            "You have no words yet. Add some to begin.",
         )
-        total_label = config.ui("0 từ vựng", "0 vocabulary")
-        practiced_label = config.ui("0 đã luyện", "0 practiced")
-        new_label = config.ui("0 từ mới", "0 new")
-        due_label = config.ui("Chưa có từ đến hạn", "Nothing due")
-        future_label = config.ui("0 ôn sau", "0 future reviews")
-        attention_label = config.ui("Không cần chú ý", "No words need attention")
+        total_label = config.ui("0 từ", "0 words")
+        practiced_label = config.ui("Đã luyện 0 từ", "0 words practiced")
+        new_label = config.ui("0 từ chưa học", "0 not studied yet")
+        due_label = config.ui("Không có từ cần ôn hôm nay", "Nothing to review now")
+        future_label = config.ui("0 từ ôn sau", "0 to review later")
+        attention_label = config.ui("Không có từ hay sai", "No tricky words")
     else:
         overview_hint = ""
         if never:
             overview_hint = config.ui(
-                "Bạn đã có từ vựng nhưng chưa luyện lần nào.",
-                "You have vocabulary but have not practiced yet.",
+                "Bạn đã có từ rồi. Học buổi đầu tiên thôi!",
+                "Your words are ready. Start your first session!",
             )
-        total_label = config.ui(
-            f"{snapshot.vocab_total} từ vựng",
-            f"{snapshot.vocab_total} vocabulary",
-        )
-        practiced_label = config.ui(
-            f"{practiced} đã luyện",
-            f"{practiced} practiced",
-        )
+        total_label = config.ui(f"{snapshot.vocab_total} từ", f"{snapshot.vocab_total} words")
+        practiced_label = config.ui(f"Đã luyện {practiced} từ", f"{practiced} words practiced")
         new_label = config.ui(
-            f"{snapshot.new_word_count} từ mới",
-            f"{snapshot.new_word_count} new",
+            f"{snapshot.new_word_count} từ chưa học",
+            f"{snapshot.new_word_count} not studied yet",
         )
         if nothing_due:
-            due_label = config.ui("Không có từ đến hạn", "Nothing due now")
+            due_label = config.ui("Không có từ cần ôn hôm nay", "Nothing to review now")
         else:
             due_label = config.ui(
-                f"{snapshot.due_review_count} đến hạn",
-                f"{snapshot.due_review_count} due",
+                f"{snapshot.due_review_count} từ cần ôn",
+                f"{snapshot.due_review_count} to review",
             )
         future_label = config.ui(
-            f"{snapshot.future_review_count} ôn sau",
-            f"{snapshot.future_review_count} future",
+            f"{snapshot.future_review_count} từ ôn sau",
+            f"{snapshot.future_review_count} to review later",
         )
         if no_attention:
-            attention_label = config.ui("Không cần chú ý", "No words need attention")
+            attention_label = config.ui("Không có từ hay sai", "No tricky words")
         else:
             attention_label = config.ui(
-                f"{snapshot.attention_word_count} cần chú ý",
-                f"{snapshot.attention_word_count} need attention",
+                f"{snapshot.attention_word_count} từ cần luyện lại",
+                f"{snapshot.attention_word_count} words to practice again",
             )
 
     if no_attempts:
         activity_hint = config.ui(
-            "Chưa có lần trả lời nào — không có tỉ lệ thất bại.",
-            "No answers yet — there is no failure rate to show.",
+            "Bạn chưa trả lời câu nào.",
+            "You have not answered anything yet.",
         )
         attempts_label = config.ui("0 lần trả lời", "0 answers")
-        mastery_answers_label = config.ui(
-            "0 câu đạt chuẩn thuộc",
-            "0 mastery-quality answers",
-        )
+        mastery_answers_label = config.ui("Nhớ đúng 0 lần", "0 remembered")
     else:
         activity_hint = ""
         attempts_label = config.ui(
@@ -184,8 +167,8 @@ def build_progress_view_model(
             f"{snapshot.total_attempt_count} answers",
         )
         mastery_answers_label = config.ui(
-            f"{snapshot.mastery_attempt_count} câu đạt chuẩn thuộc",
-            f"{snapshot.mastery_attempt_count} mastery-quality answers",
+            f"Nhớ đúng {snapshot.mastery_attempt_count} lần",
+            f"{snapshot.mastery_attempt_count} remembered",
         )
 
     peak = max((day.attempt_count for day in snapshot.recent_days), default=0)
@@ -194,10 +177,10 @@ def build_progress_view_model(
         ratio = (day.attempt_count / peak) if peak else 0.0
         day_rows.append(
             ProgressDayRow(
-                date_label=day.date,
+                date_label=friendly_iso_day(day.date),
                 summary_label=config.ui(
-                    f"{day.attempt_count} lần · {day.mastery_attempt_count} đạt chuẩn",
-                    f"{day.attempt_count} answers · {day.mastery_attempt_count} mastery-quality",
+                    f"{day.attempt_count} câu · nhớ đúng {day.mastery_attempt_count}",
+                    f"{day.attempt_count} answers · {day.mastery_attempt_count} remembered",
                 ),
                 attempt_count=day.attempt_count,
                 mastery_attempt_count=day.mastery_attempt_count,

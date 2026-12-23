@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 
+import brand
 import config
 
 
@@ -123,15 +124,14 @@ def _notify_existing_installation() -> None:
     root.withdraw()
     try:
         messagebox.showinfo(
-            config.APP_NAME,
+            brand.NAME,
             config.ui(
-                "langstudyguard đã được cài trên máy này.\n\n"
-                "Bản đang mở sẽ không thay thế bản đã cài, không mở bản đó "
-                "và không tạo shortcut Startup. Hãy mở bản đã cài.",
-                "langstudyguard is already installed on this computer.\n\n"
-                "This copy will not replace the installed application, "
-                "will not open it, and will not create a Startup shortcut. "
-                "Open the installed application instead.",
+                "LangStudyGuard đã có sẵn trên máy này.\n"
+                "\n"
+                "Hãy mở bản đã cài. Bản bạn vừa mở sẽ không thay đổi gì.",
+                "LangStudyGuard is already on this PC.\n"
+                "\n"
+                "Please open the installed copy. This one will not change anything.",
             ),
         )
     finally:
@@ -147,14 +147,14 @@ def _notify_existing_startup() -> None:
     root.withdraw()
     try:
         messagebox.showinfo(
-            config.APP_NAME,
+            brand.NAME,
             config.ui(
-                "Shortcut Startup của langstudyguard đã có sẵn.\n\n"
-                "Bản đang mở sẽ không cài, không thay thế bản đã cài "
-                "và không sửa shortcut đó.",
-                "A langstudyguard Startup shortcut already exists.\n\n"
-                "This copy will not install, will not replace an installed "
-                "application, and will not change that shortcut.",
+                "LangStudyGuard đã được đặt để tự mở cùng Windows.\n"
+                "\n"
+                "Hãy mở bản đã cài. Bản bạn vừa mở sẽ không thay đổi gì.",
+                "LangStudyGuard is already set to open with Windows.\n"
+                "\n"
+                "Please open the installed copy. This one will not change anything.",
             ),
         )
     finally:
@@ -180,8 +180,8 @@ def _copy_new_install(source: str, dest: str) -> None:
         if source_size <= 0 or os.path.getsize(dest) != source_size:
             raise OSError(
                 config.ui(
-                    "Bản cài vừa chép chưa đầy đủ.",
-                    "The installed copy is incomplete.",
+                    "Cài đặt chưa xong. Hãy thử lại.",
+                    "Installation did not finish. Please try again.",
                 )
             )
         committed = True
@@ -307,8 +307,10 @@ def prepare() -> bool:
             return False
         raise OSError(
             config.ui(
-                "Đường dẫn bản đã cài tồn tại nhưng không phải file ứng dụng.",
-                "The installed application path already exists and is not a file.",
+                "Không cài được vì có thư mục trùng tên với app. Hãy đổi tên thư mục đó "
+                "rồi thử lại.",
+                "A folder with the same name as the app is in the way. Rename it and try "
+                "again.",
             )
         )
 

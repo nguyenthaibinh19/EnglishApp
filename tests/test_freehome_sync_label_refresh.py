@@ -113,7 +113,8 @@ def test_poller_pending_then_unavailable_after_worker_404(tk_root, tmp_path, mon
     )
 
     panel.refresh()
-    assert "Pending" in panel.sync_label.cget("text")
+    pending = account_session.friendly_sync("Pending").short
+    assert pending in panel.sync_label.cget("text")
 
     # Synthetic worker records Sync 404 → unavailable (no production network).
     engine.sync_once()
@@ -126,9 +127,9 @@ def test_poller_pending_then_unavailable_after_worker_404(tk_root, tmp_path, mon
     poller.start()
     _pump(tk_root, 80)
     text = panel.sync_label.cget("text")
-    assert "unavailable" in text.lower()
-    assert "Pending" not in text
-    assert "Synced" not in text
+    assert account_session.friendly_sync("Unavailable").sentence in text
+    assert pending not in text
+    assert account_session.friendly_sync("Synced").sentence not in text
     calls_before = client.calls
     _pump(tk_root, 300)
     # UI-only refresh must not trigger Sync HTTP.
@@ -213,11 +214,9 @@ def test_study_master_refresh_helper_still_reschedules(monkeypatch):
     app.root = _Root()
     app.sync_status_label = _Label()
     app.account_panel = _Panel()
-    monkeypatch.setattr(
-        app, "_cloud_sync_state", lambda: ("Pending", "Upload or download in progress")
-    )
+    monkeypatch.setattr(app, "_open_conflicts", lambda: (2, False))
     app._refresh_sync_status()
-    assert "Pending" in app.sync_status_label.text
+    assert app.sync_status_label.text.startswith("2 ")
     assert app.account_panel.refreshed == 1
     assert scheduled and scheduled[0][0] == 5000
 

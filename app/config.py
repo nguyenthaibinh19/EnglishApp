@@ -5,10 +5,14 @@ Khi chạy bằng Python (đang sửa code): dữ liệu và .env nằm cạnh s
 per ADR-025 — never infer environment from the EXE filename alone.
 """
 
+import gc
+import hashlib
 import json
 import os
 import shutil
 import sys
+import threading
+from contextlib import contextmanager
 
 from dotenv import load_dotenv
 
@@ -478,16 +482,90 @@ def _settings_path() -> str:
     return SETTINGS_FILE
 
 
+# One thread at a time reads or changes settings.json: the window and the sync worker
+# both do. Reading needs it too, because Windows cannot replace a file that is open.
+# account_prefs holds its store lock while it changes settings, so never call into
+# account_prefs, or wait for another thread, while holding this one.
+_settings_lock = threading.RLock()
+
+
+_gc_pause_lock = threading.Lock()
+_gc_pauses = 0
+_gc_was_enabled = True
+
+
+@contextmanager
+def pause_collection():
+    """Pause garbage collection while a lock is held that the window thread also takes.
+
+    Otherwise a collection in the sync worker can destroy a leftover Tk font. Tk then
+    waits for the window thread, and that thread may be waiting for the lock: the app
+    would freeze for good. Pauses are counted across threads, because collection is
+    switched for the whole process: the last pause to end restores the state from
+    before the first one. Start the pause before taking the lock.
+    """
+    global _gc_pauses, _gc_was_enabled
+    # Create no objects while holding _gc_pause_lock: that could start a collection.
+    with _gc_pause_lock:
+        if not _gc_pauses:
+            _gc_was_enabled = gc.isenabled()
+            gc.disable()
+        _gc_pauses += 1
+    try:
+        yield
+    finally:
+        with _gc_pause_lock:
+            _gc_pauses -= 1
+            if not _gc_pauses and _gc_was_enabled:
+                gc.enable()
+
+
+@contextmanager
+def _settings_access():
+    with pause_collection(), _settings_lock:
+        yield
+
+
+@contextmanager
+def edit_settings():
+    """Change settings.json: yields its content and writes it back when the block ends.
+
+    Every change goes through here, so that no other thread can write between the read
+    and the write. If the file exists but cannot be read, this raises OSError instead
+    of replacing all settings with one value.
+    """
+    with _settings_access():
+        payload = _load_settings()
+        yield payload
+        _write_settings(payload)
+
+
 def _read_settings() -> dict:
     path = _settings_path()
-    if not os.path.exists(path):
-        return {}
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (json.JSONDecodeError, OSError):
+        return _load_settings(path)
+    except OSError:
         return {}
-    return data if isinstance(data, dict) else {}
+
+
+def _load_settings(path: str = None) -> dict:
+    path = _settings_path() if path is None else path
+    try:
+        with _settings_access(), open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+        data = json.loads(text)
+    except (json.JSONDecodeError, FileNotFoundError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    if not text.endswith(_SETTINGS_END):
+        _drop_unowned_native(data)
+    return data
+
+
+# v1.6.1 and earlier end settings.json without this line break, so it is gone once
+# they have written the file. Any of their sign-ins writes it.
+_SETTINGS_END = "\n"
 
 
 def _write_settings(payload: dict):
@@ -496,6 +574,7 @@ def _write_settings(payload: dict):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
+        f.write(_SETTINGS_END)
     os.replace(tmp, path)
 
 
@@ -514,8 +593,9 @@ def account_auth_epoch() -> int:
 
 def _bump_account_auth_epoch() -> int:
     global _ACCOUNT_AUTH_EPOCH
-    _ACCOUNT_AUTH_EPOCH += 1
-    return _ACCOUNT_AUTH_EPOCH
+    with _settings_access():
+        _ACCOUNT_AUTH_EPOCH += 1
+        return _ACCOUNT_AUTH_EPOCH
 
 
 def save_account(username: str, token: str, user_id: int = None):
@@ -527,16 +607,19 @@ def save_account(username: str, token: str, user_id: int = None):
         )
     if not identity.network_writes_allowed and identity.identity_error:
         raise app_environment.EnvironmentIdentityError(identity.identity_error)
-    payload = _read_settings()
-    payload.pop("openai_api_key", None)
-    payload.pop("emergency_password", None)
-    payload["account_username"] = username.strip().lower()
-    payload["account_token"] = token.strip()
-    payload["environment"] = app_environment.settings_environment_marker(identity)
-    payload["build_channel"] = identity.build_channel
-    if user_id is not None:
-        payload["account_user_id"] = int(user_id)
-    _write_settings(payload)
+    with edit_settings() as payload:
+        payload.pop("openai_api_key", None)
+        payload.pop("emergency_password", None)
+        if user_id is None and username.strip().lower() != payload.get("account_username"):
+            # Never pair a new person's token with the previous person's id.
+            payload.pop("account_user_id", None)
+        payload["account_username"] = username.strip().lower()
+        payload["account_token"] = token.strip()
+        payload["environment"] = app_environment.settings_environment_marker(identity)
+        payload["build_channel"] = identity.build_channel
+        if user_id is not None:
+            payload["account_user_id"] = int(user_id)
+        _bind_pending_native(payload)
     _bump_account_auth_epoch()
     reload()
 
@@ -557,12 +640,11 @@ def account_user_id() -> int:
 
 def clear_account():
     """Xóa phiên đăng nhập đã hết hạn. Lần mở sau sẽ hỏi đăng nhập lại."""
-    payload = _read_settings()
-    payload.pop("account_token", None)
-    payload.pop("account_username", None)
-    payload.pop("account_user_id", None)
-    payload.pop("openai_api_key", None)
-    _write_settings(payload)
+    with edit_settings() as payload:
+        payload.pop("account_token", None)
+        payload.pop("account_username", None)
+        payload.pop("account_user_id", None)
+        payload.pop("openai_api_key", None)
     _bump_account_auth_epoch()
     reload()
     try:
@@ -581,7 +663,11 @@ def uses_account_server() -> bool:
 
 
 def active_code() -> str:
-    code = str(_read_settings().get("language") or languages.default_study_code()).strip().lower()
+    return _active_code(_read_settings())
+
+
+def _active_code(payload: dict) -> str:
+    code = str(payload.get("language") or languages.default_study_code()).strip().lower()
     return code if languages.is_supported_language(code) else languages.default_study_code()
 
 
@@ -597,25 +683,29 @@ def set_language(code: str) -> str:
         if languages.is_supported_language(code)
         else languages.default_study_code()
     )
-    payload = _read_settings()
-    payload["language"] = chosen
-    payload.pop("emergency_password", None)
-    _write_settings(payload)
+    with edit_settings() as payload:
+        payload["language"] = chosen
+        payload.pop("emergency_password", None)
     return chosen
 
 
 def study_codes() -> list:
     """Ngôn ngữ người dùng đã chọn để học. Chỉ những mã này mới bị bắt làm bài."""
-    raw = _read_settings().get("study_languages")
+    return _study_codes(_read_settings())
+
+
+def _study_codes(payload: dict) -> list:
+    raw = payload.get("study_languages")
+    return _supported_codes(raw if isinstance(raw, list) else []) or [_active_code(payload)]
+
+
+def _supported_codes(items) -> list:
     chosen = []
-    if isinstance(raw, list):
-        for item in raw:
-            code = str(item).strip().lower()
-            if languages.is_supported_language(code) and code not in chosen:
-                chosen.append(code)
-    if chosen:
-        return chosen
-    return [active_code()]
+    for item in items:
+        code = str(item).strip().lower()
+        if languages.is_supported_language(code) and code not in chosen:
+            chosen.append(code)
+    return chosen
 
 
 def native_code() -> str:
@@ -640,11 +730,13 @@ def language_name(code: str) -> str:
     return lang.label or code
 
 
+def native_chosen() -> bool:
+    return str(_read_settings().get("native") or "").strip().lower() in ("vi", "en")
+
+
 def language_setup_done() -> bool:
-    settings = _read_settings()
-    native = str(settings.get("native") or "").strip().lower()
-    chosen = settings.get("study_languages")
-    return native in ("vi", "en") and isinstance(chosen, list) and bool(chosen)
+    chosen = _read_settings().get("study_languages")
+    return native_chosen() and isinstance(chosen, list) and bool(chosen)
 
 
 def save_language_choices(native: str, codes) -> list:
@@ -656,23 +748,141 @@ def save_language_choices(native: str, codes) -> list:
             chosen.append(code)
     if not chosen:
         chosen = [languages.default_study_code()]
-    payload = _read_settings()
-    payload["native"] = "en" if str(native).strip().lower() == "en" else "vi"
-    payload["study_languages"] = chosen
-    if str(payload.get("language") or "").strip().lower() not in chosen:
-        payload["language"] = chosen[0]
-    payload.pop("emergency_password", None)
-    _write_settings(payload)
+    with edit_settings() as payload:
+        payload["native"] = "en" if str(native).strip().lower() == "en" else "vi"
+        _remember_native(payload)
+        payload["study_languages"] = chosen
+        if str(payload.get("language") or "").strip().lower() not in chosen:
+            payload["language"] = chosen[0]
+        payload.pop("emergency_password", None)
     return chosen
 
 
 def set_native(code: str) -> str:
     chosen = "en" if str(code).strip().lower() == "en" else "vi"
-    payload = _read_settings()
-    payload["native"] = chosen
-    payload.pop("emergency_password", None)
-    _write_settings(payload)
+    with edit_settings() as payload:
+        payload["native"] = chosen
+        _remember_native(payload)
+        payload.pop("emergency_password", None)
+    try:
+        from account_prefs import mark_preferences_dirty
+
+        if mark_preferences_dirty(edits={"native": chosen}):
+            clear_pending_native(_account_id(payload), chosen)
+    except Exception:
+        pass
     return chosen
+
+
+# A language picked explicitly but not yet in an account's store, by owner:
+# "next" (nobody has signed in since), a user id, or "unresolved" (accounts that signed
+# in while the server had not told us the id, by fingerprint of the name). A choice
+# never moves from one owner to another. If it is not known who it belongs to, it is lost.
+_PENDING_KEY = "native_pending"
+_PENDING_NEXT = "next"
+_PENDING_UNRESOLVED = "unresolved"
+
+
+def choose_native_before_login(code: str) -> None:
+    """Keep the language picked on the sign-in window for the first account that signs in."""
+    with edit_settings() as payload:
+        payload["native"] = "en" if str(code).strip().lower() == "en" else "vi"
+        pending = _pending_natives(payload)
+        pending[_PENDING_NEXT] = payload["native"]
+        _store_pending_natives(payload, pending)
+        payload.pop("emergency_password", None)
+
+
+def pending_native(user_id: int) -> str:
+    """The language this account still has to receive, or ""."""
+    value = _pending_natives(_read_settings()).get(str(user_id))
+    return value if value in ("vi", "en") else ""
+
+
+def clear_pending_native(user_id: int, code: str) -> None:
+    """Forget a choice that is now in the account's store, unless a newer one replaced it."""
+    with _settings_access():
+        if _pending_natives(_read_settings()).get(str(user_id)) != code:
+            return
+        with edit_settings() as payload:
+            pending = _pending_natives(payload)
+            pending.pop(str(user_id), None)
+            _store_pending_natives(payload, pending)
+
+
+def _pending_natives(payload: dict) -> dict:
+    raw = payload.get(_PENDING_KEY)
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _store_pending_natives(payload: dict, pending: dict) -> None:
+    payload.pop("native_chosen_by", None)  # written by unreleased test builds only
+    if pending:
+        payload[_PENDING_KEY] = pending
+    else:
+        payload.pop(_PENDING_KEY, None)
+
+
+def _remember_native(payload: dict) -> None:
+    """Keep ``payload["native"]`` until the store of the signed-in account has it.
+
+    Otherwise the next sync would bring the account's older language back. A guest's
+    choice stays on this PC, unless it corrects one made on the sign-in window.
+    """
+    pending = _pending_natives(payload)
+    if _account_id(payload):
+        pending[str(_account_id(payload))] = payload["native"]
+    elif payload.get("account_token") or _PENDING_NEXT in pending:
+        pending[_PENDING_NEXT] = payload["native"]
+    _store_pending_natives(payload, pending)
+    if payload.get("account_token"):
+        _bind_pending_native(payload)
+
+
+def _fingerprint(text) -> str:
+    return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()[:16]
+
+
+def _drop_unowned_native(payload: dict) -> None:
+    """Forget a choice waiting for the next sign-in: an older version wrote the file since.
+
+    Someone may have signed in and out there, and nothing in the file says who.
+    """
+    pending = _pending_natives(payload)
+    if pending.pop(_PENDING_NEXT, None) is not None:
+        _store_pending_natives(payload, pending)
+
+
+def _bind_pending_native(payload: dict) -> None:
+    """Give a pre-login choice to the account in ``payload``, which has just signed in."""
+    pending = _pending_natives(payload)
+    user = _fingerprint(payload.get("account_username"))
+    token = _fingerprint(payload.get("account_token"))
+    waiting = pending.pop(_PENDING_UNRESOLVED, None)
+    others = {}
+    chosen = None
+    for owner, choice in (waiting if isinstance(waiting, dict) else {}).items():
+        if not isinstance(choice, dict):
+            continue  # single-slot format of unreleased test builds
+        if owner == user or choice.get("token") == token:
+            chosen = choice.get("native")
+        else:
+            others[owner] = choice
+    chosen = pending.pop(_PENDING_NEXT, None) or chosen
+    if chosen and _account_id(payload):
+        pending[str(_account_id(payload))] = chosen
+    elif chosen:
+        others[user] = {"native": chosen, "token": token}
+    if others:
+        pending[_PENDING_UNRESOLVED] = others
+    _store_pending_natives(payload, pending)
+
+
+def _account_id(payload: dict) -> int:
+    try:
+        return max(0, int(payload.get("account_user_id") or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 # Phần ngoài từ vựng. Thêm mục vào đây khi có dạng bài mới.
@@ -695,44 +905,79 @@ def activity_enabled(activity_id: str) -> bool:
 
 
 def set_activity_enabled(activity_id: str, enabled: bool) -> None:
-    payload = _read_settings()
-    activities = payload.get("activities")
-    if not isinstance(activities, dict):
-        activities = {}
-    activities[str(activity_id)] = bool(enabled)
-    payload["activities"] = activities
-    payload.pop("emergency_password", None)
-    _write_settings(payload)
+    with edit_settings() as payload:
+        activities = payload.get("activities")
+        if not isinstance(activities, dict):
+            activities = {}
+        activities[str(activity_id)] = bool(enabled)
+        payload["activities"] = activities
+        payload.pop("emergency_password", None)
     try:
         from account_prefs import mark_preferences_dirty
 
-        mark_preferences_dirty()
+        mark_preferences_dirty(edits={"activities": {str(activity_id): bool(enabled)}})
     except Exception:
         pass
 
 
 def set_study_codes(codes) -> list:
     """Ghi danh sách ngôn ngữ cần học. Luôn giữ ít nhất một ngôn ngữ."""
-    chosen = []
-    for item in codes:
-        code = str(item).strip().lower()
-        if languages.is_supported_language(code) and code not in chosen:
-            chosen.append(code)
-    if not chosen:
-        chosen = [active_code()]
-    payload = _read_settings()
+    return _change_study_codes(lambda current: codes)
+
+
+def add_study_code(code: str) -> list:
+    """Thêm một ngôn ngữ vào danh sách đang được lưu."""
+    return _change_study_codes(lambda current: current + [code])
+
+
+LANGUAGE_REMOVED = "removed"
+LANGUAGE_NOT_SELECTED = "not selected"
+LANGUAGE_IS_LAST = "last"
+
+
+def remove_study_code(code: str) -> str:
+    """Bỏ một ngôn ngữ khỏi danh sách đang được lưu, trừ khi đó là ngôn ngữ cuối cùng.
+
+    Trả về một trong ba kết quả ở trên. Chỉ LANGUAGE_REMOVED là đã bỏ.
+    """
+    code = str(code or "").strip().lower()
+    result = LANGUAGE_REMOVED
+    with edit_settings() as payload:
+        current = _study_codes(payload)
+        if code not in current:
+            result = LANGUAGE_NOT_SELECTED
+        elif len(current) == 1:
+            result = LANGUAGE_IS_LAST
+        else:
+            chosen = _store_study_codes(payload, [item for item in current if item != code])
+    if result == LANGUAGE_REMOVED:
+        _mark_study_codes(chosen)
+    return result
+
+
+def _change_study_codes(change) -> list:
+    with edit_settings() as payload:
+        chosen = _store_study_codes(payload, change(_study_codes(payload)))
+    _mark_study_codes(chosen)
+    return chosen
+
+
+def _store_study_codes(payload: dict, codes) -> list:
+    chosen = _supported_codes(codes) or [_active_code(payload)]
     payload["study_languages"] = chosen
     if str(payload.get("language") or "").strip().lower() not in chosen:
         payload["language"] = chosen[0]
     payload.pop("emergency_password", None)
-    _write_settings(payload)
+    return chosen
+
+
+def _mark_study_codes(chosen: list) -> None:
     try:
         from account_prefs import mark_preferences_dirty
 
-        mark_preferences_dirty()
+        mark_preferences_dirty(edits={"study_languages": list(chosen)})
     except Exception:
         pass
-    return chosen
 
 
 def language_dir(code: str = None) -> str:
@@ -857,6 +1102,12 @@ def reload():
     Mật khẩu thoát khẩn cấp luôn là mật khẩu của dev: trong .env khi sửa code,
     hoặc đóng sẵn trong .exe. Người dùng không được chọn mật khẩu này.
     """
+    # Otherwise a reload that read the file before a sign-out could put the token back.
+    with _settings_access():
+        _reload()
+
+
+def _reload():
     global OPENAI_API_KEY, OPENAI_MODEL, OPENAI_REASONING_EFFORT, OPENAI_BASE_URL
     global ACCOUNT_SERVER_URL, ACCOUNT_TOKEN, APP_VERSION, SETTINGS_FILE
     global _DATA_ROOT_ERROR, _LAST_AUTH_IDENTITY

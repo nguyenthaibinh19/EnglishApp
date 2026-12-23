@@ -37,6 +37,11 @@ There is no automated GitHub Actions release workflow in-tree as of this writing
 - Manual release upload
 - Manual VPS operations for the account server
 
+## Before a release that changes the look
+
+- The `.spec` files bundle `data/assets` (fonts, fox, icon) and the two OFL font licences. Check on Windows that the built app shows the bundled fonts.
+- RC and test builds keep screen lock and auto-update off, so try both separately before publishing.
+
 ## After release
 
 - Smoke a downloaded zip on a clean Windows machine when possible.

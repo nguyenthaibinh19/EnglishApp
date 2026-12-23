@@ -32,7 +32,7 @@ Language Guard maintains **independent** facts:
 - Production data **cannot** be mutated by staging or development tests.
 - `LG_DATA_DIR` overrides for non-production builds are validated: production AppData and production install directories (including overlaps) are **rejected**; isolated synthetic directories remain allowed for tests. Fail closed before writes/imports when validation fails.
 - Account and sync HTTP clients **never follow redirects** with credentials, Bearer tokens, or learning payloads. A redirect `Location` aimed at a production or otherwise forbidden host is refused without contacting that host.
-- Environment identity must be **visible before login** (setup/login window) and on StudyMaster (title + banner + Environment details).
+- Environment identity must be **visible before login** (setup/login window) and on StudyMaster (title + banner + Environment details). *Amended by [ADR-028](ADR-028-learner-facing-presentation.md): normal production shows the product name only; every other build stays labelled.*
 - Unknown or mismatched identity **fails closed** for network writes.
 - Cloud Sync must not be labeled `Synced` unless the engine confirmed catch-up.
 - Future Cursor/Antigravity agents must follow these rules.

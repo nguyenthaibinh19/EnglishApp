@@ -10,7 +10,9 @@ import tkinter as tk
 from tkinter import ttk
 
 import customtkinter as ctk
+import brand
 import config
+import street_scene
 import ui_common
 import ui_foundation
 from ctk_keyboard import bind_activation
@@ -27,7 +29,7 @@ from home_viewmodel import HomeViewModel, build_home_view_model
 class _ShortcutCard(ctk.CTkFrame):
     """Two-line destination. Title and subtitle use different type sizes."""
 
-    def __init__(self, parent, title: str, subtitle: str, command):
+    def __init__(self, parent, title: tuple, subtitle: tuple, command):
         super().__init__(
             parent,
             fg_color=ui_foundation.COLOR_CARD,
@@ -37,22 +39,24 @@ class _ShortcutCard(ctk.CTkFrame):
         self._command = command
         self._title = ctk.CTkLabel(
             self,
-            text=title,
-            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
+            text="",
+            font=ui_foundation.ctk_font(15, "bold"),
             text_color=ui_foundation.COLOR_TEXT,
             fg_color=ui_foundation.COLOR_CARD,
             anchor="w",
         )
-        self._title.pack(anchor="w", padx=14, pady=(12, 0))
+        self._title.pack(anchor="w", padx=16, pady=(12, 0))
         self._subtitle = ctk.CTkLabel(
             self,
-            text=subtitle,
-            font=ctk.CTkFont(family="Segoe UI", size=12),
-            text_color="#5C7268",
+            text="",
+            font=ui_foundation.ctk_font(12),
+            text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_CARD,
             anchor="w",
         )
-        self._subtitle.pack(anchor="w", padx=14, pady=(0, 12))
+        self._subtitle.pack(anchor="w", padx=16, pady=(0, 12))
+        ui_foundation.bilingual(self._title, *title)
+        ui_foundation.bilingual(self._subtitle, *subtitle)
         for widget in (self, self._title, self._subtitle):
             widget.bind("<Button-1>", self._on_click, add="+")
 
@@ -87,6 +91,8 @@ class _ShortcutCard(ctk.CTkFrame):
 class FreeHome:
     """Manual-launch dashboard: plan preview + start study + quick actions."""
 
+    _shown_native = ""  # the language the static texts were drawn in
+
     def __init__(self, root: tk.Tk):
         ui_common.reset_window(root)
         self.root = root
@@ -98,9 +104,10 @@ class FreeHome:
         self._plan = None
         self._view: HomeViewModel | None = None
 
-        self.root.title("LanguageGuard")
-        self.root.geometry("560x600")
-        self.root.minsize(480, 560)
+        self.root.title(brand.NAME)
+        brand.set_window_icon(root)
+        ui_foundation.size_window(self.root, 560, 690)
+        self.root.minsize(500, 600)
         self.root.resizable(True, True)
         ui_foundation.paint_root(root)
         ui_common.apply_theme(root)
@@ -109,7 +116,6 @@ class FreeHome:
         self._settings_account_panel = None
         self._reading_var = None
         self._listening_var = None
-        self._settings_sync_label = None
         self._settings_vocab_conflict_btn = None
         self._settings_prefs_conflict_btn = None
         self._settings_guest_import_btn = None
@@ -117,7 +123,6 @@ class FreeHome:
         self._prefs_conflict_window = None
         self._guest_import_window = None
         self._refreshing_visible_account = False
-        self._sync_detail_text = ""
         self._in_plan_refresh = False
         self._library_app = None
         self._progress_app = None
@@ -125,19 +130,23 @@ class FreeHome:
         shell = ctk.CTkFrame(root, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
         shell.pack(fill=tk.BOTH, expand=True)
 
-        nav = ctk.CTkFrame(shell, fg_color=ui_foundation.COLOR_BG, corner_radius=0, height=52)
-        nav.pack(side=tk.BOTTOM, fill=tk.X, padx=10, pady=(2, 8))
+        # A white bar along the foot of the window, under the street.
+        foot = ctk.CTkFrame(shell, fg_color=ui_foundation.COLOR_CARD, corner_radius=0)
+        foot.pack(side=tk.BOTTOM, fill=tk.X)
+        nav = ctk.CTkFrame(foot, fg_color=ui_foundation.COLOR_CARD, corner_radius=0, height=52)
+        nav.pack(side=tk.BOTTOM, fill=tk.X, padx=20, pady=(4, 12))
+        self._shown_native = config.native_code()
         self.today_button = self._nav_button(
-            nav, "⌂", config.ui("Hôm nay", "Today"), self.refresh, selected=True
+            nav, "", self.refresh, selected=True
         )
         self.words_nav_button = self._nav_button(
-            nav, "☰", config.ui("Từ", "Words"), self._open_vocabulary
+            nav, "", self._open_vocabulary
         )
         self.you_button = self._nav_button(
-            nav, "☺", config.ui("Bạn", "You"), self._open_progress
+            nav, "", self._open_progress
         )
         self.settings_button = self._nav_button(
-            nav, "⚙", config.ui("Cài đặt", "Settings"), self._open_settings
+            nav, "", self._open_settings
         )
         for button in (
             self.today_button,
@@ -147,185 +156,109 @@ class FreeHome:
         ):
             button.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=3)
 
-        meta = ctk.CTkFrame(shell, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
-        meta.pack(side=tk.BOTTOM, fill=tk.X, padx=16, pady=(0, 0))
+        meta = ctk.CTkFrame(foot, fg_color=ui_foundation.COLOR_CARD, corner_radius=0)
+        meta.pack(side=tk.BOTTOM, fill=tk.X, padx=24, pady=(8, 2))
 
         content = ctk.CTkFrame(shell, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
-        content.pack(fill=tk.BOTH, expand=True, padx=16, pady=(12, 4))
+        content.pack(fill=tk.X, padx=24, pady=(16, 0))
+        self.street = street_scene.add_street(shell)
+        if self.street is not None:
+            self.street.pack(fill=tk.BOTH, expand=True)
 
-        brand = ctk.CTkFrame(content, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
-        brand.pack(fill=tk.X)
-        ctk.CTkLabel(
-            brand,
-            text="LanguageGuard",
-            font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
-            text_color=ui_foundation.COLOR_PRIMARY,
-            fg_color=ui_foundation.COLOR_BG,
-        ).pack(side=tk.LEFT)
-        self.environment_label = ctk.CTkLabel(
-            brand,
-            text="",
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-            text_color=ui_foundation.COLOR_TEXT,
-            fg_color=ui_foundation.COLOR_WARM,
-            corner_radius=8,
-            width=110,
-            height=24,
-        )
+        header = ctk.CTkFrame(content, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
+        header.pack(fill=tk.X)
+        ui_foundation.ctk_brand_mark(header).pack(side=tk.LEFT)
+        self.environment_label = ui_foundation.ctk_badge(header, "")
         badge = ui_foundation.environment_badge(config.environment_identity())
         if badge:
             self.environment_label.configure(text=badge)
-            self.environment_label.pack(side=tk.RIGHT)
-
-        self.greeting_label = ctk.CTkLabel(
-            content,
-            text="",
-            font=ctk.CTkFont(family="Segoe UI", size=26, weight="bold"),
-            text_color=ui_foundation.COLOR_TEXT,
-            fg_color=ui_foundation.COLOR_BG,
-            anchor="w",
-        )
-        self.greeting_label.pack(anchor="w", pady=(8, 0))
-        ctk.CTkLabel(
-            content,
-            text=config.ui("Một phiên ngắn, vừa sức.", "One session, at your pace."),
-            font=ctk.CTkFont(family="Segoe UI", size=13),
-            text_color="#5C7268",
-            fg_color=ui_foundation.COLOR_BG,
-            anchor="w",
-        ).pack(anchor="w")
-
-        lang_row = ctk.CTkFrame(content, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
-        lang_row.pack(fill=tk.X, pady=(6, 8))
-        self.language_label = ctk.CTkLabel(
-            lang_row,
-            text="",
-            font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
-            text_color=ui_foundation.COLOR_TEXT,
-            fg_color=ui_foundation.COLOR_BG,
-            anchor="w",
-        )
-        self.language_label.pack(side=tk.LEFT)
-        self.change_lang_button = ctk.CTkButton(
-            lang_row,
-            text=config.ui("Đổi", "Change"),
-            command=self._change_language,
-            width=72,
+            self.environment_label.pack(side=tk.LEFT, padx=(10, 0))
+        self.change_lang_button = ui_foundation.ctk_secondary_button(
+            header,
+            "",
+            self._change_language,
             height=28,
-            corner_radius=8,
-            fg_color=ui_foundation.COLOR_SOFT_GREEN,
-            hover_color="#CFE3D6",
-            text_color=ui_foundation.COLOR_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=12),
+            font_size=12,
+            width=56,
+            corner_radius=14,
         )
         self.change_lang_button.pack(side=tk.RIGHT)
-        bind_activation(self.change_lang_button)
+        self.language_label = ui_foundation.ctk_label(header, "", muted=True)
+        self.language_label.pack(side=tk.RIGHT, padx=(0, 10))
 
-        self.plan_card = ctk.CTkFrame(
-            content,
-            fg_color=ui_foundation.COLOR_SOFT_GREEN,
-            corner_radius=18,
+        # The fox sits on the edge of today's card, as it does on the website.
+        hero = ctk.CTkFrame(content, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
+        hero.pack(fill=tk.X, pady=(18, 0))
+        fox = brand.pixel_label(
+            hero, "fox.png", scale=4, bg=ui_foundation.COLOR_BG
         )
+        if fox is not None:
+            fox.pack(side=tk.RIGHT, anchor="s", padx=(12, 20))
+        self.greeting_label = ui_foundation.ctk_label(hero, "", size=30, weight="bold")
+        self.greeting_label.pack(anchor="w", pady=(6, 0))
+        self.tagline = ui_foundation.ctk_label(hero, "", size=14, muted=True)
+        self.tagline.pack(anchor="w", pady=(0, 12))
+
+        self.plan_card = ui_foundation.ctk_card(content, corner_radius=18)
         self.plan_card.pack(fill=tk.X)
-        ctk.CTkLabel(
-            self.plan_card,
-            text=config.ui("Hôm nay", "Today's learning"),
-            font=ctk.CTkFont(family="Segoe UI", size=12),
-            text_color="#5C7268",
-            fg_color=ui_foundation.COLOR_SOFT_GREEN,
-            anchor="w",
-        ).pack(anchor="w", padx=16, pady=(14, 0))
-        self.plan_headline = ctk.CTkLabel(
-            self.plan_card,
-            text="",
-            font=ctk.CTkFont(family="Segoe UI", size=20, weight="bold"),
-            text_color=ui_foundation.COLOR_TEXT,
-            fg_color=ui_foundation.COLOR_SOFT_GREEN,
-            anchor="w",
-            wraplength=460,
-            justify="left",
+        self.plan_headline = ui_foundation.ctk_label(
+            self.plan_card, "", size=20, weight="bold", wraplength=440
         )
-        self.plan_headline.pack(anchor="w", padx=16, pady=(2, 0))
-        self.plan_support = ctk.CTkLabel(
-            self.plan_card,
-            text="",
-            font=ctk.CTkFont(family="Segoe UI", size=13),
-            text_color=ui_foundation.COLOR_TEXT,
-            fg_color=ui_foundation.COLOR_SOFT_GREEN,
-            anchor="w",
-            wraplength=460,
-            justify="left",
+        self.plan_headline.pack(anchor="w", padx=24, pady=(20, 0))
+        self.plan_support = ui_foundation.ctk_label(
+            self.plan_card, "", size=13, muted=True, wraplength=440
         )
-        self.plan_support.pack(anchor="w", padx=16, pady=(4, 8))
-        self.start_button = ctk.CTkButton(
+        self.plan_support.pack(anchor="w", padx=24, pady=(4, 14))
+        self.start_button = ui_foundation.ctk_primary_button(
             self.plan_card,
-            text=config.ui("Bắt đầu học", "Start learning"),
-            command=self._start_study,
-            height=46,
-            corner_radius=14,
-            fg_color=ui_foundation.COLOR_PRIMARY,
-            hover_color=ui_foundation.COLOR_PRIMARY_ACTIVE,
-            text_color=ui_foundation.COLOR_ON_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
+            config.ui("Bắt đầu học", "Start learning"),
+            self._start_study,
+            height=48,
+            font_size=15,
         )
-        self.start_button.pack(fill=tk.X, padx=16, pady=(0, 16))
-        bind_activation(self.start_button)
+        self.start_button.pack(fill=tk.X, padx=24, pady=(0, 22))
         # Owner decision: keep Legacy Quiz out of the main Today card.
         # Explicit fallback remains available inside StudyMaster and via
         # _start_legacy_study().
         self.adaptive_button = None
         self.legacy_quiz_button = None
 
+        # Words and Progress are in the navigation, so only the two actions
+        # that are not there get a card.
         shortcuts = ctk.CTkFrame(content, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
-        shortcuts.pack(fill=tk.X, pady=(12, 0))
-        self.words_button = _ShortcutCard(
+        shortcuts.pack(fill=tk.X, pady=(14, 0))
+        self.add_word_button = _ShortcutCard(
             shortcuts,
-            config.ui("Từ", "Words"),
-            config.ui("Kho từ của bạn", "Your library"),
-            self._open_vocabulary,
+            ("Thêm từ", "Add word"),
+            ("Ghi lại từ bạn vừa gặp", "Save a word you just met"),
+            self._add_words,
         )
-        self.progress_button = _ShortcutCard(
+        self.mistake_button = _ShortcutCard(
             shortcuts,
-            config.ui("Tiến độ", "Progress"),
-            config.ui("Xem quá trình học", "See your progress"),
-            self._open_progress,
+            ("Từ hay sai", "Tricky words"),
+            ("Luyện lại những từ khó", "Practice the hard ones again"),
+            self._open_mistake_book,
         )
-        self.words_button.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
-        self.progress_button.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 0))
+        self.add_word_button.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 7))
+        self.mistake_button.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(7, 0))
 
-        quiet = ctk.CTkFrame(content, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
-        quiet.pack(fill=tk.X, pady=(8, 0))
-        self.add_word_button = self._quiet_button(
-            quiet, config.ui("Thêm từ", "Add word"), self._add_words
-        )
-        self.add_word_button.pack(side=tk.LEFT, padx=(0, 8))
-        self.mistake_button = self._quiet_button(
-            quiet, config.ui("Sổ lỗi", "Mistake Book"), self._open_mistake_book
-        )
-        self.mistake_button.pack(side=tk.LEFT)
+        # Everything on Home follows a language change without reopening it.
+        for widget, vi, en in (
+            (self.today_button, "Hôm nay", "Today"),
+            (self.words_nav_button, "Từ vựng", "Words"),
+            (self.you_button, "Tiến độ", "Progress"),
+            (self.settings_button, "Cài đặt", "Settings"),
+            (self.change_lang_button, "Đổi", "Change"),
+            (self.tagline, "Mỗi ngày một nhịp, vừa sức bạn.", "One session, at your pace."),
+        ):
+            ui_foundation.bilingual(widget, vi, en)
 
-        self.account_chip = ctk.CTkLabel(
-            meta,
-            text="",
-            font=ctk.CTkFont(family="Segoe UI", size=12),
-            text_color="#5C7268",
-            fg_color=ui_foundation.COLOR_BG,
-            anchor="w",
-        )
+        self.account_chip = ui_foundation.ctk_label(meta, "", size=12, muted=True)
         self.account_chip.pack(side=tk.LEFT)
-        self.sync_chip = ctk.CTkButton(
-            meta,
-            text="Cloud Sync",
-            command=self._open_settings,
-            height=28,
-            corner_radius=8,
-            fg_color="#EFEAE2",
-            hover_color="#E6DFD4",
-            text_color=ui_foundation.COLOR_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=12),
+        self.sync_chip = ui_foundation.ctk_quiet_button(
+            meta, "", self._open_settings, height=26, font_size=12, corner_radius=13
         )
         self.sync_chip.pack(side=tk.RIGHT)
-        bind_activation(self.sync_chip)
 
         from account_panel import AccountPanel, AccountSyncStatusPoller
 
@@ -351,35 +284,20 @@ class FreeHome:
             add="+",
         )
 
-    def _nav_button(self, parent, icon: str, text: str, command, *, selected: bool = False):
-        bg = ui_foundation.COLOR_SOFT_GREEN if selected else ui_foundation.COLOR_BG
-        button = ctk.CTkButton(
-            parent,
-            text=f"{icon}  {text}",
-            command=command,
-            width=100,
-            height=36,
-            corner_radius=10,
-            fg_color=bg,
-            hover_color=ui_foundation.COLOR_SOFT_GREEN,
-            text_color=ui_foundation.COLOR_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold" if selected else "normal"),
-        )
-        bind_activation(button)
-        return button
-
-    def _quiet_button(self, parent, text: str, command):
+    def _nav_button(self, parent, text: str, command, *, selected: bool = False):
         button = ctk.CTkButton(
             parent,
             text=text,
             command=command,
-            width=120,
-            height=30,
-            corner_radius=8,
-            fg_color="transparent",
-            hover_color=ui_foundation.COLOR_SOFT_GREEN,
-            text_color=ui_foundation.COLOR_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=13),
+            width=100,
+            height=36,
+            corner_radius=18,
+            fg_color=ui_foundation.COLOR_SOFT if selected else ui_foundation.COLOR_CARD,
+            hover_color=ui_foundation.COLOR_SOFT,
+            text_color=(
+                ui_foundation.COLOR_PRIMARY if selected else ui_foundation.COLOR_MUTED
+            ),
+            font=ui_foundation.ctk_font(13, "bold" if selected else "normal"),
         )
         bind_activation(button)
         return button
@@ -454,6 +372,7 @@ class FreeHome:
                 return
         except tk.TclError:
             return
+        self._follow_native_language()
         code = config.active_code()
         try:
             self._plan = plan_for_language(code)
@@ -463,7 +382,7 @@ class FreeHome:
             self.greeting_label.configure(text=config.ui("Học hôm nay", "Today's Study"))
             self.language_label.configure(text=config.language_name(code))
             self.plan_headline.configure(
-                text=config.ui("Chưa tính được kế hoạch.", "Could not build today's plan.")
+                text=config.ui("Sẵn sàng khi bạn muốn học.", "Ready when you are.")
             )
             self.plan_support.configure(text="")
             self.start_button.configure(text=config.ui("Bắt đầu học", "Start learning"))
@@ -477,6 +396,38 @@ class FreeHome:
             study_language_count=len(config.study_codes()),
         )
         self._apply_view(self._view)
+
+    def _follow_native_language(self) -> None:
+        """Another device or Settings may have changed the learner's language."""
+        native = config.native_code()
+        if self._shown_native in ("", native):
+            return
+        self._shown_native = native
+        ui_foundation.respeak(self.root)
+        self.account_panel.refresh(notify=False)
+        self._paint_sync_chip(self._current_sync_text()[0])
+        if self._settings_dialog is not None:
+            # Built from many short texts: opening it again is the simple way.
+            self._close_settings()
+            self._open_settings()
+
+    def _reopen_study_windows(self) -> None:
+        """Word lists and progress are drawn in one language; draw them again."""
+        for name, app_name, show in (
+            ("bank_window", "_library_app", self._open_bank),
+            ("mistake_window", "_mistake_app", self._show_mistake_book),
+            ("progress_window", "_progress_app", self._show_progress),
+        ):
+            window = getattr(self, name, None)
+            try:
+                if window is None or not window.winfo_exists():
+                    continue
+                window.destroy()
+            except tk.TclError:
+                continue
+            setattr(self, name, None)
+            app = getattr(self, app_name, None)
+            show(getattr(app, "language_code", None) or config.active_code())
 
     def _apply_view(self, view: HomeViewModel):
         self.greeting_label.configure(text=view.greeting)
@@ -496,12 +447,9 @@ class FreeHome:
         import account_session
 
         if account_session.is_signed_in():
-            text = config.ui(
-                f"Tài khoản · {account_session.account_display_name()}",
-                f"Account · {account_session.account_display_name()}",
-            )
+            text = account_session.account_display_name()
         else:
-            text = config.ui("Tài khoản · trên máy này", "Account · on this PC")
+            text = config.ui("Chưa đăng nhập", "Not signed in")
         self.account_chip.configure(text=text)
 
     def _current_sync_text(self) -> tuple[str, str]:
@@ -513,22 +461,29 @@ class FreeHome:
             return "Unknown", ""
 
     def _apply_sync_status(self, label: str, detail: str) -> None:
-        self._sync_detail_text = detail or label
-        kind = ui_foundation.sync_status_kind(label)
-        bg, fg = ui_foundation.sync_status_colors(kind)
-        try:
-            self.sync_chip.configure(
-                text=f"Cloud Sync · {label}",
-                fg_color=bg,
-                hover_color=bg,
-                text_color=fg,
-            )
-        except tk.TclError:
+        """Show the internal sync state in plain words. ``detail`` is for support."""
+        if not self._paint_sync_chip(label):
             return
         self._refresh_visible_account_panel()
         self._sync_settings_controls()
         if self._owned_callbacks and not self._in_plan_refresh:
             self.refresh()
+
+    def _paint_sync_chip(self, label: str) -> bool:
+        import account_session
+
+        kind = ui_foundation.sync_status_kind(label)
+        bg, fg = ui_foundation.sync_status_colors(kind)
+        try:
+            self.sync_chip.configure(
+                text=account_session.friendly_sync(label).short,
+                fg_color=bg,
+                hover_color=bg,
+                text_color=fg,
+            )
+        except tk.TclError:
+            return False
+        return True
 
     def _refresh_visible_account_panel(self) -> None:
         """Copy the polled account/sync state onto the open Settings panel."""
@@ -606,12 +561,6 @@ class FreeHome:
             reading.set(bool(config.activity_enabled("reading")))
         if listening is not None:
             listening.set(bool(config.activity_enabled("listening")))
-        label = getattr(self, "_settings_sync_label", None)
-        if label is not None:
-            try:
-                label.configure(text=self._sync_detail_text)
-            except tk.TclError:
-                pass
         vocab_n, prefs_conflict = self._open_conflict_counts()
         vocab_btn = getattr(self, "_settings_vocab_conflict_btn", None)
         prefs_btn = getattr(self, "_settings_prefs_conflict_btn", None)
@@ -861,7 +810,7 @@ class FreeHome:
         study = section(config.ui("Học", "Study"))
         ui_foundation.ctk_label(
             study,
-            config.ui("Ngôn ngữ đang học", "Study language"),
+            config.ui("Đang học", "Studying"),
             size=12,
             muted=True,
         ).pack(anchor="w")
@@ -889,7 +838,7 @@ class FreeHome:
 
         ui_foundation.ctk_label(
             study,
-            config.ui("Ngôn ngữ giao diện", "Native / UI language"),
+            config.ui("Tiếng của bạn (dịch nghĩa và chữ trong app)", "Your language (translations and menus)"),
             size=12,
             muted=True,
         ).pack(anchor="w")
@@ -900,21 +849,10 @@ class FreeHome:
         def on_native_change(selected_name=None):
             value = selected_name if selected_name is not None else native_var.get()
             config.set_native("en" if value == "English" else "vi")
-            # Rebuild settings so section titles and buttons re-localize.
-            self._settings_dialog = None
-            self._settings_account_panel = None
-            self._reading_var = None
-            self._listening_var = None
-            self._settings_sync_label = None
-            self._settings_vocab_conflict_btn = None
-            self._settings_prefs_conflict_btn = None
-            self._settings_guest_import_btn = None
-            try:
-                dialog.destroy()
-            except tk.TclError:
-                pass
-            self.refresh()
-            self._open_settings()
+            self.refresh()  # also draws this window again in the new language
+            self._reopen_study_windows()
+            if self._settings_dialog is not None:
+                self._settings_dialog.lift()
 
         native_box = ui_foundation.ctk_option_menu(
             study,
@@ -938,48 +876,26 @@ class FreeHome:
             config.set_activity_enabled("listening", bool(listening_var.get()))
             self.refresh()
 
+        ui_foundation.ctk_label(
+            study,
+            config.ui("Học thêm sau phần từ vựng", "Also study after vocabulary"),
+            size=12,
+            muted=True,
+        ).pack(anchor="w", pady=(0, 6))
         ui_foundation.ctk_checkbox(
             study,
-            config.ui("Đọc", "Reading"),
+            config.ui("Bài đọc", "Reading"),
             variable=reading_var,
             command=on_reading_toggle,
         ).pack(anchor="w")
         ui_foundation.ctk_checkbox(
             study,
-            config.ui("Nghe", "Listening"),
+            config.ui("Bài nghe", "Listening"),
             variable=listening_var,
             command=on_listening_toggle,
-        ).pack(anchor="w", pady=(8, 6))
-        lock_note = config.ui(
-            "Khóa màn hình học do cấu hình thiết bị (LOCK_SCREEN). "
-            "Cài đặt này không đổi hành vi khóa.",
-            "Study lock is controlled by device configuration (LOCK_SCREEN). "
-            "These settings do not change lock behavior.",
-        )
-        ui_foundation.ctk_label(
-            study,
-            lock_note,
-            size=11,
-            muted=True,
-            wraplength=420,
-        ).pack(anchor="w", pady=(6, 0))
-
+        ).pack(anchor="w", pady=(8, 0))
         # --- Account and Cloud Sync ---
-        account = section(config.ui("Tài khoản và đồng bộ", "Account and Cloud Sync"))
-        self._settings_sync_label = ui_foundation.ctk_label(
-            account, self._sync_detail_text, size=12, muted=True, wraplength=420
-        )
-        self._settings_sync_label.pack(anchor="w", pady=(0, 6))
-        ui_foundation.ctk_label(
-            account,
-            config.ui(
-                "Lịch sử luyện tập và luyện câu chỉ lưu trên thiết bị này — chưa đồng bộ đám mây.",
-                "Practice and sentence history stay on this device — not cloud-synced.",
-            ),
-            size=11,
-            muted=True,
-            wraplength=420,
-        ).pack(anchor="w", pady=(0, 10))
+        account = section(config.ui("Tài khoản", "Account"))
         from account_panel import AccountPanel
 
         dialog_panel = AccountPanel(
@@ -992,17 +908,17 @@ class FreeHome:
         dialog_panel.pack(fill=tk.X, pady=(0, 8))
         self._settings_vocab_conflict_btn = ui_foundation.ctk_quiet_button(
             account,
-            config.ui("Xung đột đồng bộ", "Sync conflicts"),
+            config.ui("Chọn bản từ vựng muốn giữ", "Choose which words to keep"),
             self._open_vocab_conflicts,
         )
         self._settings_prefs_conflict_btn = ui_foundation.ctk_quiet_button(
             account,
-            config.ui("Xung đột tùy chọn", "Preference conflict"),
+            config.ui("Chọn cài đặt muốn giữ", "Choose which settings to keep"),
             self._open_prefs_conflicts,
         )
         self._settings_guest_import_btn = ui_foundation.ctk_quiet_button(
             account,
-            config.ui("Nhập dữ liệu khách", "Import guest data"),
+            config.ui("Chuyển từ đã lưu vào tài khoản", "Move saved words into this account"),
             self._open_guest_import,
         )
         self._sync_settings_controls()
@@ -1012,8 +928,8 @@ class FreeHome:
         ui_foundation.ctk_label(
             voice,
             config.ui(
-                "Giọng đọc lưu trên thiết bị. Không dùng dịch vụ nói trên đám mây.",
-                "Voices are stored on this device. No cloud speech provider.",
+                "Chọn giọng đọc có sẵn trên Windows cho từng ngôn ngữ.",
+                "Pick a Windows voice for each language.",
             ),
             size=11,
             muted=True,
@@ -1021,7 +937,7 @@ class FreeHome:
         ).pack(anchor="w", pady=(0, 10))
         ui_foundation.ctk_secondary_button(
             voice,
-            config.ui("Mở cài đặt giọng", "Open voice settings"),
+            config.ui("Chọn giọng đọc", "Choose a voice"),
             lambda: self._open_voice_settings(dialog),
             height=34,
             font_size=12,
@@ -1029,38 +945,60 @@ class FreeHome:
         ).pack(anchor="w")
 
         # --- Emergency (visually separate) ---
-        emergency = section(config.ui("Khẩn cấp", "Emergency"))
+        emergency = section(config.ui("Khóa màn hình khi học", "Screen lock while studying"))
         ui_foundation.ctk_label(
             emergency,
             config.ui(
-                "Thoát khẩn cấp khi khóa màn hình đang bật. Không hiện mã trong tiêu đề cửa sổ.",
-                "Emergency unlock when study lock is active. Codes are never shown in window titles.",
+                "Mã này giúp bạn thoát ra ngay khi màn hình đang khóa để học. "
+                "Hãy ghi lại ở nơi dễ tìm.",
+                "This code lets you out right away while the screen is locked for study. "
+                "Keep it somewhere easy to find.",
             ),
             size=11,
             muted=True,
             wraplength=420,
         ).pack(anchor="w", pady=(0, 10))
-        ui_foundation.ctk_danger_button(
+        ui_foundation.ctk_secondary_button(
             emergency,
             config.ui("Mã thoát khẩn cấp", "Emergency code"),
             lambda: self._emergency_code(dialog),
+            height=34,
+            font_size=12,
         ).pack(anchor="w")
 
-        def close():
-            self._settings_dialog = None
-            self._settings_account_panel = None
-            self._reading_var = None
-            self._listening_var = None
-            self._settings_sync_label = None
-            self._settings_vocab_conflict_btn = None
-            self._settings_prefs_conflict_btn = None
-            self._settings_guest_import_btn = None
-            dialog.destroy()
-
-        dialog.protocol("WM_DELETE_WINDOW", close)
+        dialog.protocol("WM_DELETE_WINDOW", self._close_settings)
+        footer = ctk.CTkFrame(shell, fg_color="transparent", corner_radius=0)
+        footer.pack(fill=tk.X, pady=(12, 0))
         ui_foundation.ctk_quiet_button(
-            shell, config.ui("Đóng", "Close"), close, width=96
-        ).pack(anchor="e", pady=(12, 0))
+            footer, config.ui("Đóng", "Close"), self._close_settings, width=96
+        ).pack(side=tk.RIGHT)
+        version = str(getattr(config.environment_identity(), "version", "") or "")
+        about = ui_foundation.ctk_text_button(
+            footer,
+            config.ui(f"Phiên bản {version}", f"Version {version}").strip(),
+            lambda: self._open_support_info(dialog),
+        )
+        about.pack(side=tk.LEFT)
+
+    def _close_settings(self) -> None:
+        dialog = self._settings_dialog
+        self._settings_dialog = None
+        self._settings_account_panel = None
+        self._reading_var = None
+        self._listening_var = None
+        self._settings_vocab_conflict_btn = None
+        self._settings_prefs_conflict_btn = None
+        self._settings_guest_import_btn = None
+        try:
+            if dialog is not None:
+                dialog.destroy()
+        except tk.TclError:
+            pass
+
+    def _open_support_info(self, parent):
+        from support_info import show_support_info
+
+        show_support_info(parent)
 
     def _invalidate_guest_import(self):
         window = getattr(self, "_guest_import_window", None)
@@ -1126,23 +1064,23 @@ class FreeHome:
         frame.pack(padx=18, pady=16)
         if mode == "mistakes":
             prompt = config.ui(
-                "Xem sổ lỗi ngôn ngữ nào?", "Mistake Book for which language?"
+                "Xem từ hay sai của tiếng nào?", "Tricky words for which language?"
             )
         elif mode == "progress":
             prompt = config.ui(
-                "Xem tiến độ ngôn ngữ nào?", "Progress for which language?"
+                "Xem tiến độ tiếng nào?", "Progress for which language?"
             )
         elif mode == "active":
             prompt = config.ui(
-                "Đặt ngôn ngữ đang học?", "Set the active study language?"
+                "Bạn muốn học tiếng nào?", "Which language do you want to study?"
             )
         elif mode == "vocabulary":
             prompt = config.ui(
-                "Xem kho từ ngôn ngữ nào?", "Vocabulary for which language?"
+                "Xem từ vựng tiếng nào?", "Vocabulary for which language?"
             )
         else:
             prompt = config.ui(
-                "Thêm từ cho ngôn ngữ nào?", "Add words for which language?"
+                "Thêm từ cho tiếng nào?", "Add words for which language?"
             )
         ui_foundation.ctk_label(frame, prompt, size=14, weight="bold").pack(
             anchor="w", pady=(0, 12)

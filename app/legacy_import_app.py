@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 import os
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox
 
+import brand
 import config
 import ui_common
 import ui_foundation
@@ -64,7 +65,10 @@ class LegacyImportApp:
         self._bound_language = self.language_code
         self._invalidated = False
         self.window.title(
-            config.APP_NAME + " — " + config.ui("Nhập dữ liệu khách", "Import guest data")
+            f"{brand.NAME} — " + config.ui(
+                "Chuyển từ đã lưu vào tài khoản",
+                "Move saved words into your account",
+            )
         )
         ctk = ui_foundation.init_ctk()
         ui_foundation.paint_root(window)
@@ -77,7 +81,7 @@ class LegacyImportApp:
         self.root = ui_foundation.ctk_shell(window, padx=20, pady=18)
         ui_foundation.ctk_label(
             self.root,
-            config.ui("Nhập dữ liệu khách", "Import guest data"),
+            config.ui("Chuyển từ đã lưu vào tài khoản", "Move saved words into your account"),
             size=20,
             weight="bold",
         ).pack(anchor="w", pady=(0, 10))
@@ -86,6 +90,7 @@ class LegacyImportApp:
         scroll.pack(fill=tk.BOTH, expand=True)
 
         self.preview = preview_guest_vocabulary(self.language_code)
+        language = config.language_name(self.language_code)
 
         # Card 1: Guest vocabulary preview + consent
         vocab_outer = ui_foundation.ctk_card(scroll, corner_radius=14)
@@ -93,15 +98,15 @@ class LegacyImportApp:
         vocab_card = ctk.CTkFrame(vocab_outer, fg_color="transparent", corner_radius=0)
         vocab_card.pack(fill=tk.X, padx=16, pady=14)
         ui_foundation.ctk_label(
-            vocab_card, config.ui("Từ vựng khách", "Guest vocabulary"), size=14, weight="bold"
+            vocab_card, config.ui("Từ vựng", "Words"), size=14, weight="bold"
         ).pack(anchor="w", pady=(0, 6))
         ui_foundation.ctk_label(
             vocab_card,
             config.ui(
-                "Nhập từ vựng guest vào tài khoản đang đăng nhập. "
-                "Không tự động khi đăng nhập. File guest không bị ghi đè.",
-                "Import guest vocabulary into the signed-in account. "
-                "Never automatic on login. Guest files are not rewritten.",
+                "Đây là những từ bạn lưu trên máy này trước khi đăng nhập. Bạn có thể "
+                "chép chúng vào tài khoản. Bản trên máy vẫn được giữ nguyên.",
+                "You saved these words on this PC before signing in. You can copy them "
+                "into your account. The copy on this PC stays as it is.",
             ),
             size=12,
             muted=True,
@@ -110,12 +115,10 @@ class LegacyImportApp:
         ui_foundation.ctk_label(
             vocab_card,
             config.ui(
-                f"Ngôn ngữ: {self.preview['language_code']} · "
-                f"{self.preview['entry_count']} từ · "
-                f"{self.preview['attempt_line_count']} dòng lịch sử (xem trước).",
-                f"Language: {self.preview['language_code']} · "
-                f"{self.preview['entry_count']} words · "
-                f"{self.preview['attempt_line_count']} history lines (preview).",
+                f"{language}: {self.preview['entry_count']} từ, "
+                f"{self.preview['attempt_line_count']} câu trả lời cũ",
+                f"{language}: {self.preview['entry_count']} words, "
+                f"{self.preview['attempt_line_count']} past answers",
             ),
             size=12,
             weight="bold",
@@ -124,7 +127,7 @@ class LegacyImportApp:
         words = [str(entry.get("word") or "") for entry in self.preview["entries"][:8]]
         ui_foundation.ctk_label(
             vocab_card,
-            config.ui("Mẫu: ", "Sample: ") + (", ".join(w for w in words if w) or "—"),
+            config.ui("Ví dụ: ", "For example: ") + (", ".join(w for w in words if w) or "—"),
             size=11,
             muted=True,
             wraplength=490,
@@ -132,8 +135,8 @@ class LegacyImportApp:
         ui_foundation.ctk_checkbox(
             vocab_card,
             config.ui(
-                "Tôi đồng ý nhập từ vựng guest vào tài khoản này.",
-                "I consent to import guest vocabulary into this account.",
+                "Tôi muốn chép các từ này vào tài khoản",
+                "I want to copy these words into my account",
             ),
             variable=self.consent_var,
         ).pack(anchor="w")
@@ -144,15 +147,15 @@ class LegacyImportApp:
         att_card = ctk.CTkFrame(att_outer, fg_color="transparent", corner_radius=0)
         att_card.pack(fill=tk.X, padx=16, pady=14)
         ui_foundation.ctk_label(
-            att_card, config.ui("Lịch sử trả lời", "Attempt history"), size=14, weight="bold"
+            att_card, config.ui("Kết quả học trước đây", "Past answers"), size=14, weight="bold"
         ).pack(anchor="w", pady=(0, 6))
         ui_foundation.ctk_label(
             att_card,
             config.ui(
-                "Đồng ý từ vựng không nhập lịch sử trả lời. Lịch sử cần một lần "
-                "đồng ý riêng cho đúng tài khoản và đúng file nguồn.",
-                "Vocabulary consent does not import attempt history. History needs "
-                "its own consent for this account and this source file.",
+                "Bạn có thể chép thêm các câu trả lời cũ để app nhớ bạn đã học đến đâu. "
+                "Phần này được chọn riêng.",
+                "You can also copy your past answers, so the app knows how far you got. "
+                "This is a separate choice.",
             ),
             size=12,
             muted=True,
@@ -162,8 +165,8 @@ class LegacyImportApp:
         ui_foundation.ctk_checkbox(
             att_card,
             config.ui(
-                "Tôi đồng ý nhập lịch sử trả lời guest vào tài khoản đang đăng nhập.",
-                "I consent to import guest attempt history into the current account.",
+                "Tôi muốn chép kết quả học cũ vào tài khoản",
+                "I want to copy my past answers into my account",
             ),
             variable=self.attempt_consent_var,
         ).pack(anchor="w")
@@ -179,18 +182,16 @@ class LegacyImportApp:
         ).pack(side=tk.RIGHT)
         ui_foundation.ctk_secondary_button(
             buttons,
-            config.ui("Nhập lịch sử", "Import attempt history"),
+            config.ui("Chép kết quả cũ", "Copy past answers"),
             self._import_attempts,
             height=36,
-            width=148,
             corner_radius=10,
         ).pack(side=tk.RIGHT, padx=(0, 8))
         ui_foundation.ctk_primary_button(
             buttons,
-            config.ui("Nhập từ vựng", "Import vocabulary"),
+            config.ui("Chép từ vựng", "Copy words"),
             self._import,
             height=36,
-            width=138,
         ).pack(side=tk.RIGHT, padx=(0, 8))
 
     def invalidate(self, reason: str = ""):
@@ -219,10 +220,10 @@ class LegacyImportApp:
         if self._destination_still_valid():
             return False
         messagebox.showerror(
-            config.APP_NAME,
+            brand.NAME,
             config.ui(
-                "Tài khoản hoặc ngôn ngữ đã đổi. Hãy mở lại nhập dữ liệu khách.",
-                "The account or language changed. Open guest import again.",
+                "Bạn vừa đổi tài khoản hoặc ngôn ngữ. Hãy mở lại cửa sổ này.",
+                "Your account or language changed. Please open this window again.",
             ),
             parent=self.window,
         )
@@ -232,8 +233,11 @@ class LegacyImportApp:
     def _import(self):
         if not self.consent_var.get():
             messagebox.showwarning(
-                config.APP_NAME,
-                config.ui("Cần đánh dấu đồng ý trước.", "Consent is required first."),
+                brand.NAME,
+                config.ui(
+                    "Hãy đánh dấu vào ô phía trên trước nhé.",
+                    "Please tick the box above first.",
+                ),
                 parent=self.window,
             )
             return
@@ -243,14 +247,21 @@ class LegacyImportApp:
 
         if not is_signed_in():
             messagebox.showerror(
-                config.APP_NAME,
-                config.ui("Cần đăng nhập.", "Sign in required."),
+                brand.NAME,
+                config.ui("Hãy đăng nhập trước nhé.", "Please sign in first."),
                 parent=self.window,
             )
             return
         store = active_account_store()
         if store is None:
-            messagebox.showerror(config.APP_NAME, "No account store.", parent=self.window)
+            messagebox.showerror(
+                brand.NAME,
+                config.ui(
+                    "Chưa mở được dữ liệu tài khoản. Hãy đăng nhập lại.",
+                    "Your account data could not be opened. Please sign in again.",
+                ),
+                parent=self.window,
+            )
             return
         if self._reject_stale_destination():
             return
@@ -273,10 +284,10 @@ class LegacyImportApp:
         except Exception:
             pass
         messagebox.showinfo(
-            config.APP_NAME,
+            brand.NAME,
             config.ui(
-                f"Đã nhập {result['imported']} từ, bỏ qua {result['skipped']}.",
-                f"Imported {result['imported']} words, skipped {result['skipped']}.",
+                f"Đã chép {result['imported']} từ, bỏ qua {result['skipped']} từ.",
+                f"Copied {result['imported']} words, skipped {result['skipped']}.",
             ),
             parent=self.window,
         )
@@ -287,10 +298,10 @@ class LegacyImportApp:
     def _import_attempts(self):
         if not self.attempt_consent_var.get():
             messagebox.showwarning(
-                config.APP_NAME,
+                brand.NAME,
                 config.ui(
-                    "Cần đồng ý riêng cho lịch sử trả lời.",
-                    "Attempt history needs its own consent.",
+                    "Hãy đánh dấu vào ô ở phần kết quả học trước đây.",
+                    "Please tick the box under Past answers first.",
                 ),
                 parent=self.window,
             )
@@ -301,22 +312,32 @@ class LegacyImportApp:
 
         if not is_signed_in():
             messagebox.showerror(
-                config.APP_NAME,
-                config.ui("Cần đăng nhập.", "Sign in required."),
+                brand.NAME,
+                config.ui("Hãy đăng nhập trước nhé.", "Please sign in first."),
                 parent=self.window,
             )
             return
         store = active_account_store()
         if store is None:
-            messagebox.showerror(config.APP_NAME, "No account store.", parent=self.window)
+            messagebox.showerror(
+                brand.NAME,
+                config.ui(
+                    "Chưa mở được dữ liệu tài khoản. Hãy đăng nhập lại.",
+                    "Your account data could not be opened. Please sign in again.",
+                ),
+                parent=self.window,
+            )
             return
         if self._reject_stale_destination():
             return
         path = self.preview["attempts_path"]
         if not os.path.isfile(path):
             messagebox.showinfo(
-                config.APP_NAME,
-                config.ui("Không có file lịch sử guest.", "No guest attempt file."),
+                brand.NAME,
+                config.ui(
+                    "Máy này không có kết quả học cũ nào.",
+                    "There are no past answers on this PC.",
+                ),
                 parent=self.window,
             )
             return
@@ -333,10 +354,10 @@ class LegacyImportApp:
                 f"identity_unavailable {self.language_code}"
             )
             messagebox.showwarning(
-                config.APP_NAME,
+                brand.NAME,
                 config.ui(
-                    "Không xác định được file nguồn. Lịch sử chưa được nhập.",
-                    "The source file identity could not be verified. Nothing was imported.",
+                    "Chưa đọc được kết quả học cũ, nên chưa chép gì cả.",
+                    "Your past answers could not be read, so nothing was copied.",
                 ),
                 parent=self.window,
             )
@@ -355,10 +376,10 @@ class LegacyImportApp:
             choice = _prompt_overlap_choice(self.window)
             if choice is None:
                 messagebox.showwarning(
-                    config.APP_NAME,
+                    brand.NAME,
                     config.ui(
-                        "Cần chọn cách xử lý dòng trùng. Chưa nhập thêm.",
-                        "Choose how to handle overlapping lines. Nothing further was imported.",
+                        "Bạn chưa chọn, nên app chưa chép thêm gì.",
+                        "You did not choose, so nothing more was copied.",
                     ),
                     parent=self.window,
                 )
@@ -372,19 +393,19 @@ class LegacyImportApp:
             )
         if result["status"] in {"conflict", "identity_unavailable", "replacement_consent_required"}:
             messagebox.showwarning(
-                config.APP_NAME,
+                brand.NAME,
                 config.ui(
-                    "Nhập lịch sử bị chặn. Dữ liệu đã nhận không bị xóa.",
-                    "Attempt import is blocked. Accepted history was not deleted.",
+                    "Chưa chép được kết quả cũ. Dữ liệu trong tài khoản vẫn còn nguyên.",
+                    "Past answers could not be copied. Your account data is unchanged.",
                 ),
                 parent=self.window,
             )
             return
         messagebox.showinfo(
-            config.APP_NAME,
+            brand.NAME,
             config.ui(
-                f"Đã nhập {result['imported']} lần trả lời vào tài khoản này.",
-                f"Imported {result['imported']} attempts into this account.",
+                f"Đã chép {result['imported']} câu trả lời vào tài khoản.",
+                f"Copied {result['imported']} answers into your account.",
             ),
             parent=self.window,
         )
@@ -393,39 +414,32 @@ class LegacyImportApp:
 def _prompt_overlap_choice(parent: tk.Misc):
     """Return skip, distinct, or None. Skip is the default action."""
     dialog = tk.Toplevel(parent)
-    dialog.title(config.APP_NAME)
+    dialog.title(brand.NAME)
     dialog.transient(parent)
     dialog.grab_set()
     choice = {"value": None}
-    frame = ttk.Frame(dialog, padding=12)
-    frame.pack(fill=tk.BOTH, expand=True)
-    ttk.Label(
+    frame = ui_foundation.ctk_dialog_body(dialog)
+    ui_foundation.ctk_label(
         frame,
-        text=config.ui(
-            "Một số dòng đã có trong tài khoản. Bỏ qua là mặc định. "
-            "Nhập thành lần trả lời riêng chỉ khi bạn chọn rõ.",
-            "Some lines were already imported. Skip is the default. "
-            "Import them as distinct attempts only if you choose that explicitly.",
+        config.ui(
+            "Một số câu trả lời này đã có trong tài khoản. Bạn muốn làm gì?",
+            "Some of these answers are already in your account. What should we do?",
         ),
-        wraplength=420,
-    ).pack(anchor="w", pady=(0, 8))
+        size=14,
+        wraplength=400,
+    ).pack(anchor="w")
 
     def _choose(value):
         choice["value"] = value
         dialog.destroy()
 
-    buttons = ttk.Frame(frame)
-    buttons.pack(anchor="e")
-    ttk.Button(
-        buttons,
-        text=config.ui("Bỏ qua", "Skip"),
-        command=lambda: _choose("skip"),
-    ).pack(side=tk.RIGHT)
-    ttk.Button(
-        buttons,
-        text=config.ui("Nhập riêng", "Import as distinct"),
-        command=lambda: _choose("distinct"),
-    ).pack(side=tk.RIGHT, padx=(0, 8))
+    ui_foundation.ctk_dialog_buttons(
+        frame,
+        config.ui("Bỏ qua câu trùng", "Skip duplicates"),
+        lambda: _choose("skip"),
+        config.ui("Vẫn thêm vào", "Add them anyway"),
+        lambda: _choose("distinct"),
+    )
     dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
     parent.wait_window(dialog)
     return choice["value"]

@@ -9,18 +9,36 @@ Optimistic concurrency:
     a persistent conflict; local unsynced values are preserved.
   - Sync never auto-PUTs against a newly fetched tip just to bypass the conflict.
   - Explicit ``resolve_preferences_conflict(keep=local|server)`` is required.
+
+Only edited values are uploaded; the server merges them into the account's document.
+``_prefs_edits`` remembers which ones. When it is missing or does not belong to the
+current edit base (an older app version wrote the store), every stored value counts
+as edited. The store holds account values only, so nothing from another account or
+from guest use on this PC is sent.
 """
 
 from __future__ import annotations
 
 import threading
+from contextlib import contextmanager
 from typing import Any, Dict, Optional
 
 import config
 
 ACCOUNT_PREF_KEYS = ("study_languages", "reading_level", "native", "activities")
 
+_EDITS_KEY = "_prefs_edits"
+
 _remote_apply = threading.local()
+# Guards read-then-write on the store between the sync worker and the UI thread.
+# Never held during a network call.
+_store_lock = threading.RLock()
+
+
+@contextmanager
+def _store_access():
+    with config.pause_collection(), _store_lock:
+        yield
 
 
 def remote_apply_active() -> bool:
@@ -69,21 +87,78 @@ def _base_revision(prefs: Dict[str, Any]) -> int:
         return 0
 
 
-def persist_account_preferences(store) -> None:
-    """Write current account-scoped settings as a local edit.
+def _merged(values: Dict[str, Any], edits: Dict[str, Any]) -> Dict[str, Any]:
+    """``values`` with ``edits`` on top. Activities merge one by one."""
+    merged = dict(values)
+    for key, value in edits.items():
+        if key == "activities" and isinstance(value, dict):
+            current = merged.get(key)
+            merged[key] = {**(current if isinstance(current, dict) else {}), **value}
+        else:
+            merged[key] = value
+    return merged
+
+
+def _changes(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+    """The part of ``after`` that differs from ``before``."""
+    changed = {}
+    for key, value in after.items():
+        old = before.get(key)
+        if key == "activities" and isinstance(value, dict):
+            old = old if isinstance(old, dict) else {}
+            part = {k: v for k, v in value.items() if k not in old or old[k] != v}
+            if part:
+                changed[key] = part
+        elif key not in before or not _values_equal(old, value):
+            changed[key] = value
+    return changed
+
+
+def _pending_edits(prefs: Dict[str, Any]) -> Dict[str, Any]:
+    """Edited values that the server has not accepted yet."""
+    if not prefs.get("_prefs_dirty"):
+        return {}
+    values = _account_pref_subset(prefs)
+    record = prefs.get(_EDITS_KEY)
+    if (
+        not isinstance(record, dict)
+        or record.get("base") != _base_revision(prefs)
+        or not isinstance(record.get("edits"), dict)
+        or not isinstance(record.get("values"), dict)
+    ):
+        return values
+    # A value that no longer matches the record was edited by an older app version.
+    return _merged(record["edits"], _changes(record["values"], values))
+
+
+def _record_edits(store, edits: Dict[str, Any]) -> None:
+    """Add local edits, keeping earlier ones and the revision they were made on."""
+    with _store_access():
+        prefs = store.get_preferences()
+        if prefs.get("_prefs_dirty"):
+            base = _base_revision(prefs)
+        else:
+            base = int(prefs.get("_prefs_server_revision") or 0)
+        values = _merged(_account_pref_subset(prefs), edits)
+        record = {
+            "base": base,
+            "edits": _merged(_pending_edits(prefs), edits),
+            "values": values,
+        }
+        _set_meta_flag(store, _EDITS_KEY, record)
+        for key in edits:
+            store.set_preference(key, values[key])
+        _set_meta_flag(store, "_prefs_base_revision", base)
+        _set_meta_flag(store, "_prefs_dirty", True)
+
+
+def persist_account_preferences(store, edits: Optional[Dict[str, Any]] = None) -> None:
+    """Write ``edits`` (default: all current account-scoped settings) as local edits.
 
     Locks ``_prefs_base_revision`` on the first dirty transition. Does not clear an
     existing preference conflict (user may refine the local side while conflicted).
     """
-    prefs = store.get_preferences()
-    values = collect_local_account_preferences()
-    for key, value in values.items():
-        store.set_preference(key, value)
-    if not prefs.get("_prefs_dirty"):
-        _set_meta_flag(
-            store, "_prefs_base_revision", int(prefs.get("_prefs_server_revision") or 0)
-        )
-    _set_meta_flag(store, "_prefs_dirty", True)
+    _record_edits(store, collect_local_account_preferences() if edits is None else edits)
 
 
 def apply_preferences_to_settings(values: Dict[str, Any], *, from_remote: bool = False) -> None:
@@ -98,10 +173,9 @@ def apply_preferences_to_settings(values: Dict[str, Any], *, from_remote: bool =
         if "native" in values:
             native = str(values["native"] or "").strip().lower()
             if native in {"vi", "en"}:
-                payload = config._read_settings()
-                payload["native"] = native
-                payload.pop("emergency_password", None)
-                config._write_settings(payload)
+                with config.edit_settings() as payload:
+                    payload["native"] = native
+                    payload.pop("emergency_password", None)
                 config.reload()
         if "reading_level" in values:
             level = str(values["reading_level"] or "").strip().upper()
@@ -132,111 +206,134 @@ def _clear_conflict_meta(store) -> None:
     _set_meta_flag(store, "_prefs_conflict_remote_values", {})
 
 
-def sync_preferences_once(store, client) -> None:
-    """Pull / push preferences with true optimistic concurrency on the edit base."""
-    remote = client.get_preferences()
-    remote_values = dict(remote.get("values") or {}) if isinstance(remote, dict) else {}
-    remote_revision = int(remote.get("revision") or 0) if isinstance(remote, dict) else 0
-
+def _adopt(store, values: Dict[str, Any], revision: int) -> None:
+    """Store an accepted document as the clean local state."""
     local = store.get_preferences()
-    dirty = bool(local.get("_prefs_dirty"))
-    conflicted = bool(local.get("_prefs_conflict"))
-    local_values = _account_pref_subset(local)
-
-    # Unresolved conflict: never auto-PUT or overwrite local. Wait for explicit resolve.
-    if conflicted:
-        _set_meta_flag(store, "_prefs_conflict_remote_revision", remote_revision)
-        _set_meta_flag(store, "_prefs_conflict_remote_values", remote_values)
-        return
-
-    if dirty:
-        if not local_values:
-            local_values = collect_local_account_preferences()
-            for key, value in local_values.items():
-                store.set_preference(key, value)
-        base = _base_revision(local)
-        if remote_revision != base:
-            # Remote tip moved since this device's edit base → persistent conflict.
-            _record_conflict(
-                store, remote_revision=remote_revision, remote_values=remote_values
-            )
-            return
-        # Tip still equals the edit base — safe optimistic PUT.
-        try:
-            body = client.put_preferences(
-                values=local_values, expected_revision=base
-            )
-        except Exception as error:
-            from account_sync_client import SyncConflictClientError
-
-            if isinstance(error, SyncConflictClientError):
-                tip = error.body.get("current") if isinstance(error.body, dict) else None
-                tip_rev = remote_revision
-                tip_vals = remote_values
-                if isinstance(tip, dict):
-                    if "revision" in tip:
-                        tip_rev = int(tip["revision"])
-                    if isinstance(tip.get("values"), dict):
-                        tip_vals = tip["values"]
-                _record_conflict(
-                    store, remote_revision=tip_rev, remote_values=tip_vals
-                )
-                return
-            _set_meta_flag(store, "_prefs_dirty", True)
-            raise
-        new_revision = int(body.get("revision") or base + 1)
-        accepted = _account_pref_subset(body.get("values") or local_values)
-        for key, value in accepted.items():
+    for key, value in _account_pref_subset(values).items():
+        if key not in local or not _values_equal(local[key], value):
             store.set_preference(key, value)
-        _set_meta_flag(store, "_prefs_server_revision", new_revision)
-        _set_meta_flag(store, "_prefs_base_revision", new_revision)
-        _set_meta_flag(store, "_prefs_dirty", False)
-        _clear_conflict_meta(store)
-        apply_preferences_to_settings(accepted, from_remote=True)
-        return
-
-    # Clean local: adopt remote when present. Never invent a dirty flag here.
-    _set_meta_flag(store, "_prefs_server_revision", remote_revision)
-    _set_meta_flag(store, "_prefs_base_revision", remote_revision)
+    _set_meta_flag(store, "_prefs_server_revision", revision)
+    _set_meta_flag(store, "_prefs_base_revision", revision)
+    _set_meta_flag(store, "_prefs_dirty", False)
+    _set_meta_flag(store, _EDITS_KEY, {})
     _clear_conflict_meta(store)
-    if remote_values:
-        for key in ACCOUNT_PREF_KEYS:
-            if key not in remote_values:
-                continue
-            if key not in local or not _values_equal(local.get(key), remote_values[key]):
-                store.set_preference(key, remote_values[key])
-        apply_preferences_to_settings(remote_values, from_remote=True)
-        return
 
-    # Server empty (revision 0) and local clean: seed neutral defaults once.
-    # Do not copy machine settings — they may belong to a previously signed-in account.
-    if remote_revision == 0 and not local_values:
-        import languages
 
-        activities = {
+def _neutral_defaults() -> Dict[str, Any]:
+    # Not the machine settings: they may belong to a previously signed-in account.
+    import languages
+
+    return {
+        "study_languages": [languages.default_study_code()],
+        "reading_level": "A2",
+        "native": "vi",
+        "activities": {
             activity["id"]: (activity["id"] == "reading")
             for activity in config.OPTIONAL_ACTIVITIES
-        }
-        seed = {
-            "study_languages": [languages.default_study_code()],
-            "reading_level": "A2",
-            "native": "vi",
-            "activities": activities,
-        }
-        for key, value in seed.items():
-            store.set_preference(key, value)
-        _set_meta_flag(store, "_prefs_base_revision", 0)
-        _set_meta_flag(store, "_prefs_dirty", True)
-        body = client.put_preferences(values=seed, expected_revision=0)
-        new_revision = int(body.get("revision") or 1)
-        accepted = _account_pref_subset(body.get("values") or seed)
-        for key, value in accepted.items():
-            store.set_preference(key, value)
-        _set_meta_flag(store, "_prefs_server_revision", new_revision)
-        _set_meta_flag(store, "_prefs_base_revision", new_revision)
-        _set_meta_flag(store, "_prefs_dirty", False)
-        _clear_conflict_meta(store)
-        apply_preferences_to_settings(accepted, from_remote=True)
+        },
+    }
+
+
+def _prepare_upload(store, remote_values: Dict[str, Any], remote_revision: int) -> Dict[str, Any]:
+    """Bring the store up to date with the fetched document; return what to upload."""
+    local = store.get_preferences()
+    picked = config.pending_native(store.user_id)
+
+    if not local.get("_prefs_conflict") and not local.get("_prefs_dirty"):
+        if not remote_values and remote_revision == 0 and not _account_pref_subset(local):
+            # New account: seed neutral defaults once.
+            _adopt(store, {}, 0)
+            _record_edits(store, _neutral_defaults())
+        else:
+            _adopt(store, remote_values, remote_revision)
+            shown = _merged(remote_values, {"native": picked} if picked else {})
+            apply_preferences_to_settings(shown, from_remote=True)
+        if picked == remote_values.get("native"):
+            config.clear_pending_native(store.user_id, picked)
+            picked = ""
+
+    if picked:
+        # On top of any earlier edits, and on the revision those were made on.
+        _record_edits(store, {"native": picked})
+        apply_preferences_to_settings({"native": picked}, from_remote=True)
+        config.clear_pending_native(store.user_id, picked)
+
+    local = store.get_preferences()
+    if local.get("_prefs_conflict"):
+        # Never auto-PUT or overwrite local. Wait for explicit resolve.
+        _set_meta_flag(store, "_prefs_conflict_remote_revision", remote_revision)
+        _set_meta_flag(store, "_prefs_conflict_remote_values", remote_values)
+        return {}
+    if not local.get("_prefs_dirty"):
+        return {}
+    edits = _pending_edits(local)
+    if not _changes(remote_values, edits):
+        # The account already has these values, for example after a lost reply.
+        _adopt(store, remote_values, remote_revision)
+        apply_preferences_to_settings(remote_values, from_remote=True)
+        return {}
+    if remote_revision != _base_revision(local):
+        # Remote tip moved since this device's edit base → persistent conflict.
+        _record_conflict(store, remote_revision=remote_revision, remote_values=remote_values)
+        return {}
+    return _upload_values(remote_values, edits)
+
+
+def _upload_values(remote_values: Dict[str, Any], edits: Dict[str, Any]) -> Dict[str, Any]:
+    """Only the edited keys. The server replaces ``activities`` whole, so send it whole."""
+    merged = _merged(remote_values, edits)
+    return {key: merged[key] for key in edits}
+
+
+def _finish_upload(
+    store, body: Dict[str, Any], sent: Dict[str, Any], edits: Dict[str, Any], base: int
+) -> None:
+    revision = int(body.get("revision") or base + 1)
+    accepted = _account_pref_subset(body.get("values") or sent)
+    with _store_access():
+        # The learner may have changed something while the upload was running.
+        newer = _changes(edits, _pending_edits(store.get_preferences()))
+        _adopt(store, accepted, revision)
+        if newer:
+            _record_edits(store, newer)
+        apply_preferences_to_settings(_merged(accepted, newer), from_remote=True)
+
+
+def _record_put_conflict(store, error, remote_values: Dict[str, Any], remote_revision: int) -> None:
+    tip = error.body.get("current") if isinstance(error.body, dict) else None
+    if isinstance(tip, dict):
+        if "revision" in tip:
+            remote_revision = int(tip["revision"])
+        if isinstance(tip.get("values"), dict):
+            remote_values = tip["values"]
+    with _store_access():
+        _record_conflict(store, remote_revision=remote_revision, remote_values=remote_values)
+
+
+def _fetch(client) -> tuple:
+    remote = client.get_preferences()
+    if not isinstance(remote, dict):
+        return {}, 0
+    return dict(remote.get("values") or {}), int(remote.get("revision") or 0)
+
+
+def sync_preferences_once(store, client) -> None:
+    """Pull / push preferences with true optimistic concurrency on the edit base."""
+    from account_sync_client import SyncConflictClientError
+
+    remote_values, remote_revision = _fetch(client)
+    with _store_access():
+        values = _prepare_upload(store, remote_values, remote_revision)
+        edits = _pending_edits(store.get_preferences())
+    if not values:
+        return
+    # A failed upload leaves the edits and their base in the store for the next try.
+    try:
+        body = client.put_preferences(values=values, expected_revision=remote_revision)
+    except SyncConflictClientError as error:
+        _record_put_conflict(store, error, remote_values, remote_revision)
+        return
+    _finish_upload(store, body, values, edits, remote_revision)
 
 
 def resolve_preferences_conflict(store, client, *, keep: str) -> None:
@@ -248,72 +345,60 @@ def resolve_preferences_conflict(store, client, *, keep: str) -> None:
     if not local.get("_prefs_conflict") and not local.get("_prefs_dirty"):
         return
 
+    from account_sync_client import SyncConflictClientError
+
+    remote_values, remote_revision = _fetch(client)
     if keep == "server":
-        remote = client.get_preferences()
-        remote_values = dict(remote.get("values") or {})
-        remote_revision = int(remote.get("revision") or 0)
-        for key in ACCOUNT_PREF_KEYS:
-            if key in remote_values:
-                store.set_preference(key, remote_values[key])
-        _set_meta_flag(store, "_prefs_server_revision", remote_revision)
-        _set_meta_flag(store, "_prefs_base_revision", remote_revision)
-        _set_meta_flag(store, "_prefs_dirty", False)
-        _clear_conflict_meta(store)
-        apply_preferences_to_settings(remote_values, from_remote=True)
+        with _store_access():
+            _adopt(store, remote_values, remote_revision)
+            apply_preferences_to_settings(remote_values, from_remote=True)
         return
 
-    # keep == local: user explicitly authorizes overwriting the current remote tip.
-    local_values = _account_pref_subset(local)
-    if not local_values:
-        local_values = collect_local_account_preferences()
-    remote = client.get_preferences()
-    remote_revision = int(remote.get("revision") or 0)
+    # keep == local: user explicitly authorizes overwriting the current remote tip
+    # with every value shown as this PC's side.
+    with _store_access():
+        local = store.get_preferences()
+        edits = _pending_edits(local)
+        values = _upload_values(remote_values, _account_pref_subset(local))
     try:
-        body = client.put_preferences(
-            values=local_values, expected_revision=remote_revision
-        )
-    except Exception as error:
-        from account_sync_client import SyncConflictClientError
-
-        if isinstance(error, SyncConflictClientError):
-            tip = error.body.get("current") if isinstance(error.body, dict) else None
-            tip_rev = remote_revision
-            tip_vals = dict(remote.get("values") or {})
-            if isinstance(tip, dict):
-                if "revision" in tip:
-                    tip_rev = int(tip["revision"])
-                if isinstance(tip.get("values"), dict):
-                    tip_vals = tip["values"]
-            _record_conflict(store, remote_revision=tip_rev, remote_values=tip_vals)
-            return
-        raise
-    new_revision = int(body.get("revision") or remote_revision + 1)
-    accepted = _account_pref_subset(body.get("values") or local_values)
-    for key, value in accepted.items():
-        store.set_preference(key, value)
-    _set_meta_flag(store, "_prefs_server_revision", new_revision)
-    _set_meta_flag(store, "_prefs_base_revision", new_revision)
-    _set_meta_flag(store, "_prefs_dirty", False)
-    _clear_conflict_meta(store)
-    apply_preferences_to_settings(accepted, from_remote=True)
-
-
-def mark_preferences_dirty(store: Optional[Any] = None) -> None:
-    """Call after the signed-in user changes account-scoped settings."""
-    if remote_apply_active():
+        body = client.put_preferences(values=values, expected_revision=remote_revision)
+    except SyncConflictClientError as error:
+        _record_put_conflict(store, error, remote_values, remote_revision)
         return
+    _finish_upload(store, body, values, edits, remote_revision)
+
+
+def mark_preferences_dirty(
+    store: Optional[Any] = None, *, edits: Optional[Dict[str, Any]] = None
+) -> bool:
+    """Call after the signed-in user changes account-scoped settings.
+
+    ``edits`` names what changed; without it every current setting counts as edited.
+    Returns True once the edits are in the account's store.
+    """
+    if remote_apply_active():
+        return False
     if store is None:
         from study_data import active_account_store, is_signed_in
 
         if not is_signed_in():
-            return
+            return False
         store = active_account_store()
     if store is None:
-        return
-    persist_account_preferences(store)
+        return False
+    prefs = store.get_preferences()
+    never_synced = "_prefs_server_revision" not in prefs and not prefs.get("_prefs_dirty")
+    if never_synced and edits is not None and set(edits) == {"native"}:
+        # There is no revision to base the edit on yet. The choice stays pending and
+        # the first sync puts it on top of the account's own document.
+        saved = False
+    else:
+        persist_account_preferences(store, edits)
+        saved = True
     try:
         from account_sync_engine import notify_local_change
 
         notify_local_change()
     except Exception:
         pass
+    return saved

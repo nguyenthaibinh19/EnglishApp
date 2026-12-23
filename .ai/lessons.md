@@ -67,3 +67,12 @@ Durable engineering lessons from Phases 1–14. Prefer these over repeating past
 - Exercise rotation must use monotonic event ordering over actual rendered kinds rather than fuzzy timestamp tolerances.
 - In CustomTkinter `5.2.2`, `CTkOptionMenu.destroy()` leaves `_dropdown_menu` registered in `ScalingTracker`; isolate any private-API cleanup in `app/ui_foundation.py`, make it idempotent, and remove only that dropdown's bound callback (`cb.__self__ is dropdown`).
 - Cancel `root.after(...)` jobs on container `<Destroy>` and stub `dictionary.is_ready` in isolated Tk lifecycle tests so modal dictionary-download `wait_window` calls do not hang `mainloop()`.
+
+## Tk display traps (PR #57)
+
+- `Text.dlineinfo()` returns `None` for a line that is not visible, so it cannot size a box that is too short. Count with `count(..., "update", "displaylines")`.
+- CustomTkinter `5.2.2` scrolls 20 px per wheel notch on Windows. A widget that handles `<MouseWheel>` itself must pass the event on to the page's own handler, not call `yview_scroll` in units.
+- A `ttk.Combobox` changes its value when the wheel passes over it. The class binding is removed in `ui_common.apply_theme`.
+- Pack buttons before long labels and decoration: Tk shortens what is packed last.
+- A test that waits on the main thread for a server thread in the same process can hang: if the garbage collector runs in the server thread, it destroys a leftover Tk font there, and Tk waits for the main thread. Seen in `test_login_api_compatibility.py` and `test_health_monitor.py`; adding any test file can move the timing. Check with `gc.collect()` on the main thread before the test. The app itself can freeze the same way when the window thread waits for a lock that a worker holds: use `config.pause_collection()` around every lock that the window and a worker both take. It counts pauses across threads; two independent pauses are not enough, because ending one ends the other (reproduced with real Tk on Linux).
+- On one Windows PC, opening Tk while pytest captures output sometimes failed, even for an empty window; `--capture=no` did not fail. Cause not known.

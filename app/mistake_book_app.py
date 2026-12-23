@@ -5,9 +5,11 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+import brand
 import config
 import ui_common
 import ui_foundation
+from friendly_time import friendly_moment
 from mistake_book import (
     STATUS_HINT,
     STATUS_NEAR,
@@ -31,7 +33,7 @@ def status_label(summary: MistakeSummary) -> str:
         return config.ui("Gần đúng", "Almost correct")
     if key == STATUS_WRONG:
         return config.ui("Sai", "Wrong")
-    return config.ui("Cần chú ý", "Needs attention")
+    return config.ui("Cần luyện lại", "Practice again")
 
 
 def format_item_lines(summary: MistakeSummary) -> list[str]:
@@ -44,14 +46,14 @@ def format_item_lines(summary: MistakeSummary) -> list[str]:
             f"Your answer: {summary.last_user_answer or '—'}",
         ),
         config.ui(
-            f"Đáp án: {summary.expected_answer or '—'}",
-            f"Expected: {summary.expected_answer or '—'}",
+            f"Đáp án đúng: {summary.expected_answer or '—'}",
+            f"Correct answer: {summary.expected_answer or '—'}",
         ),
         config.ui(
-            f"Cần chú ý: {summary.attention_count} lần · {status_label(summary)}",
-            f"Needs attention: {summary.attention_count}× · {status_label(summary)}",
+            f"{status_label(summary)} · {summary.attention_count} lần",
+            f"{status_label(summary)} · {summary.attention_count}×",
         ),
-        summary.last_timestamp,
+        friendly_moment(summary.last_timestamp),
     ]
 
 
@@ -64,7 +66,7 @@ class MistakeBookApp:
         config.set_language(self.language_code)
 
         self.window.title(
-            f"{config.APP_NAME} — " + config.ui("Sổ lỗi", "Mistake Book")
+            f"{brand.NAME} — " + config.ui("Từ hay sai", "Tricky words")
         )
         ctk = ui_foundation.init_ctk()
         ui_foundation.paint_root(window)
@@ -84,7 +86,7 @@ class MistakeBookApp:
         header = ctk.CTkFrame(self.root, fg_color="transparent", corner_radius=0)
         header.pack(fill=tk.X)
         ui_foundation.ctk_label(
-            header, config.ui("Sổ lỗi", "Mistake Book"), size=22, weight="bold"
+            header, config.ui("Từ hay sai", "Tricky words"), size=22, weight="bold"
         ).pack(side=tk.LEFT)
         ui_foundation.ctk_quiet_button(
             header,
@@ -119,7 +121,7 @@ class MistakeBookApp:
         footer.pack(fill=tk.X, pady=(12, 0))
         self.practice_button = ui_foundation.ctk_primary_button(
             footer,
-            config.ui("Luyện từ lỗi", "Practice mistakes"),
+            config.ui("Luyện lại", "Practice again"),
             self._start_practice,
             height=38,
             width=140,
@@ -151,8 +153,8 @@ class MistakeBookApp:
         lang_name = config.language_name(self.language_code)
         self.meta_label.configure(
             text=config.ui(
-                f"{lang_name} · {len(summaries)} từ cần chú ý",
-                f"{lang_name} · {len(summaries)} words need attention",
+                f"{lang_name} · {len(summaries)} từ cần luyện lại",
+                f"{lang_name} · {len(summaries)} words to practice again",
             )
         )
 
@@ -160,10 +162,10 @@ class MistakeBookApp:
             ui_foundation.set_widget_enabled(self.practice_button, False)
             self.empty_label.configure(
                 text=config.ui(
-                    "Chưa có từ nào cần chú ý.\n"
-                    "Hãy tiếp tục học — những từ khó sẽ xuất hiện ở đây.",
-                    "No vocabulary needs attention yet.\n"
-                    "Keep studying and your difficult words will appear here.",
+                    "Chưa có từ nào hay sai.\n"
+                    "Từ nào bạn trả lời sai sẽ xuất hiện ở đây.",
+                    "No tricky words yet.\n"
+                    "Words you get wrong will show up here.",
                 )
             )
             self.empty_label.pack(anchor="w", pady=20)
@@ -173,10 +175,10 @@ class MistakeBookApp:
             ui_foundation.set_widget_enabled(self.practice_button, False)
             self.info_label.configure(
                 text=config.ui(
-                    "Các từ trong sổ lỗi không còn trong kho từ hiện tại, "
-                    "nên chưa luyện được. Hãy thêm lại từ hoặc học tiếp.",
-                    "Listed words are no longer in the current vocabulary, "
-                    "so practice isn’t available. Re-add them or keep studying.",
+                    "Những từ này đã bị xóa khỏi danh sách nên chưa luyện được. Hãy thêm "
+                    "lại nếu bạn muốn học.",
+                    "These words were removed from your list. Add them back if you want "
+                    "to practice them.",
                 )
             )
         else:
@@ -185,8 +187,10 @@ class MistakeBookApp:
             if skipped > 0:
                 self.info_label.configure(
                     text=config.ui(
-                        f"{skipped} từ trong lịch sử không còn trong kho — sẽ bỏ qua khi luyện.",
-                        f"{skipped} history word(s) missing from vocabulary — skipped in practice.",
+                        f"{skipped} từ đã bị xóa khỏi danh sách nên sẽ được bỏ qua khi "
+                        "luyện.",
+                        f"{skipped} word(s) were removed from your list and will be "
+                        "skipped.",
                     )
                 )
 
@@ -210,8 +214,8 @@ class MistakeBookApp:
             ui_foundation.set_widget_enabled(self.practice_button, False)
             self.info_label.configure(
                 text=config.ui(
-                    "Không có từ nào trong kho để luyện lúc này.",
-                    "No vocabulary entries are available to practice right now.",
+                    "Chưa có từ nào để luyện lúc này.",
+                    "There are no words to practice right now.",
                 )
             )
             return
@@ -231,7 +235,7 @@ class MistakeBookApp:
             required=False,
             locked=False,
             allow_manage=False,
-            window_title=config.ui("Luyện từ lỗi", "Practice mistakes"),
+            window_title=config.ui("Luyện lại", "Practice again"),
             on_closed=self._on_practice_closed,
         )
 
@@ -270,8 +274,8 @@ class MistakeBookApp:
         ui_foundation.ctk_label(
             card,
             config.ui(
-                f"Đáp án: {summary.expected_answer or '—'}",
-                f"Expected: {summary.expected_answer or '—'}",
+                f"Đáp án đúng: {summary.expected_answer or '—'}",
+                f"Correct answer: {summary.expected_answer or '—'}",
             ),
             size=12,
         ).pack(anchor="w")
@@ -285,17 +289,18 @@ class MistakeBookApp:
             chip_bg = ui_foundation.COLOR_WARM
         else:
             status_color = ui_foundation.COLOR_TEXT
-            chip_bg = ui_foundation.COLOR_SOFT_GREEN
+            chip_bg = ui_foundation.COLOR_SOFT
         ui_foundation.ctk_badge(
             card,
             config.ui(
-                f"Cần chú ý: {summary.attention_count} lần · {status_label(summary)}",
-                f"Needs attention: {summary.attention_count}× · {status_label(summary)}",
+                f"{status_label(summary)} · {summary.attention_count} lần",
+                f"{status_label(summary)} · {summary.attention_count}×",
             ),
             fg_color=chip_bg,
             text_color=status_color,
         ).pack(anchor="w", pady=(8, 2))
-        if summary.last_timestamp:
+        when = friendly_moment(summary.last_timestamp)
+        if when:
             ui_foundation.ctk_label(
-                card, summary.last_timestamp, size=11, muted=True
+                card, when, size=11, muted=True
             ).pack(anchor="w", pady=(2, 0))

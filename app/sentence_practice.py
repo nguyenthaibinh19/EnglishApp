@@ -358,8 +358,8 @@ class SentencePracticeSession:
             self.clear_submission(submission_id)
             # Unavailable AI is not a learner failure — no failure count / step-down.
             note = grade.feedback or config.ui(
-                "Chưa chấm được. Đây không phải lỗi của bạn. Tiến độ từ vựng không đổi.",
-                "Grading is unavailable. This is not counted as a failure. Vocabulary progress is unchanged.",
+                "Chưa chấm được câu này. Đây không phải lỗi của bạn.",
+                "This could not be checked. It is not your mistake.",
             )
             return SentenceSubmitResult(
                 status="feedback",
@@ -570,8 +570,8 @@ class SentencePracticeSession:
                 status="feedback",
                 card=self._card,
                 feedback=config.ui(
-                    "Đang ở mức dễ nhất trong gia đình bài này.",
-                    "You are already on the easiest related step.",
+                    "Đây đã là bài dễ nhất rồi.",
+                    "This is already the easiest one.",
                 ),
                 tone="near",
             )
@@ -586,26 +586,20 @@ class SentencePracticeSession:
             status="feedback",
             card=self._card,
             stepped_down=True,
-            feedback=config.ui(
-                "Thử bài dễ hơn cùng mục tiêu học.",
-                "Try an easier related exercise for the same learning goal.",
-            ),
+            feedback=config.ui("Thử một bài dễ hơn nhé.", "Try an easier one."),
             tone="near",
         )
 
 
 def _incomplete_feedback() -> str:
-    return config.ui(
-        "Hãy dùng đủ các từ trong ngân hàng từ.",
-        "Use all of the word-bank tokens first.",
-    )
+    return config.ui("Hãy dùng hết các từ đã cho.", "Use all of the words given.")
 
 
 def _success_feedback(exercise: SentenceExercise, grade: SentenceGrade) -> str:
     if grade.status == STATUS_PROVISIONAL_ACCEPT:
         return config.ui(
-            "Tạm chấp nhận (chưa phải đáp án đã duyệt). Tiếp tục được.",
-            "Provisionally accepted (not a reviewed answer). You can continue.",
+            "Câu này có vẻ ổn. Bạn có thể học tiếp.",
+            "This looks fine. You can continue.",
         )
     return {
         KIND_WORD_BANK: config.ui("Đúng câu rồi.", "That's the sentence."),
@@ -623,8 +617,8 @@ def _success_feedback(exercise: SentenceExercise, grade: SentenceGrade) -> str:
 
 def _provisional_correct_feedback(grade: SentenceGrade) -> str:
     base = grade.feedback or config.ui(
-        "Gợi ý tạm thời — chưa chấm sai chắc chắn.",
-        "Provisional suggestion — not a definitive wrong mark.",
+        "Câu này có thể chưa đúng. Hãy xem gợi ý.",
+        "This may not be right. Have a look at the suggestion.",
     )
     if grade.corrected_sentence:
         return config.ui(
@@ -675,6 +669,6 @@ def _failure_feedback(
         return f"{line} {labels.get(easier, config.ui('Thử bước dễ hơn.', 'Try an easier step.'))}"
     corrected = grade.corrected_sentence or exercise.primary_answer()
     return config.ui(
-        f"{line} Một đáp án đã duyệt: {corrected}",
-        f"{line} One reviewed answer is: {corrected}",
+        f"{line} Một đáp án đúng: {corrected}",
+        f"{line} One correct answer: {corrected}",
     )

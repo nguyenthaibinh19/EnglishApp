@@ -6,29 +6,31 @@ import tkinter as tk
 from contextlib import contextmanager
 from tkinter import messagebox, ttk
 
+import brand
 import config
+import ui_foundation
 
 # ============================================================
 # Bảng màu & phông chữ dùng chung
 # ============================================================
 
-FONT_TITLE = ("Segoe UI", 22, "bold")
-FONT_H2 = ("Segoe UI", 14, "bold")
-FONT_BODY = ("Segoe UI", 12)
-FONT_SMALL = ("Segoe UI", 10)
-FONT_QUESTION = ("Segoe UI", 26, "bold")
-FONT_ANSWER = ("Segoe UI", 20)
-FONT_PAGE = ("Segoe UI", 18, "bold")
-FONT_METRIC = ("Segoe UI", 16, "bold")
+FONT_TITLE = (brand.FONT_DISPLAY_FAMILY, 22, "bold")
+FONT_H2 = (brand.FONT_BODY_FAMILY, 14, "bold")
+FONT_BODY = (brand.FONT_BODY_FAMILY, 12)
+FONT_SMALL = (brand.FONT_BODY_FAMILY, 10)
+FONT_QUESTION = (brand.FONT_DISPLAY_FAMILY, 26, "bold")
+FONT_ANSWER = (brand.FONT_BODY_FAMILY, 20)
+FONT_PAGE = (brand.FONT_DISPLAY_FAMILY, 18, "bold")
+FONT_METRIC = (brand.FONT_DISPLAY_FAMILY, 16, "bold")
 
-COLOR_OK = "#34765B"
-COLOR_BAD = "#7A2E24"
-COLOR_WARN = "#8A5A12"
-COLOR_MUTED = "#5C7268"
-COLOR_ACCENT = "#34765B"
-COLOR_BG = "#FAF8F3"
-COLOR_CARD = "#FFFFFF"
-COLOR_BORDER = "#E6DFD4"
+COLOR_OK = ui_foundation.COLOR_OK
+COLOR_BAD = ui_foundation.COLOR_ERROR_TEXT
+COLOR_WARN = ui_foundation.COLOR_WARM_TEXT
+COLOR_MUTED = ui_foundation.COLOR_MUTED
+COLOR_ACCENT = ui_foundation.COLOR_PRIMARY
+COLOR_BG = ui_foundation.COLOR_BG
+COLOR_CARD = ui_foundation.COLOR_CARD
+COLOR_BORDER = ui_foundation.COLOR_BORDER
 
 # Dashboard spacing
 PAD_PAGE = 28
@@ -143,13 +145,36 @@ def open_owned_popup(
 def apply_theme(root: tk.Misc):
     """Đồng bộ phông chữ cho toàn bộ widget ttk."""
     style = ttk.Style(root)
-    if "vista" in style.theme_names():
-        style.theme_use("vista")
+    # "clam" draws every part itself, so ttk controls can carry the brand
+    # colors. The native Windows theme ignores most color options.
+    if "clam" in style.theme_names():
+        style.theme_use("clam")
+    ink = ui_foundation.COLOR_TEXT
+    soft = ui_foundation.COLOR_SOFT
+    soft_hover = ui_foundation.COLOR_SOFT_HOVER
+    primary = ui_foundation.COLOR_PRIMARY
+    style.configure(
+        ".",
+        font=FONT_BODY,
+        background=COLOR_BG,
+        foreground=ink,
+        bordercolor=COLOR_BORDER,
+        lightcolor=COLOR_BORDER,
+        darkcolor=COLOR_BORDER,
+        focuscolor=primary,
+    )
     style.configure("TLabel", font=FONT_BODY)
-    style.configure("TButton", font=FONT_BODY, padding=6)
-    style.configure("Small.TButton", font=FONT_SMALL, padding=4)
+    flat = {"relief": "flat", "borderwidth": 0}
+    style.configure("TButton", font=FONT_BODY, padding=(14, 7), background=soft, **flat)
+    style.map("TButton", background=[("active", soft_hover), ("pressed", soft_hover)])
+    style.configure("Small.TButton", font=FONT_SMALL, padding=(10, 5))
     style.configure("TLabelframe.Label", font=FONT_H2)
     style.configure("TRadiobutton", font=FONT_BODY)
+    style.map(
+        "TRadiobutton",
+        background=[("active", COLOR_BG)],
+        indicatorcolor=[("selected", primary)],
+    )
     style.configure("Title.TLabel", font=FONT_TITLE)
     style.configure("H2.TLabel", font=FONT_H2)
     style.configure("Muted.TLabel", font=FONT_SMALL, foreground=COLOR_MUTED)
@@ -158,12 +183,62 @@ def apply_theme(root: tk.Misc):
     style.configure("CardTitle.TLabel", font=FONT_H2)
     style.configure(
         "Primary.TButton",
-        font=("Segoe UI", 12, "bold"),
-        padding=(14, 10),
+        font=(brand.FONT_BODY_FAMILY, 12, "bold"),
+        padding=(16, 10),
+        background=primary,
+        foreground=ui_foundation.COLOR_ON_PRIMARY,
     )
-    style.configure("Secondary.TButton", font=FONT_BODY, padding=6)
+    style.map(
+        "Primary.TButton",
+        background=[
+            ("active", ui_foundation.COLOR_PRIMARY_ACTIVE),
+            ("pressed", ui_foundation.COLOR_PRIMARY_ACTIVE),
+        ],
+    )
+    style.configure("Secondary.TButton", font=FONT_BODY, padding=(14, 7))
     style.configure("Card.TLabelframe", padding=PAD_CARD)
     style.configure("Card.TLabelframe.Label", font=FONT_H2)
+    style.configure(
+        "TCombobox",
+        fieldbackground=COLOR_CARD,
+        background=soft,
+        arrowcolor=primary,
+        padding=(8, 5),
+    )
+    style.map(
+        "TCombobox",
+        fieldbackground=[("readonly", COLOR_CARD)],
+        foreground=[("readonly", ink)],
+        selectbackground=[("readonly", COLOR_CARD)],
+        selectforeground=[("readonly", ink)],
+        background=[("active", soft_hover)],
+        bordercolor=[("focus", primary)],
+    )
+    # ttk changes the chosen value when the wheel passes over a combobox. Inside a
+    # scrolling page that silently changes an answer.
+    root.unbind_class("TCombobox", "<MouseWheel>")
+    style.configure("TEntry", fieldbackground=COLOR_CARD, padding=(8, 6))
+    style.map("TEntry", bordercolor=[("focus", primary)], lightcolor=[("focus", primary)])
+    for bar in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):
+        style.configure(
+            bar,
+            background=ui_foundation.COLOR_SCROLLBAR,
+            troughcolor=COLOR_BG,
+            arrowcolor=COLOR_MUTED,
+            **flat,
+        )
+        style.map(bar, background=[("active", ui_foundation.COLOR_SCROLLBAR_HOVER)])
+    style.configure(
+        "Horizontal.TProgressbar", background=primary, troughcolor=soft, **flat
+    )
+    for option, value in (
+        ("background", COLOR_CARD),
+        ("foreground", ink),
+        ("selectBackground", soft),
+        ("selectForeground", primary),
+        ("font", " ".join(["{%s}" % FONT_BODY[0], str(FONT_BODY[1])])),
+    ):
+        root.option_add(f"*TCombobox*Listbox.{option}", value)
     return style
 
 
@@ -601,12 +676,15 @@ def prompt_password(parent: tk.Misc, title: str, prompt: str):
     result = {"value": None}
     dialog = open_owned_popup(parent, title=title, modal=True, topmost=True)
 
-    ttk.Label(dialog, text=prompt, wraplength=380, justify="left").pack(
-        padx=16, pady=(16, 8)
+    body = ui_foundation.ctk_dialog_body(dialog)
+    ui_foundation.ctk_label(body, title, size=18, weight="bold").pack(anchor="w")
+    ui_foundation.ctk_label(body, prompt, size=13, muted=True, wraplength=360).pack(
+        anchor="w", pady=(4, 12)
     )
     var = tk.StringVar()
-    entry = ttk.Entry(dialog, textvariable=var, show="*", width=34, font=FONT_BODY)
-    entry.pack(padx=16, pady=4)
+    entry = ui_foundation.ctk_entry(body, textvariable=var, width=360, height=40)
+    entry.configure(show="*")
+    entry.pack(fill=tk.X)
     entry.focus_set()
 
     def submit(_event=None):
@@ -617,10 +695,13 @@ def prompt_password(parent: tk.Misc, title: str, prompt: str):
         result["value"] = None
         dialog.destroy()
 
-    buttons = ttk.Frame(dialog)
-    buttons.pack(pady=12)
-    ttk.Button(buttons, text="OK", command=submit).pack(side=tk.LEFT, padx=6)
-    ttk.Button(buttons, text="Hủy", command=cancel).pack(side=tk.LEFT, padx=6)
+    ui_foundation.ctk_dialog_buttons(
+        body,
+        config.ui("Đồng ý", "OK"),
+        submit,
+        config.ui("Hủy", "Cancel"),
+        cancel,
+    )
 
     dialog.bind("<Return>", submit)
     dialog.bind("<KP_Enter>", submit)
@@ -650,7 +731,7 @@ def confirm_developer_exit(parent: tk.Misc) -> bool:
                 config.ui("Chưa có mã", "No emergency code"),
                 config.ui(
                     "Chưa có mã thoát khẩn cấp trên máy này nên không thoát khẩn cấp được.",
-                    "No emergency code is enrolled on this computer, so emergency exit cannot run.",
+                    "This PC has no emergency code yet, so emergency exit is not available.",
                 ),
                 parent=parent,
             )
@@ -662,10 +743,10 @@ def confirm_developer_exit(parent: tk.Misc) -> bool:
         parent,
         config.ui("Thoát khẩn cấp", "Emergency exit"),
         config.ui(
-            "Nhập mã thoát khẩn cấp để đóng ứng dụng.\n"
-            "Lần mở máy này sẽ không được tính là hoàn thành.",
-            "Enter the emergency code to close the app.\n"
-            "This launch will not count as complete.",
+            "Nhập mã thoát khẩn cấp để đóng app. "
+            "Buổi học này sẽ không được tính là xong.",
+            "Enter your emergency code to close the app. "
+            "This session will not count as finished.",
         ),
     )
     if entered is None:

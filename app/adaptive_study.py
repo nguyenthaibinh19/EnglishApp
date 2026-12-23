@@ -592,18 +592,19 @@ def incomplete_target_message(required: int, selected: int) -> tuple[str, str]:
     return (
         config.ui("Chưa đủ từ vựng", "Not enough vocabulary words"),
         config.ui(
-            f"Phiên học hôm nay cần {required} từ, nhưng chỉ có {selected} từ "
-            f"đủ điều kiện. Hãy thêm từ mới rồi thử lại.",
-            f"Today's session needs {required} words, but only {selected} "
-            f"eligible words are available. Add more words and try again.",
+            f"Hôm nay cần {required} từ để học, nhưng mới có {selected} từ. Hãy thêm từ "
+            "mới rồi thử lại.",
+            f"Today needs {required} words, but only {selected} are ready. Add some new "
+            "words and try again.",
         ),
     )
 
 
 def practice_unavailable_message() -> str:
     return config.ui(
-        "Không dùng được lịch sử luyện Adaptive. Câu trả lời tự nhớ vẫn được ghi.",
-        "Adaptive practice history is unavailable. Independent answers are still recorded.",
+        "Chưa lưu được các lượt luyện tập. Những từ bạn tự nhớ vẫn được lưu.",
+        "Practice rounds could not be saved. Words you recall on your own are still "
+        "saved.",
     )
 
 
