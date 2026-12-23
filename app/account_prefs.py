@@ -19,7 +19,9 @@ from guest use on this PC is sent.
 
 from __future__ import annotations
 
+import gc
 import threading
+from contextlib import contextmanager
 from typing import Any, Dict, Optional
 
 import config
@@ -32,6 +34,24 @@ _remote_apply = threading.local()
 # Guards read-then-write on the store between the sync worker and the UI thread.
 # Never held during a network call.
 _store_lock = threading.RLock()
+
+
+@contextmanager
+def _store_access():
+    """Hold the lock with garbage collection paused.
+
+    Otherwise a collection in the sync worker can destroy a leftover Tk font. Tk then
+    waits for the window thread, and that thread may be waiting for this lock: the app
+    would freeze for good.
+    """
+    with _store_lock:
+        collecting = gc.isenabled()
+        gc.disable()
+        try:
+            yield
+        finally:
+            if collecting:
+                gc.enable()
 
 
 def remote_apply_active() -> bool:
@@ -126,7 +146,7 @@ def _pending_edits(prefs: Dict[str, Any]) -> Dict[str, Any]:
 
 def _record_edits(store, edits: Dict[str, Any]) -> None:
     """Add local edits, keeping earlier ones and the revision they were made on."""
-    with _store_lock:
+    with _store_access():
         prefs = store.get_preferences()
         if prefs.get("_prefs_dirty"):
             base = _base_revision(prefs)
@@ -283,7 +303,7 @@ def _finish_upload(
 ) -> None:
     revision = int(body.get("revision") or base + 1)
     accepted = _account_pref_subset(body.get("values") or sent)
-    with _store_lock:
+    with _store_access():
         # The learner may have changed something while the upload was running.
         newer = _changes(edits, _pending_edits(store.get_preferences()))
         _adopt(store, accepted, revision)
@@ -299,7 +319,7 @@ def _record_put_conflict(store, error, remote_values: Dict[str, Any], remote_rev
             remote_revision = int(tip["revision"])
         if isinstance(tip.get("values"), dict):
             remote_values = tip["values"]
-    with _store_lock:
+    with _store_access():
         _record_conflict(store, remote_revision=remote_revision, remote_values=remote_values)
 
 
@@ -315,7 +335,7 @@ def sync_preferences_once(store, client) -> None:
     from account_sync_client import SyncConflictClientError
 
     remote_values, remote_revision = _fetch(client)
-    with _store_lock:
+    with _store_access():
         values = _prepare_upload(store, remote_values, remote_revision)
         edits = _pending_edits(store.get_preferences())
     if not values:
@@ -342,14 +362,14 @@ def resolve_preferences_conflict(store, client, *, keep: str) -> None:
 
     remote_values, remote_revision = _fetch(client)
     if keep == "server":
-        with _store_lock:
+        with _store_access():
             _adopt(store, remote_values, remote_revision)
             apply_preferences_to_settings(remote_values, from_remote=True)
         return
 
     # keep == local: user explicitly authorizes overwriting the current remote tip
     # with every value shown as this PC's side.
-    with _store_lock:
+    with _store_access():
         local = store.get_preferences()
         edits = _pending_edits(local)
         values = _upload_values(remote_values, _account_pref_subset(local))

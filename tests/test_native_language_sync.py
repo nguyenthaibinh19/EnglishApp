@@ -6,6 +6,7 @@ Synthetic accounts only.
 
 from __future__ import annotations
 
+import gc
 import io
 import json
 import subprocess
@@ -646,3 +647,92 @@ def test_edits_from_an_older_version_are_all_sent(pc):
     sync_preferences_once(store, server)
     assert server.values["reading_level"] == "B2"
     assert server.values["activities"] == FULL["activities"]
+
+
+# --- The window and the sync worker share a lock -----------------------------
+
+FREEZE = """
+import gc, sys, threading, time
+import tkinter as tk
+from tkinter import font
+
+try:
+    root = tk.Tk()
+except tk.TclError:
+    sys.exit(77)
+folder, app = sys.argv[1:]
+sys.path.insert(0, app)
+import account_prefs, config, study_data
+from account_local_store import AccountLocalStore
+
+config.SETTINGS_FILE = folder + "/settings.json"
+config.data_dir = lambda: folder
+config.reload()
+config.save_account("alice", "synthetic", user_id=1)
+store = AccountLocalStore(1, data_root=folder)
+study_data.active_account_store = lambda: store
+
+class Client:
+    def get_preferences(self):
+        return {"values": {"native": "vi"}, "revision": 1}
+    def put_preferences(self, *, values, expected_revision):
+        return {"values": values, "revision": 2}
+
+account_prefs.sync_preferences_once(store, Client())
+holding, done = threading.Event(), threading.Event()
+read = store.get_preferences
+
+def slow_read():
+    if threading.current_thread() is worker and not holding.is_set():
+        holding.set()
+        time.sleep(0.5)  # the window thread starts waiting for the lock
+        gc.set_threshold(1, 1, 1)  # a collection is due now
+        [[] for _ in range(50)]
+    return read()
+
+def work():
+    account_prefs.sync_preferences_once(store, Client())
+    done.set()
+
+def click():
+    closed = [font.Font(root=root, size=9)]  # left by a closed window
+    closed.append(closed)
+    del closed
+    worker.start()
+    holding.wait()
+    config.set_native("en")
+    finish()
+
+def finish():
+    root.destroy() if done.is_set() else root.after(20, finish)
+
+store.get_preferences = slow_read
+worker = threading.Thread(target=work, daemon=True)
+gc.collect()
+gc.set_threshold(1000000)
+root.after(10, click)
+root.mainloop()
+assert read()["native"] == "en"
+"""
+
+
+def test_language_change_during_sync_does_not_freeze_the_window(tmp_path):
+    app = Path(__file__).resolve().parents[1] / "app"
+    # Without the pause this never ends, so the timeout is the failure.
+    result = subprocess.run(
+        [sys.executable, "-c", FREEZE, str(tmp_path), str(app)], cwd=tmp_path, timeout=30
+    )
+    if result.returncode == 77:
+        pytest.skip("No display for Tk.")
+    assert result.returncode == 0
+
+
+def test_garbage_collection_resumes_after_the_lock(pc):
+    assert gc.isenabled()
+    with pytest.raises(ValueError):
+        with account_prefs._store_access():
+            with account_prefs._store_access():
+                assert not gc.isenabled()
+            assert not gc.isenabled()
+            raise ValueError
+    assert gc.isenabled()
