@@ -237,6 +237,8 @@ def data_dir() -> str:
             if not ok:
                 raise app_environment.EnvironmentIdentityError(detail)
             legacy = os.path.join(root, "DutchGuard")
+            if not _may_change_data():
+                return detail  # the running copy has already done this
             if os.path.isdir(legacy) or os.path.lexists(legacy):
                 ok_legacy, legacy_detail = resolve_activation_path(
                     legacy, allow_missing_final=False, require_directory=True
@@ -265,6 +267,15 @@ def data_dir() -> str:
     root = os.environ.get("APPDATA") or os.path.expanduser("~")
     current = os.path.join(root, identity.data_folder)
     return app_environment.assert_data_root_allowed(current, identity=identity)
+
+
+def _may_change_data() -> bool:
+    """False when another running copy of the app owns the data folder.
+
+    No import: the server uses this file without ``single_instance``.
+    """
+    instance = sys.modules.get("single_instance")
+    return instance is None or instance.may_change_data()
 
 
 _INCOMPLETE_MIGRATION_PREFIX = "__LG_INCOMPLETE_MIGRATION_REFUSED__:"

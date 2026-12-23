@@ -257,6 +257,7 @@ destination and langstudyguard.lnk both absent → exclusive first install, then
 staging/dev frozen → run in place; no production LOCALAPPDATA copy; no langstudyguard.lnk
 ```
 
+- One running copy per data folder: `app/single_instance.py` holds a named Windows mutex and passes requests of later starts to the open window; `app/start_blocked_app.py` is the page for a start that cannot get the data. The installer releases ownership before it starts the installed copy, and the updater starts the new one after the old process has ended.
 - The production installed executable is `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe`. Learner data is `%APPDATA%\langstudyguard`.
 - First install is the only path that creates the Startup shortcut. Registration refuses an existing `langstudyguard.lnk` and does not delete `Dutch Guard.lnk` or unrelated shortcuts.
 - A failed first install removes only the executable and link that the same attempt created.
