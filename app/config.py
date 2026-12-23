@@ -640,11 +640,13 @@ def language_name(code: str) -> str:
     return lang.label or code
 
 
+def native_chosen() -> bool:
+    return str(_read_settings().get("native") or "").strip().lower() in ("vi", "en")
+
+
 def language_setup_done() -> bool:
-    settings = _read_settings()
-    native = str(settings.get("native") or "").strip().lower()
-    chosen = settings.get("study_languages")
-    return native in ("vi", "en") and isinstance(chosen, list) and bool(chosen)
+    chosen = _read_settings().get("study_languages")
+    return native_chosen() and isinstance(chosen, list) and bool(chosen)
 
 
 def save_language_choices(native: str, codes) -> list:
@@ -685,6 +687,15 @@ def set_native(code: str) -> str:
     return chosen
 
 
+def choose_native_before_login(code: str) -> None:
+    """Keep the language picked on the sign-in window for whoever signs in next."""
+    payload = _read_settings()
+    payload["native"] = "en" if str(code).strip().lower() == "en" else "vi"
+    payload["native_chosen_by"] = "next"
+    payload.pop("emergency_password", None)
+    _write_settings(payload)
+
+
 def _account_id(payload: dict) -> int:
     try:
         return int(payload.get("account_user_id") or 0)
@@ -693,13 +704,14 @@ def _account_id(payload: dict) -> int:
 
 
 def take_setup_native() -> str:
-    """The language picked at setup by the signed-in account, once. Else ""."""
+    """The language picked at setup for the signed-in account, once. Else ""."""
     payload = _read_settings()
     if "native_chosen_by" not in payload:
         return ""
+    account = _account_id(payload)
     owner = payload.pop("native_chosen_by")
     _write_settings(payload)
-    return native_code() if owner and owner == _account_id(payload) else ""
+    return native_code() if account and owner in ("next", account) else ""
 
 
 # Phần ngoài từ vựng. Thêm mục vào đây khi có dạng bài mới.

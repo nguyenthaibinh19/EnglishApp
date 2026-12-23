@@ -268,3 +268,79 @@ def test_reading_defaults_follow_the_learners_language(settings):
     assert _in_own_language("De fiets van Anna") == "De fiets van Anna"
     config.set_native("vi")
     assert [_in_own_language(text) for text in defaults] == defaults
+
+
+def sign_in(root, monkeypatch, picks):
+    """Drive the first-run sign-in window: pick buttons, then sign in."""
+    import account_client
+    import account_sync_bootstrap
+    import setup_wizard
+
+    monkeypatch.setattr(account_client, "login_session", lambda _u, _p: ("tok", 1))
+    monkeypatch.setattr(account_sync_bootstrap, "maybe_start_account_sync", lambda: None)
+    monkeypatch.setattr(
+        ui_common, "run_async", lambda _w, work, on_ok, _on_err: on_ok(work())
+    )
+    seen = {"screens": []}
+
+    def press(text):
+        next(
+            w
+            for w in walk(root)
+            if type(w).__name__ == "CTkButton" and w.cget("text") == text
+        ).invoke()
+        root.update()
+
+    def drive():
+        try:
+            seen["screens"].append(list(texts(root)))
+            for pick in picks:
+                press(pick)
+                seen["screens"].append(list(texts(root)))
+            for box in [w for w in walk(root) if type(w).__name__ == "CTkEntry"]:
+                box.insert(0, "alice")
+            press("Sign in" if config.native_code() == "en" else "Đăng nhập")
+        except Exception as error:  # noqa: BLE001 - leave the main loop first
+            seen["error"] = error
+            root.quit()
+
+    root.after(200, drive)
+    assert setup_wizard.run(root) is True, seen.get("error")
+    return seen["screens"]
+
+
+def test_own_language_is_asked_before_signing_in(root, settings, monkeypatch):
+    asked, form = sign_in(root, monkeypatch, ["English"])
+    assert "What is your language?" in asked and "Bạn dùng tiếng nào?" in asked
+    assert "Sign in" not in asked and "Đăng nhập" not in asked
+    assert "Welcome back." in form
+    assert {t for t in form if VIETNAMESE.search(t)} == {"Tiếng Việt"}
+
+    # The sync that starts with the sign-in must not bring the old language back.
+    store = AccountLocalStore(1, data_root=str(settings))
+    server = FakeServer(REMOTE, revision=7)
+    sync_preferences_once(store, server)
+    assert config.native_code() == "en"
+    assert server.values["native"] == "en"
+    assert config.study_codes() == ["nl", "de"]
+    store.close()
+
+
+def test_sign_in_window_can_switch_language_and_asks_only_once(root, settings, monkeypatch):
+    config.choose_native_before_login("vi")
+    first, second = sign_in(root, monkeypatch, ["English"])
+    assert "Chào mừng quay lại." in first
+    assert "Welcome back." in second
+    assert config.native_code() == "en"
+
+
+def test_sign_in_problems_follow_the_learners_language(settings):
+    from setup_wizard import _login_problem
+
+    wrong, other = "Sai tên tài khoản hoặc mật khẩu.", "Lỗi máy chủ tạm thời."
+    config.choose_native_before_login("en")
+    assert _login_problem(wrong) == "Wrong username or password."
+    assert not VIETNAMESE.search(_login_problem(other))
+    assert _login_problem("Could not connect.") == "Could not connect."
+    config.choose_native_before_login("vi")
+    assert (_login_problem(wrong), _login_problem(other)) == (wrong, other)

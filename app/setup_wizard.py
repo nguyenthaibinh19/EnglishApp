@@ -61,7 +61,61 @@ def _window_title() -> str:
     return ui_foundation.window_title(config.environment_identity())
 
 
-def _form(parent, on_success, *, commit_session: bool = True, result_holder: dict = None):
+def _login_problem(message: str) -> str:
+    """The server answers in Vietnamese; say it in the learner's language."""
+    if message == "Sai tên tài khoản hoặc mật khẩu.":
+        return config.ui(message, "Wrong username or password.")
+    if any("À" <= char <= "ỹ" for char in message):
+        return config.ui(message, "Could not sign in. Please try again later.")
+    return message
+
+
+def _ask_native(parent, on_chosen) -> None:
+    """First run: the learner's own language, in both languages, before signing in."""
+    ctk = ui_foundation.init_ctk()
+    shell = ui_foundation.ctk_shell(parent, padx=22, pady=20)
+    outer = ui_foundation.ctk_card(shell, corner_radius=16)
+    outer.pack(fill=tk.X)
+    street_scene.pack_street(shell.master, content=1000, low=176, high=176)
+    card = ctk.CTkFrame(outer, fg_color="transparent", corner_radius=0)
+    card.pack(fill=tk.BOTH, expand=True, padx=22, pady=20)
+
+    ui_foundation.ctk_brand_mark(card, bg=ui_foundation.COLOR_CARD).pack(anchor="w")
+    ui_foundation.ctk_label(
+        card, "Bạn dùng tiếng nào?", size=24, weight="bold"
+    ).pack(anchor="w", pady=(16, 0))
+    ui_foundation.ctk_label(
+        card, "What is your language?", size=17, weight="bold"
+    ).pack(anchor="w", pady=(2, 0))
+    _env_banner(card)
+    ui_foundation.ctk_label(
+        card,
+        "App sẽ dùng tiếng này cho các nút và lời dịch.\n"
+        "Buttons and translations use this language.",
+        size=13,
+        muted=True,
+        wraplength=390,
+        justify="left",
+    ).pack(anchor="w", pady=(8, 18))
+
+    def choose(code):
+        config.choose_native_before_login(code)
+        on_chosen()
+
+    for code, label in (("vi", "Tiếng Việt"), ("en", "English")):
+        ui_foundation.ctk_secondary_button(
+            card, label, lambda code=code: choose(code), width=380, height=50, font_size=16
+        ).pack(fill=tk.X, pady=(0, 10))
+
+
+def _form(
+    parent,
+    on_success,
+    *,
+    commit_session: bool = True,
+    result_holder: dict = None,
+    on_other_language=None,
+):
     """Vẽ form đăng nhập. `on_success` chạy trên luồng giao diện sau khi có token.
 
     When ``commit_session`` is False, credentials are returned via ``result_holder``
@@ -133,6 +187,11 @@ def _form(parent, on_success, *, commit_session: bool = True, result_holder: dic
             wraplength=390,
         ).pack(pady=(14, 0))
 
+    if on_other_language is not None:
+        ui_foundation.ctk_text_button(
+            card, config.ui("English", "Tiếng Việt"), on_other_language
+        ).pack(pady=(8, 0))
+
     def submit(_event=None):
         username = user_var.get().strip()
         password = password_var.get()
@@ -170,7 +229,7 @@ def _form(parent, on_success, *, commit_session: bool = True, result_holder: dic
         def failed(error):
             ui_foundation.set_widget_enabled(button, True)
             # Never surface tokens; account_client errors are user-facing messages.
-            error_label.configure(text=str(error))
+            error_label.configure(text=_login_problem(str(error)))
 
         ui_common.run_async(parent, work, ok, failed)
 
@@ -203,8 +262,25 @@ def run(root: tk.Tk) -> bool:
         done["ok"] = True
         root.quit()
 
-    _form(root, success)
-    _place(root, 480, 500)
+    def clear():
+        root.unbind("<Return>")
+        for child in root.winfo_children():
+            child.destroy()
+
+    def show_form():
+        clear()
+        _form(root, success, on_other_language=other_language)
+        _place(root, 480, 500)
+
+    def other_language():
+        config.choose_native_before_login("vi" if config.native_code() == "en" else "en")
+        show_form()
+
+    if config.native_chosen():
+        show_form()
+    else:
+        _ask_native(root, show_form)
+        _place(root, 480, 500)
     root.deiconify()
     root.protocol("WM_DELETE_WINDOW", root.quit)
     root.mainloop()

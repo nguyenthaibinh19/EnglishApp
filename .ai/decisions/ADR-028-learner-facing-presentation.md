@@ -16,7 +16,7 @@ The app and langstudyguard.com looked like two products. Learners also read inte
 - Dates shown to learners go through `friendly_time.py`, in local time.
 - `app/street_scene.py` draws the website's canal street (its own `scripts/pixel-town.js`, moved to Python; no image files) on every lesson page as well as Home, sign-in, language setup and StudyMaster (Owner request, 2026-12-23). In a lesson the fox waits by its bicycle and rides after a right answer. Text and answers stay on plain cards, never on the picture.
 - The street is decoration. It is packed last, so a short window drops the street and never a button. It reads no learner data, stops moving after about half a minute or while hidden, and stays still when Windows animations are off.
-- The learner's own language is asked before the study language, and can change at any time. Fixed texts are made with `ui_foundation.bilingual`, so an open screen can be redrawn without a restart. A language picked in setup or Settings is marked as a change to send, like the other account preferences. Before, the next sync put the account's old language back.
+- The learner's own language is asked first, on the sign-in window before signing in, then the study language. It can change at any time. Fixed texts are made with `ui_foundation.bilingual`, so an open screen can be redrawn without a restart. A language picked in setup or Settings is marked as a change to send, like the other account preferences. Before, the next sync put the account's old language back.
 
 ## Consequences
 

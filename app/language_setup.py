@@ -289,6 +289,10 @@ def run(root: tk.Tk) -> bool:
     )
     emergency_button.place(relx=1.0, rely=1.0, x=-24, y=-15, anchor="se")
 
+    if config.native_chosen():
+        # Already asked on the sign-in window. "Change your language" goes back.
+        choose_native(config.native_code())
+
     root.mainloop()
     backdrop.destroy()
     root.unbind("<FocusOut>")
