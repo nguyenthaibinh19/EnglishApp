@@ -520,6 +520,11 @@ def pause_collection():
                 gc.enable()
 
 
+def collection_pauses() -> int:
+    """How many pauses are active now, in all threads."""
+    return _gc_pauses
+
+
 @contextmanager
 def _settings_access():
     with pause_collection(), _settings_lock:

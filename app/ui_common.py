@@ -8,6 +8,7 @@ from tkinter import messagebox, ttk
 
 import brand
 import config
+import tk_lifetime
 import ui_foundation
 
 # ============================================================
@@ -775,30 +776,37 @@ def run_async(widget: tk.Misc, work, on_success, on_error=None):
     Callback bị bỏ qua nếu cửa sổ đã bị đóng trong lúc chờ.
     """
 
-    def deliver(callback, value):
-        def invoke():
-            try:
-                if widget.winfo_exists():
-                    callback(value)
-            except Exception:
-                # Surface callback failures (do not treat them as silent success).
-                import traceback
+    # Only this list keeps the window and its callbacks for the worker, so that the
+    # window thread can release them when the worker ends after the window closed.
+    held = [widget, work, on_success, on_error]
+    del widget, work, on_success, on_error
 
-                traceback.print_exc()
-
+    def invoke():
+        window, callback, value = held[0], held[4], held[5]
         try:
-            widget.after(0, invoke)
-        except (tk.TclError, RuntimeError):
-            pass
+            if window.winfo_exists():
+                callback(value)
+        except Exception:
+            # Surface callback failures (do not treat them as silent success).
+            import traceback
+
+            traceback.print_exc()
 
     def runner():
         try:
-            result = work()
-        except Exception as error:  # noqa: BLE001 - lỗi được đẩy về UI để hiển thị
-            if on_error is not None:
-                deliver(on_error, error)
-            return
-        deliver(on_success, result)
+            try:
+                value = held[1]()
+                held.extend((held[2], value))
+                del value
+            except Exception as error:  # noqa: BLE001 - lỗi được đẩy về UI để hiển thị
+                held.extend((held[3], error))
+            if held[4] is not None:
+                try:
+                    held[0].after(0, invoke)
+                except (tk.TclError, RuntimeError):
+                    pass
+        finally:
+            tk_lifetime.release_on_window(held)
 
     thread = threading.Thread(target=runner, daemon=True)
     thread.start()
