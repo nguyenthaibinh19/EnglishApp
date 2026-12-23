@@ -8,8 +8,8 @@ import languages
 DEVICE_VOICES_KEY = "device_voices"
 
 
-def _table() -> dict:
-    raw = config._read_settings().get(DEVICE_VOICES_KEY)
+def _table(settings: dict) -> dict:
+    raw = settings.get(DEVICE_VOICES_KEY)
     if not isinstance(raw, dict):
         return {}
     return {
@@ -23,7 +23,7 @@ def selected_voice_name(language_code: str) -> str:
     code = str(language_code or "").strip().lower()
     if not languages.is_supported_language(code):
         return ""
-    return _table().get(code, "")
+    return _table(config._read_settings()).get(code, "")
 
 
 def set_selected_voice_name(language_code: str, voice_name: str) -> None:
@@ -31,13 +31,12 @@ def set_selected_voice_name(language_code: str, voice_name: str) -> None:
     code = str(language_code or "").strip().lower()
     if not languages.is_supported_language(code):
         return
-    payload = config._read_settings()
-    table = _table()
     name = str(voice_name or "").strip()
-    if name:
-        table[code] = name
-    else:
-        table.pop(code, None)
-    payload[DEVICE_VOICES_KEY] = table
-    payload.pop("emergency_password", None)
-    config._write_settings(payload)
+    with config.edit_settings() as payload:
+        table = _table(payload)
+        if name:
+            table[code] = name
+        else:
+            table.pop(code, None)
+        payload[DEVICE_VOICES_KEY] = table
+        payload.pop("emergency_password", None)

@@ -707,14 +707,26 @@ class StudyMasterApp:
             return
         if not self._ensure_dictionary([(code, config.native_code())]):
             return
-        config.set_study_codes(list(config.study_codes()) + [code])
+        config.add_study_code(code)
         self.sessions[code] = build_study_session(plan_for_language(code))
         self._build_language_rows()
         self._refresh_status()
 
     def _remove_language(self, code: str):
-        chosen = [item for item in config.study_codes() if item != code]
-        if not chosen:
+        result = config.remove_study_code(code)
+        # Another device may have added it again since, and then its files are needed.
+        if result == config.LANGUAGE_REMOVED and code not in config.study_codes():
+            dictionary.remove_language(code)
+            if code in config.study_codes():
+                self._ensure_dictionary([(code, config.native_code())])
+        chosen = config.study_codes()
+        for gone in set(self.sessions) - set(chosen):
+            del self.sessions[gone]
+        for current in chosen:
+            self._session_for(current)
+        self._build_language_rows()
+        self._refresh_status()
+        if result == config.LANGUAGE_IS_LAST:
             self.guard.show_info(
                 config.ui("Cần ít nhất một ngôn ngữ", "Keep at least one language"),
                 config.ui(
@@ -722,12 +734,6 @@ class StudyMasterApp:
                     "Keep at least one language to study.",
                 ),
             )
-            return
-        config.set_study_codes(chosen)
-        dictionary.remove_language(code)
-        self.sessions.pop(code, None)
-        self._build_language_rows()
-        self._refresh_status()
 
     def _sync_reading_button(self, button):
         ui_foundation.set_widget_enabled(button, bool(config.activity_enabled("reading")))
@@ -794,7 +800,7 @@ class StudyMasterApp:
         code = str(code or "").strip().lower()
         previous = str(config.active_code() or "").strip().lower()
         if code not in config.study_codes():
-            config.set_study_codes(list(config.study_codes()) + [code])
+            config.add_study_code(code)
             self.sessions[code] = build_study_session(plan_for_language(code))
             self._build_language_rows()
         language_changed = bool(previous) and previous != code
