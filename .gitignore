@@ -19,3 +19,6 @@ accounts.db
 
 # Disposable local pilots, labs, builds, and payloads. Never commit.
 .local/
+
+# Private policy documents. Never commit.
+/Policy/
