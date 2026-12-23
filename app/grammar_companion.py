@@ -175,8 +175,9 @@ def build_companion(
     else:
         title = config.ui("Gợi ý chung", "General guidance")
         beginner = explanation or config.ui(
-            "Chưa có quy tắc khớp đã xác nhận. Hãy thử lại với mẫu đã duyệt.",
-            "No matching validated rule. Try again with a reviewed pattern.",
+            "Chưa có giải thích riêng cho câu này. Hãy so với câu mẫu rồi thử lại.",
+            "There is no specific explanation for this one. Compare it with the example "
+            "and try again.",
         )
         full = ""
         rule_id = ""
@@ -186,15 +187,12 @@ def build_companion(
     guidance_only = not claims or rule is None or model_suggestion
     if guidance_only and rule is not None and not model_suggestion:
         prefix = config.ui(
-            "Gợi ý học (chưa chẩn đoán lỗi cụ thể): ",
-            "Learning guidance (not a specific error diagnosis): ",
+            "Gợi ý chung, chưa chắc đây là lỗi của câu này: ",
+            "General tip, not necessarily your mistake: ",
         )
         beginner = prefix + beginner
     if provisional:
-        provisional_note = config.ui(
-            "Chẩn đoán tạm thời (chưa xác nhận). ",
-            "Provisional diagnosis (not confirmed). ",
-        )
+        provisional_note = config.ui("Có thể là: ", "It may be: ")
         beginner = provisional_note + beginner
         if explanation and explanation not in beginner:
             beginner = f"{beginner} {explanation}".strip()
@@ -202,8 +200,8 @@ def build_companion(
     status_note = ""
     if rule is not None and rule.review_status == REVIEW_PENDING_EXPERT:
         status_note = config.ui(
-            " (chưa có xác nhận chuyên gia ngôn ngữ)",
-            " (pending expert linguistic validation)",
+            " (giải thích này chưa được chuyên gia kiểm tra)",
+            " (this explanation has not been checked by an expert)",
         )
 
     return GrammarCompanionView(

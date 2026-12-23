@@ -97,10 +97,7 @@ class AdaptiveVocabularyApp:
         self._last_completed_word = False
         self._card_token = 0
         self.window.title(
-            config.ui(
-                "LanguageGuard — Từ vựng",
-                "LanguageGuard — Vocabulary",
-            )
+            config.ui("LangStudyGuard — Từ vựng", "LangStudyGuard — Vocabulary")
         )
         self.guard = ui_common.ScreenGuard(
             window,
@@ -298,8 +295,8 @@ class AdaptiveVocabularyApp:
             self._phase = "feedback"
             self.shell.show_feedback(
                 config.ui(
-                    "Không ghi được câu trả lời. Phiên này chưa hoàn thành.",
-                    "The answer could not be saved. This session is not complete.",
+                    "Chưa lưu được câu trả lời, nên buổi học chưa được tính là xong.",
+                    "Your answer could not be saved, so this session is not finished yet.",
                 ),
                 "bad",
                 offer_sentence=False,
@@ -375,8 +372,8 @@ class AdaptiveVocabularyApp:
 
     def _reject_stale_action(self) -> None:
         self._unsaved_notice = config.ui(
-            "Phiên học này đã hết hiệu lực. Không ghi thêm câu trả lời.",
-            "This study window is no longer current. No further answers were saved.",
+            "Cửa sổ học này đã cũ. Hãy đóng lại và mở bài học mới.",
+            "This study window is out of date. Close it and start again.",
         )
         self._show_unsaved_notice()
         self._recover_to_study_master()
@@ -384,8 +381,9 @@ class AdaptiveVocabularyApp:
     def _practice_failure_text(self) -> str:
         if self.practice_persistence == "unavailable":
             return config.ui(
-                "Không dùng được lịch sử luyện Adaptive. Câu trả lời tự nhớ vẫn được ghi.",
-                "Adaptive practice history is unavailable. Independent answers are still recorded.",
+                "Chưa lưu được các lượt luyện tập. Những từ bạn tự nhớ vẫn được lưu.",
+                "Practice rounds could not be saved. Words you recall on your own are "
+                "still saved.",
             )
         return _unsaved_practice()
 
@@ -561,21 +559,21 @@ class AdaptiveVocabularyApp:
         self.shell.set_progress(0, 0, "0/0")
         if self._is_required_locked():
             self.shell.show_complete(
-                config.ui("Chưa có từ trong phiên này.", "This session has no planned words."),
+                config.ui("Chưa có từ nào để học.", "There are no words to study."),
                 config.ui(
-                    "Phiên này chưa hoàn thành. Màn hình học vẫn đang khóa.\n"
-                    "Quay lại menu học để thử lại hoặc dùng Thoát khẩn cấp nếu cần.",
-                    "This session is not complete. The study lock remains active.\n"
-                    "Return to the Study menu to retry or use Emergency exit if needed.",
+                    "Màn hình vẫn đang khóa để học.\n"
+                    "Hãy quay lại để thử lần nữa, hoặc dùng Thoát khẩn cấp nếu cần.",
+                    "The screen is still locked for study.\n"
+                    "Go back and try again, or use Emergency exit if you need to.",
                 ),
-                config.ui("Quay lại menu học", "Return to Study menu"),
+                config.ui("Quay lại", "Go back"),
                 celebrate=False,
             )
             self.shell.continue_button.configure(command=self._recover_to_study_master)
             return
         self.shell.show_complete(
-            config.ui("Chưa có từ trong phiên này.", "This session has no planned words."),
-            config.ui("Phiên này chưa hoàn thành.", "This is not a completed session."),
+            config.ui("Chưa có từ nào để học.", "There are no words to study."),
+            config.ui("Hãy thêm từ mới rồi quay lại nhé.", "Add some words, then come back."),
             config.ui("Để lúc khác", "Leave for now"),
             celebrate=False,
         )
@@ -596,28 +594,22 @@ class AdaptiveVocabularyApp:
         )
         if self._is_required_locked():
             detail = config.ui(
-                f"Đã hoàn thành {done}/{total} từ.\n"
-                f"{deferred} từ đã tạm gác trong vòng này — chưa tính hoàn thành.\n"
-                "Màn hình học vẫn đang khóa. Quay lại menu học để bắt đầu vòng mới.",
-                f"Completed {done}/{total} words.\n"
-                f"{deferred} word(s) deferred in this round — not counted complete.\n"
-                "The study lock remains active. Return to the Study menu to start a new round.",
+                f"Bạn đã học {done}/{total} từ, còn {deferred} từ để lại.\n"
+                "Màn hình vẫn đang khóa. Hãy quay lại để học nốt.",
+                f"You studied {done} of {total} words and left {deferred} for later.\n"
+                "The screen is still locked. Go back to finish them.",
             )
             self.shell.show_complete(
-                config.ui("Chưa hoàn thành phần từ vựng.", "Vocabulary round incomplete."),
+                config.ui("Còn vài từ nữa thôi.", "Just a few words left."),
                 detail,
-                config.ui("Quay lại menu học", "Return to Study menu"),
+                config.ui("Quay lại", "Go back"),
                 celebrate=False,
             )
             self.shell.continue_button.configure(command=self._recover_to_study_master)
             return
         detail = config.ui(
-            f"Đã hoàn thành {done}/{total} từ.\n"
-            f"{deferred} từ để lúc khác — chưa tính hoàn thành.\n"
-            "Phiên này chưa hoàn thành mục tiêu hôm nay.",
-            f"Completed {done}/{total} words.\n"
-            f"{deferred} word(s) left for later — not counted complete.\n"
-            "This session did not finish today's vocabulary target.",
+            f"Bạn đã học {done}/{total} từ, còn {deferred} từ để lúc khác.",
+            f"You studied {done} of {total} words and left {deferred} for later.",
         )
         self.shell.show_complete(
             config.ui("Tạm dừng phần từ vựng.", "Vocabulary paused."),
@@ -634,34 +626,34 @@ class AdaptiveVocabularyApp:
         counters = self.session.counters
         if getattr(self.session, "session_purpose", "planned") == "free_review":
             detail = config.ui(
-                f"Đã ôn tập {counters.words_completed}/{counters.planned} từ "
-                "(vòng ôn tự do — không thay đổi lịch ôn SRS).",
-                f"Reviewed {counters.words_completed}/{counters.planned} words "
-                "(free review — SRS schedule unchanged).",
+                f"Bạn đã ôn thêm {counters.words_completed}/{counters.planned} từ. Lịch "
+                "ôn của bạn vẫn giữ nguyên.",
+                f"You practiced {counters.words_completed} of {counters.planned} words. "
+                "Your review schedule stays the same.",
             )
         else:
             base = config.ui(
-                f"Đã hoàn thành {counters.words_completed}/{counters.planned} từ trong phiên này.",
-                f"Completed {counters.words_completed}/{counters.planned} words this session.",
+                f"Bạn đã học {counters.words_completed}/{counters.planned} từ.",
+                f"You studied {counters.words_completed} of {counters.planned} words.",
             )
             if counters.independent_answered > 0:
                 extra = config.ui(
-                    f"{counters.independent_mastered}/{counters.independent_answered} "
-                    "lượt tự nhớ độc lập đạt chuẩn thuộc SRS.",
-                    f"{counters.independent_mastered}/{counters.independent_answered} "
-                    "independent recall check(s) met SRS mastery.",
+                    f"Tự nhớ đúng {counters.independent_mastered}/"
+                    f"{counters.independent_answered} lần.",
+                    f"Recalled on your own: {counters.independent_mastered} of "
+                    f"{counters.independent_answered}.",
                 )
             else:
                 extra = config.ui(
-                    "Phiên này luyện nhận diện/hỗ trợ — chưa ghi nhận thuộc SRS độc lập.",
-                    "This round used recognition/assisted practice — no independent SRS mastery recorded.",
+                    "Lần sau app sẽ hỏi để bạn tự nhớ các từ này.",
+                    "Next time you will be asked to recall these words on your own.",
                 )
             detail = f"{base}\n{extra}"
         waiting = _still_waiting(self.bridge)
         if waiting:
             detail = f"{detail}\n\n{waiting}"
         self.shell.show_complete(
-            config.ui("Xong phần từ vựng.", "This vocabulary round is done."),
+            config.ui("Xong phần từ vựng!", "Vocabulary done!"),
             detail,
             config.ui("Về hôm nay", "Back"),
             celebrate=True,
@@ -689,10 +681,10 @@ class AdaptiveVocabularyApp:
                     command=self._open_sentence_practice,
                     height=36,
                     corner_radius=12,
-                    fg_color=ui_foundation.COLOR_SOFT_GREEN,
-                    hover_color="#D7E8DC",
+                    fg_color=ui_foundation.COLOR_SOFT,
+                    hover_color=ui_foundation.COLOR_SOFT_HOVER,
                     text_color=ui_foundation.COLOR_TEXT,
-                    font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
+                    font=ui_foundation.ctk_font(14, "bold"),
                 )
                 button.pack(fill=tk.X, pady=(8, 0), before=self.shell.continue_button)
                 bind_activation(button)
@@ -861,11 +853,12 @@ class AdaptiveVocabularyApp:
         self.guard.show_info(
             config.ui("Chưa xong", "Not finished"),
             config.ui(
-                f"Cần hoàn thành {counters.planned} từ mới đóng được cửa sổ này.\n"
-                f"Hiện tại: {counters.words_completed}/{counters.planned}.\n\n"
+                f"Hãy học xong {counters.planned} từ rồi mới đóng được cửa sổ này.\n"
+                f"Bạn đã học {counters.words_completed}/{counters.planned} từ.\n"
+                "\n"
                 "Nếu app bị lỗi, hãy dùng nút “Thoát khẩn cấp”.",
-                f"Complete {counters.planned} words before this window can close.\n"
-                f"Now: {counters.words_completed}/{counters.planned}.\n\n"
+                f"Finish {counters.planned} words before you close this window.\n"
+                f"Done so far: {counters.words_completed} of {counters.planned}.\n\n"
                 "If the app is stuck, use Emergency exit.",
             ),
         )
@@ -919,10 +912,7 @@ def _voice_unavailable(error: Exception) -> bool:
 
 
 def _unsaved_practice() -> str:
-    return config.ui(
-        "Kết quả luyện này chưa được lưu.",
-        "This practice result was not saved.",
-    )
+    return config.ui("Lượt luyện này chưa được lưu.", "This practice round was not saved.")
 
 
 def _voice_problem(error: Exception) -> str:
@@ -948,11 +938,11 @@ def _still_waiting(bridge) -> str:
     reading = study.status("reading") == "pending"
     listening = study.status("listening") == "pending"
     if reading and listening:
-        return config.ui("Đọc và nghe vẫn còn.", "Reading and listening are still waiting.")
+        return config.ui("Tiếp theo: bài đọc và bài nghe.", "Next: reading and listening.")
     if reading:
-        return config.ui("Phần đọc vẫn còn.", "Reading is still waiting.")
+        return config.ui("Tiếp theo: bài đọc.", "Next: reading.")
     if listening:
-        return config.ui("Phần nghe vẫn còn.", "Listening is still waiting.")
+        return config.ui("Tiếp theo: bài nghe.", "Next: listening.")
     return ""
 
 

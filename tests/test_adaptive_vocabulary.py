@@ -464,7 +464,7 @@ def test_independent_recall_records_once_and_near_is_not_mastery():
     assert near.write.verdict == "near"
     assert near.write.mastered is False
     assert "het boek" in near.feedback
-    assert config.ui("chưa phải lần tự nhớ chính xác", "not an exact recall") in near.feedback
+    assert config.ui("chưa tính là nhớ đúng", "does not count as remembered") in near.feedback
     wrong = session(
         [word(WATER, "het water", "water")],
         level_overrides={WATER: INDEPENDENT_RECALL},

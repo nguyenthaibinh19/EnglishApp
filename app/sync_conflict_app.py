@@ -7,29 +7,38 @@ without choosing Keep server or Save local as new word.
 
 from __future__ import annotations
 
+import logging
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox
 
+import brand
 import config
+import languages
 import ui_common
 import ui_foundation
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _title() -> str:
+    return config.ui("Bạn muốn giữ bản nào?", "Which version do you want to keep?")
 
 
 def _format_entry(entry) -> str:
     if entry is None:
-        return config.ui("(không có / đã xóa)", "(none / deleted)")
+        return config.ui("(đã xóa)", "(deleted)")
     if not isinstance(entry, dict):
         return str(entry)
     word = str(entry.get("word") or "")
     meaning = str(entry.get("meaning") or entry.get("vi") or "")
-    return f"{word} — {meaning}".strip(" —")
+    return f"{word}: {meaning}" if word and meaning else word or meaning
 
 
 class SyncConflictApp:
     def __init__(self, window: tk.Misc, on_resolved=None):
         self.window = window
         self.on_resolved = on_resolved
-        self.window.title(config.APP_NAME + " — " + config.ui("Xung đột đồng bộ", "Sync conflicts"))
+        self.window.title(f"{brand.NAME} — " + _title())
         ctk = ui_foundation.init_ctk()
         ui_foundation.paint_root(window)
         try:
@@ -40,15 +49,15 @@ class SyncConflictApp:
             pass
         self.root = ui_foundation.ctk_shell(window, padx=20, pady=18)
         ui_foundation.ctk_label(
-            self.root, config.ui("Xung đột đồng bộ", "Sync conflicts"), size=20, weight="bold"
+            self.root, _title(), size=20, weight="bold"
         ).pack(anchor="w", pady=(0, 6))
         ui_foundation.ctk_label(
             self.root,
             config.ui(
-                "Chọn phiên bản giữ lại. Không có ghi đè tự động. "
-                "Từ đã xóa trên máy chủ không được phục hồi cùng UUID.",
-                "Choose which version to keep. Nothing is overwritten automatically. "
-                "A server-deleted word cannot be resurrected under the same UUID.",
+                "Từ này đang khác nhau giữa máy này và tài khoản của bạn. Chọn bản bạn "
+                "muốn dùng, app sẽ không tự ý ghi đè.",
+                "These words differ between this PC and your account. Pick the one to "
+                "use. Nothing changes until you choose.",
             ),
             size=12,
             muted=True,
@@ -75,19 +84,25 @@ class SyncConflictApp:
         self._shown_account_key = _account_key()
         if not is_signed_in():
             self.empty.configure(
-                text=config.ui("Cần đăng nhập để xem xung đột.", "Sign in to view conflicts.")
+                text=config.ui("Hãy đăng nhập trước nhé.", "Please sign in first.")
             )
             self.empty.pack(anchor="w", pady=(8, 0))
             return
         store = active_account_store()
         if store is None:
-            self.empty.configure(text=config.ui("Không có kho tài khoản.", "No account store."))
+            self.empty.configure(text=config.ui(
+                "Chưa mở được dữ liệu tài khoản. Hãy đăng nhập lại.",
+                "Your account data could not be opened. Please sign in again.",
+            ))
             self.empty.pack(anchor="w", pady=(8, 0))
             return
         conflicts = store.list_open_vocab_conflicts()
         if not conflicts:
             self.empty.configure(
-                text=config.ui("Không có xung đột từ vựng đang mở.", "No open vocabulary conflicts.")
+                text=config.ui(
+                    "Mọi thứ đều khớp, bạn không cần chọn gì.",
+                    "Everything matches. There is nothing to choose.",
+                )
             )
             self.empty.pack(anchor="w", pady=(8, 0))
             return
@@ -103,29 +118,29 @@ class SyncConflictApp:
         frame.pack(fill=tk.X, padx=16, pady=12)
         ui_foundation.ctk_label(
             frame,
-            f"{item.get('language_code')} · {str(item.get('vocab_id') or '')[:8]}…",
+            _conflict_title(item),
             size=13,
             weight="bold",
         ).pack(anchor="w", pady=(0, 6))
         local_label = (
-            config.ui("Xóa cục bộ", "Local delete")
+            config.ui("đã xóa", "deleted")
             if item.get("local_operation") == "delete"
             else _format_entry(item.get("local_entry"))
         )
         server_label = (
-            config.ui("Đã xóa trên máy chủ", "Deleted on server")
+            config.ui("đã xóa", "deleted")
             if item.get("server_deleted")
             else _format_entry(item.get("server_entry"))
         )
         ui_foundation.ctk_label(
             frame,
-            config.ui("Bản cục bộ: ", "Local: ") + local_label,
+            config.ui("Trên máy này: ", "On this PC: ") + local_label,
             size=12,
             wraplength=480,
         ).pack(anchor="w")
         ui_foundation.ctk_label(
             frame,
-            config.ui("Bản máy chủ: ", "Server: ") + server_label,
+            config.ui("Trong tài khoản: ", "In your account: ") + server_label,
             size=12,
             muted=True,
             wraplength=480,
@@ -134,7 +149,7 @@ class SyncConflictApp:
         buttons.pack(anchor="w")
         ui_foundation.ctk_primary_button(
             buttons,
-            config.ui("Giữ máy chủ", "Keep server"),
+            config.ui("Giữ bản trong tài khoản", "Keep the account version"),
             lambda current=item: self._resolve(current, "server"),
             height=32,
             font_size=12,
@@ -144,7 +159,7 @@ class SyncConflictApp:
         if item.get("server_deleted") and item.get("local_operation") == "put":
             ui_foundation.ctk_secondary_button(
                 buttons,
-                config.ui("Lưu cục bộ thành từ mới", "Save local as new word"),
+                config.ui("Thêm lại thành từ mới", "Add it back as a new word"),
                 lambda current=item: self._resolve(current, "local_as_new"),
                 height=32,
                 font_size=12,
@@ -153,7 +168,7 @@ class SyncConflictApp:
         elif not item.get("server_deleted"):
             ui_foundation.ctk_secondary_button(
                 buttons,
-                config.ui("Giữ cục bộ", "Keep local"),
+                config.ui("Giữ bản trên máy này", "Keep this PC's version"),
                 lambda current=item: self._resolve(current, "local"),
                 height=32,
                 font_size=12,
@@ -186,7 +201,15 @@ class SyncConflictApp:
                 item["language_code"], item["vocab_id"], keep=keep
             )
         except Exception as error:
-            messagebox.showerror(config.APP_NAME, str(error), parent=self.window)
+            _LOGGER.warning("Vocabulary conflict was not resolved: %s", error)
+            messagebox.showerror(
+                brand.NAME,
+                config.ui(
+                    "Chưa lưu được lựa chọn. Hãy thử lại.",
+                    "Your choice was not saved. Please try again.",
+                ),
+                parent=self.window,
+            )
             return
         try:
             from account_sync_engine import notify_local_change
@@ -197,6 +220,19 @@ class SyncConflictApp:
         if callable(self.on_resolved):
             self.on_resolved()
         self.refresh()
+
+
+def _conflict_title(item: dict) -> str:
+    """The word itself, with its language. Ids stay out of sight."""
+    word = ""
+    for key in ("local_entry", "server_entry"):
+        entry = item.get(key)
+        if isinstance(entry, dict) and entry.get("word"):
+            word = str(entry["word"])
+            break
+    code = str(item.get("language_code") or "")
+    language = config.language_name(code) if code in languages.codes() else code
+    return " · ".join(part for part in (word, language) if part)
 
 
 def _account_key():

@@ -918,10 +918,7 @@ class AdaptiveVocabularySession:
         return SubmitResult(
             "deferred",
             success=False,
-            feedback=config.ui(
-                "Từ này để lúc khác. Nó chưa được tính hoàn thành.",
-                "This word is left for later. It does not count as completed.",
-            ),
+            feedback=config.ui("Từ này để lúc khác học tiếp.", "This word is left for later."),
             session_finished=self.finished,
         )
 
@@ -983,8 +980,8 @@ class AdaptiveVocabularySession:
         return SubmitResult(
             "help",
             feedback=config.ui(
-                "Luyện có hỗ trợ. Câu trả lời này không còn là nhớ độc lập.",
-                "Assisted practice. This answer will not be independent.",
+                "Đây là gợi ý. Bạn sẽ được hỏi lại từ này sau.",
+                "Here is a hint. You will see this word again later.",
             ),
         )
 
@@ -1106,14 +1103,14 @@ class AdaptiveVocabularySession:
                 if normalized_verdict == "exact":
                     tone = "ok"
                     feedback = config.ui(
-                        f"Đúng rồi. Từ là {card.reveal_word}. (Ôn tập — không đổi lịch SRS.)",
-                        f"That's it. The word is {card.reveal_word}. (Practice only — SRS unchanged.)",
+                        f"Đúng rồi. Từ là {card.reveal_word}.",
+                        f"That's it. The word is {card.reveal_word}.",
                     )
                 else:
                     tone = "near"
                     feedback = config.ui(
-                        f"Rất gần. Từ là {card.reveal_word}. (Ôn tập — không đổi lịch SRS.)",
-                        f"Very close. The word is {card.reveal_word}. (Practice only — SRS unchanged.)",
+                        f"Rất gần. Từ là {card.reveal_word}.",
+                        f"Very close. The word is {card.reveal_word}.",
                     )
             else:
                 meaning = entry_meaning(entry)
@@ -1162,8 +1159,10 @@ class AdaptiveVocabularySession:
                 action = "complete"
             else:
                 feedback = config.ui(
-                    f"Rất gần. Từ là {card.reveal_word}. Đây chưa phải lần tự nhớ chính xác.",
-                    f"Very close. The word is {card.reveal_word}. This is not an exact recall yet.",
+                    f"Rất gần. Viết đúng là {card.reveal_word}. Lần này chưa tính là nhớ "
+                    "đúng.",
+                    f"Very close. The correct spelling is {card.reveal_word}. This one "
+                    "does not count as remembered yet.",
                 )
                 tone = "near"
                 action = "complete"

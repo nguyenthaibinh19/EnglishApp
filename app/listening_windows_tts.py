@@ -398,12 +398,10 @@ class WindowsLocalTTSProvider(ListeningAudioProvider):
 
         name = config.language_name(language_code) or str(language_code or "").upper()
         return config.ui(
-            f"Chưa cài giọng đọc Windows cho {name}. "
-            "Hãy cài gói ngôn ngữ / Text-to-speech trong Cài đặt Windows, "
-            "rồi mở lại StudyGuard.",
-            f"No Windows text-to-speech voice is installed for {name}. "
-            "Install a text-to-speech voice in Windows Language/Speech settings, "
-            "then reopen StudyGuard.",
+            f"Máy này chưa có giọng đọc {name}. Vào Cài đặt, chọn Giọng đọc để xem cách "
+            "thêm.",
+            f"This PC has no {name} voice yet. Open Settings, then Voice, to see how to "
+            "add one.",
         )
 
     def discovered_voices(self) -> Tuple[WindowsVoiceInfo, ...]:

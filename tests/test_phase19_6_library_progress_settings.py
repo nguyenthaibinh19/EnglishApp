@@ -172,7 +172,7 @@ def test_learning_state_label_quiet_and_truthful():
     by_word = {i.word: i for i in items}
     assert learning_state_label(by_word["new"]) == "New"
     assert learning_state_label(by_word["due"]) == "To review"
-    assert learning_state_label(by_word["attn"]) == "Needs attention"
+    assert learning_state_label(by_word["attn"]) == "Tricky"
     from vocabulary_library import format_list_subtitle
 
     assert "learning_state_label" in inspect.getsource(format_list_subtitle)
@@ -472,7 +472,7 @@ def test_stable_uuid_after_list_reorder(isolated_root):
         bound_account=_session_binding_key(),
     )
     assert ok is False
-    assert "no longer" in message.lower() or "không còn" in message.lower()
+    assert "was removed" in message.lower() or "đã bị xóa" in message.lower()
 
 
 def test_stale_enrichment_callback_rejected(isolated_root):
@@ -558,12 +558,12 @@ def test_freehome_library_language_isolation(isolated_root):
     body = ""
     for child in home._settings_dialog.winfo_children():
         body += str(child)
-    # Device-local practice/sentence note uses calm wording.
+    # Settings speak to the learner, not about the implementation.
     from home_app import FreeHome as FH
 
-    assert "cloud-synced" in inspect.getsource(FH._open_settings).lower() or "thiết bị" in inspect.getsource(
-        FH._open_settings
-    ).lower()
+    source = inspect.getsource(FH._open_settings)
+    for term in ("LOCK_SCREEN", "Cloud Sync:", "production", "client"):
+        assert term not in source
 
     home_win.destroy()
     root.destroy()

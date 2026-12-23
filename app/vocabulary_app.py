@@ -8,6 +8,7 @@ from tkinter import messagebox, ttk
 import config
 import ui_common
 import ui_foundation
+from friendly_time import friendly_moment
 from progress import Progress
 from text_utils import entry_word, normalize
 from vocabulary_model import entry_alternatives, entry_example, entry_meaning
@@ -68,20 +69,20 @@ def resolve_vocab_target(
     target = str(vocab_id or "").strip()
     if not target:
         return None, None, config.ui(
-            "Không xác định được từ cần sửa.",
-            "Could not identify the word to update.",
+            "Chưa tìm thấy từ cần sửa. Hãy mở lại từ này.",
+            "That word was not found. Open it again.",
         )
     index = store.index_of_id(target) if hasattr(store, "index_of_id") else None
     if index is None:
         return None, None, config.ui(
-            "Từ này không còn trong kho.",
-            "This word is no longer in the library.",
+            "Từ này đã bị xóa khỏi danh sách.",
+            "This word was removed from your list.",
         )
     entry = store.get(index)
     if not entry or entry_id(entry) != target:
         return None, None, config.ui(
-            "Từ này không còn trong kho.",
-            "This word is no longer in the library.",
+            "Từ này đã bị xóa khỏi danh sách.",
+            "This word was removed from your list.",
         )
     return index, entry, ""
 
@@ -124,8 +125,8 @@ def commit_vocab_edit(
         return (
             False,
             config.ui(
-                "Từ đã tồn tại (sau chuẩn hóa) hoặc không lưu được.",
-                "Word already exists (after normalization) or could not be saved.",
+                "Không lưu được. Có thể từ này đã có trong danh sách.",
+                "Could not save. This word may already be in your list.",
             ),
         )
     return False, config.ui("Không lưu được.", "Could not save.")
@@ -176,8 +177,8 @@ class VocabularyLibraryApp:
         ui_foundation.ctk_label(
             header,
             config.ui(
-                f"Từ — {config.language_name(self.language_code)}",
-                f"Words — {config.language_name(self.language_code)}",
+                f"Từ vựng {config.language_name(self.language_code)}",
+                f"{config.language_name(self.language_code)} words",
             ),
             size=22,
             weight="bold",
@@ -237,7 +238,7 @@ class VocabularyLibraryApp:
             activestyle="none",
             bg=ui_foundation.COLOR_CARD,
             fg=ui_foundation.COLOR_TEXT,
-            selectbackground=ui_foundation.COLOR_SOFT_GREEN,
+            selectbackground=ui_foundation.COLOR_SOFT,
             selectforeground=ui_foundation.COLOR_TEXT,
             highlightthickness=0,
             relief=tk.FLAT,
@@ -264,7 +265,7 @@ class VocabularyLibraryApp:
         footer.pack(fill=tk.X, pady=(14, 0))
         ui_foundation.ctk_secondary_button(
             footer,
-            config.ui("Mở chi tiết", "Open detail"),
+            config.ui("Xem từ này", "Open word"),
             self._open_selected_detail,
             height=36,
             width=120,
@@ -305,7 +306,7 @@ class VocabularyLibraryApp:
             FILTER_ALL: config.ui("Tất cả", "All"),
             FILTER_DUE: config.ui("Cần ôn", "To review"),
             FILTER_NEW: config.ui("Mới", "New"),
-            FILTER_ATTENTION: config.ui("Cần chú ý", "Needs attention"),
+            FILTER_ATTENTION: config.ui("Hay sai", "Tricky"),
         }
         self._filter_labels = labels
         self._filter_keys = {v: k for k, v in labels.items()}
@@ -349,10 +350,7 @@ class VocabularyLibraryApp:
         total = len(self.items)
         shown = len(self.visible)
         self.count_label.configure(
-            text=config.ui(
-                f"{total} từ · đang hiện {shown}",
-                f"{total} words · showing {shown}",
-            )
+            text=config.ui(f"{shown}/{total} từ", f"{shown} of {total} words")
         )
         if total == 0:
             self.empty_label.configure(
@@ -570,7 +568,10 @@ class VocabularyLibraryApp:
         more_frame.grid_columnconfigure(1, weight=1)
         more_visible = {"open": False}
         optional = [
-            ("alt", config.ui("Cách viết khác (|)", "Other spellings (|)")),
+            ("alt", config.ui(
+                "Cách viết khác (cách nhau bằng dấu |)",
+                "Other spellings (separate with |)",
+            )),
             ("example", config.ui("Câu ví dụ", "Example sentence")),
         ]
         for row, (key, label) in enumerate(optional):
@@ -865,7 +866,7 @@ class WordDetailApp:
         card = ctk.CTkFrame(prog_card, fg_color="transparent", corner_radius=0)
         card.pack(fill=tk.X, padx=18, pady=14)
         ui_foundation.ctk_label(
-            card, config.ui("Tiến độ học", "Learning progress"), size=14, weight="bold"
+            card, config.ui("Bạn nhớ từ này đến đâu", "How well you know it"), size=14, weight="bold"
         ).pack(anchor="w", pady=(0, 6))
         for line in self._progress_lines(detail):
             ui_foundation.ctk_label(card, line, size=12, muted=True).pack(
@@ -879,14 +880,17 @@ class WordDetailApp:
         attempts_card.pack(fill=tk.X, padx=18, pady=14)
         ui_foundation.ctk_label(
             attempts_card,
-            config.ui("Lần trả lời gần đây", "Recent attempts"),
+            config.ui("Câu trả lời gần đây", "Recent answers"),
             size=14,
             weight="bold",
         ).pack(anchor="w", pady=(0, 6))
         if not detail.recent_attempts:
             ui_foundation.ctk_label(
                 attempts_card,
-                config.ui("Chưa có lần trả lời nào.", "No attempts yet."),
+                config.ui(
+                    "Bạn chưa trả lời từ này lần nào.",
+                    "You have not answered this word yet.",
+                ),
                 size=12,
                 muted=True,
             ).pack(anchor="w")
@@ -900,23 +904,30 @@ class WordDetailApp:
                 inner.pack(fill=tk.X, padx=10, pady=8)
                 ui_foundation.ctk_label(
                     inner,
-                    f"{attempt.timestamp} · {attempt_status_label(attempt)}",
+                    " · ".join(
+                        part
+                        for part in (
+                            friendly_moment(attempt.timestamp),
+                            attempt_status_label(attempt),
+                        )
+                        if part
+                    ),
                     size=11,
                     muted=True,
                 ).pack(anchor="w")
                 ui_foundation.ctk_label(
                     inner,
                     config.ui(
-                        f"Bạn: {attempt.user_answer or '—'}",
-                        f"You: {attempt.user_answer or '—'}",
+                        f"Bạn trả lời: {attempt.user_answer or '—'}",
+                        f"Your answer: {attempt.user_answer or '—'}",
                     ),
                     size=12,
                 ).pack(anchor="w")
                 ui_foundation.ctk_label(
                     inner,
                     config.ui(
-                        f"Đáp án: {attempt.expected_answer or '—'}",
-                        f"Expected: {attempt.expected_answer or '—'}",
+                        f"Đáp án đúng: {attempt.expected_answer or '—'}",
+                        f"Correct answer: {attempt.expected_answer or '—'}",
                     ),
                     size=11,
                     muted=True,
@@ -944,7 +955,7 @@ class WordDetailApp:
         if self.enrichment_provider is not None:
             self._enrich_button = ui_foundation.ctk_secondary_button(
                 actions,
-                config.ui("Làm giàu", "Enrich"),
+                config.ui("Thêm thông tin", "Add details"),
                 self._enrich,
                 height=36,
                 font_size=12,
@@ -971,22 +982,24 @@ class WordDetailApp:
         ).pack(side=tk.RIGHT)
 
     def _progress_lines(self, detail: VocabularyDetail) -> list[str]:
-        lines = [
-            due_status_label(detail),
-            attention_status_label(detail.needs_attention, detail.attention_count),
-            config.ui(
-                f"Đã gặp: {detail.seen} · Thuộc: {detail.mastered_count} · "
-                f"Chưa thuộc: {detail.non_mastered_count} · Chuỗi: {detail.streak}",
-                f"Seen: {detail.seen} · Mastered: {detail.mastered_count} · "
-                f"Not mastered: {detail.non_mastered_count} · Streak: {detail.streak}",
-            ),
-            mastery_rate_label(detail.mastery_rate, detail.seen),
-        ]
+        lines = [due_status_label(detail)]
+        if detail.needs_attention:
+            lines.append(
+                attention_status_label(detail.needs_attention, detail.attention_count)
+            )
+        if detail.seen:
+            lines.append(
+                config.ui(
+                    f"Đã luyện {detail.seen} lần · nhớ đúng {detail.mastered_count} lần",
+                    f"Practiced {detail.seen}× · remembered {detail.mastered_count}×",
+                )
+            )
+        lines.append(mastery_rate_label(detail.mastery_rate, detail.seen))
         if detail.interval_days is not None:
             lines.append(
                 config.ui(
-                    f"Khoảng cách SRS: {detail.interval_days} ngày",
-                    f"SRS interval: {detail.interval_days} days",
+                    f"Ôn lại sau mỗi {detail.interval_days} ngày",
+                    f"Comes back every {detail.interval_days} days",
                 )
             )
         return lines
@@ -1137,10 +1150,10 @@ class WordDetailApp:
                 return
             if not result_draft.has_suggestions():
                 messagebox.showinfo(
-                    config.ui("Làm giàu từ", "Enrichment"),
+                    config.ui("Thêm thông tin cho từ", "Add word details"),
                     config.ui(
-                        "Không có gợi ý cho từ này.",
-                        "No suggestions for this word.",
+                        "Chưa có thông tin thêm cho từ này.",
+                        "There are no extra details for this word.",
                     ),
                 )
                 return
@@ -1153,11 +1166,11 @@ class WordDetailApp:
             if not self._binding_still_current():
                 return
             message = config.ui(
-                "Không làm giàu được từ này.",
-                "Couldn't enrich this word.",
+                "Chưa lấy được thông tin cho từ này.",
+                "Could not get details for this word.",
             )
             messagebox.showerror(
-                config.ui("Làm giàu từ", "Enrichment"),
+                config.ui("Thêm thông tin cho từ", "Add word details"),
                 message,
             )
 
@@ -1236,7 +1249,10 @@ class WordDetailApp:
             [
                 ("word", config.ui("Từ", "Word")),
                 ("meaning", config.ui("Nghĩa", "Meaning")),
-                ("alt", config.ui("Cách viết khác (|)", "Other spellings (|)")),
+                ("alt", config.ui(
+                    "Cách viết khác (cách nhau bằng dấu |)",
+                    "Other spellings (separate with |)",
+                )),
                 ("example", config.ui("Câu ví dụ", "Example")),
             ]
         ):
@@ -1305,10 +1321,8 @@ class WordDetailApp:
         if not messagebox.askyesno(
             config.ui("Xóa từ", "Delete word"),
             config.ui(
-                f"Xóa “{self.detail.word} — {self.detail.prompt}”?\n"
-                "Lịch sử học vẫn được giữ lại.",
-                f"Delete “{self.detail.word} — {self.detail.prompt}”?\n"
-                "Learning history is kept.",
+                f"Xóa “{self.detail.word} — {self.detail.prompt}” khỏi danh sách từ?",
+                f"Delete “{self.detail.word} — {self.detail.prompt}” from your words?",
             ),
             parent=self.window,
         ):

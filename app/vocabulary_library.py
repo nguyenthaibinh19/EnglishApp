@@ -339,47 +339,47 @@ def due_status_label(detail_or_item, *, now: Optional[datetime] = None) -> str:
     if getattr(detail_or_item, "is_new", False):
         return config.ui("Chưa học", "Not studied yet")
     if getattr(detail_or_item, "is_due", False):
-        return config.ui("Đến hạn ôn", "Due now")
+        return config.ui("Đến lúc ôn lại", "Time to review")
     due_at = getattr(detail_or_item, "due_at", None)
     parsed = parse_utc(due_at) if due_at else None
     if parsed is not None:
-        return config.ui(
-            f"Ôn tiếp: {parsed.date().isoformat()}",
-            f"Next review: {parsed.date().isoformat()}",
-        )
-    return config.ui("Chưa lên lịch SRS", "Not scheduled yet")
+        from friendly_time import friendly_day
+
+        day = friendly_day(parsed.astimezone().date())
+        return config.ui(f"Ôn lại: {day}", f"Next review: {day}")
+    return config.ui("Chưa có ngày ôn lại", "No review date yet")
 
 
 def attention_status_label(needs_attention: bool, attention_count: int = 0) -> str:
     import config
 
     if not needs_attention:
-        return config.ui("Không cần chú ý", "No attention needed")
+        return config.ui("Chưa sai từ này", "No mistakes yet")
     if attention_count > 0:
         return config.ui(
-            f"Cần chú ý · {attention_count} lần",
-            f"Needs attention · {attention_count}×",
+            f"Hay sai · chưa nhớ {attention_count} lần",
+            f"Tricky · missed {attention_count}×",
         )
-    return config.ui("Cần chú ý", "Needs attention")
+    return config.ui("Hay sai", "Tricky")
 
 
 def mastery_rate_label(rate: Optional[float], seen: int) -> str:
     import config
 
     if not seen or rate is None:
-        return config.ui("Chưa có thống kê thuộc", "No mastery stats yet")
+        return config.ui(
+            "Luyện vài lần để xem bạn nhớ đến đâu",
+            "Practice it a few times to see how well you know it",
+        )
     pct = int(round(rate * 100))
-    return config.ui(
-        f"Thuộc (exact, không gợi ý): {pct}%",
-        f"Mastered (exact, no hint): {pct}%",
-    )
+    return config.ui(f"Tự nhớ đúng {pct}%", f"Recalled correctly {pct}%")
 
 
 def attempt_status_label(attempt: LearningAttempt) -> str:
     import config
 
     if attempt.correct:
-        return config.ui("Thuộc", "Mastered")
+        return config.ui("Nhớ đúng", "Remembered")
     if attempt.hint_used and attempt.verdict == "exact":
         return config.ui("Có gợi ý", "Used a hint")
     if attempt.verdict == "near":
@@ -393,7 +393,7 @@ def learning_state_label(item: VocabularyListItem) -> str:
 
     # One calm label; prefer actionable attention over new/due.
     if item.needs_attention:
-        return config.ui("Cần chú ý", "Needs attention")
+        return config.ui("Hay sai", "Tricky")
     if item.is_new:
         return config.ui("Mới", "New")
     if item.is_due:

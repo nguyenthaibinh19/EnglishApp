@@ -19,6 +19,8 @@ _ctk_dist = os.path.join(
 if os.path.isfile(_ctk_dist):
     _ctk_datas.append((_ctk_dist, "customtkinter"))
 _ctk_datas.append(("licenses/customtkinter.MIT.txt", "customtkinter"))
+_ctk_datas.append(("licenses/BeVietnamPro.OFL.txt", "licenses"))
+_ctk_datas.append(("licenses/BricolageGrotesque.OFL.txt", "licenses"))
 
 _conda_bin = os.path.join(os.path.expanduser("~"), "miniconda3", "Library", "bin")
 _dll_names = (
@@ -48,6 +50,7 @@ a = Analysis(
         ("data/vocab.json", "."),
         ("data/starters", "starters"),
         ("data/Reading", "Reading"),
+        ("data/assets", "assets"),
         ("bundled_secrets.json", "."),  # account URL only; never an emergency password
         ("build_manifest.json", "."),
     ] + _ctk_datas,

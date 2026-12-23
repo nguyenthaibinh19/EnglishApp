@@ -12,6 +12,7 @@ import tkinter as tk
 from datetime import datetime, timezone
 from tkinter import messagebox, ttk
 
+import brand
 import config
 import dictionary
 import install
@@ -169,7 +170,8 @@ class StudyMasterApp:
         ui_common.reset_window(root)
         self.root = root
         identity = config.environment_identity()
-        self.root.title(identity.display_title("Language Guard"))
+        self.root.title(ui_foundation.window_title(identity))
+        brand.set_window_icon(root)
         self.on_finished = on_finished
         self.prefer_adaptive = bool(prefer_adaptive)
         self._force_exit = False
@@ -289,54 +291,47 @@ class StudyMasterApp:
         identity = config.environment_identity()
         title_row = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
         title_row.pack(anchor="w", fill=tk.X)
-        title_left = ctk.CTkFrame(title_row, fg_color="transparent", corner_radius=0)
-        title_left.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        brand_row = ctk.CTkFrame(title_left, fg_color="transparent", corner_radius=0)
-        brand_row.pack(anchor="w")
-        ui_foundation.ctk_label(
-            brand_row,
-            "Language Guard",
-            size=24,
-            weight="bold",
-        ).pack(side=tk.LEFT)
+        ui_foundation.ctk_brand_mark(title_row).pack(side=tk.LEFT)
+        # Learners do not need to read "PRODUCTION". Every other build must
+        # say what it is before anyone types into it (ADR-025).
+        self.env_banner = None
         badge_text = ui_foundation.environment_badge(identity)
         if badge_text:
-            ui_foundation.ctk_badge(brand_row, badge_text).pack(
+            ui_foundation.ctk_badge(title_row, badge_text).pack(
                 side=tk.LEFT, padx=(10, 0)
             )
-        banner_fg = (
-            ui_foundation.COLOR_PRIMARY
-            if identity.runtime_environment == "production"
-            else ui_common.COLOR_WARN
-        )
-        self.env_banner = ui_foundation.ctk_label(
-            title_left,
-            identity.banner_text(),
-            size=12,
-            weight="bold",
-            color=banner_fg,
-            wraplength=760,
-            justify="left",
-        )
-        self.env_banner.pack(anchor="w", pady=(2, 0))
-        ui_foundation.ctk_quiet_button(
-            title_row,
-            config.ui("Môi trường…", "Environment…"),
-            self._open_environment_details,
-            height=34,
-            font_size=12,
-            width=112,
-        ).pack(side=tk.RIGHT, anchor="ne")
+            self.env_banner = ui_foundation.ctk_label(
+                card,
+                identity.banner_text(),
+                size=12,
+                weight="bold",
+                color=ui_common.COLOR_WARN,
+                wraplength=760,
+                justify="left",
+            )
+            self.env_banner.pack(anchor="w", pady=(4, 0))
 
+        self.status_label = ui_foundation.ctk_label(
+            card, "", size=26, weight="bold", justify="left", wraplength=820
+        )
+        self.status_label.pack(anchor="w", pady=(20, 0))
         self.intro_label = ui_foundation.ctk_label(
             card,
             "",
-            size=12,
+            size=14,
             muted=True,
             wraplength=820,
             justify="left",
         )
-        self.intro_label.pack(anchor="w", pady=(10, 6))
+        self.intro_label.pack(anchor="w", pady=(2, 8))
+        self.warning_label = ui_foundation.ctk_label(
+            card,
+            "",
+            size=12,
+            color=ui_common.COLOR_WARN,
+            wraplength=820,
+            justify="left",
+        )
         self.listening_check_label = ui_foundation.ctk_label(
             card,
             "",
@@ -345,46 +340,9 @@ class StudyMasterApp:
             wraplength=820,
             justify="left",
         )
-        self.listening_check_label.pack(anchor="w", pady=(0, 8))
 
-        from account_panel import AccountPanel
-
-        # Account UX: login/logout/switch without restart. Under --lock, logout is
-        # allowed but must not finish/bypass ScreenGuard (session stays open).
-        self.account_panel = AccountPanel(
-            card,
-            on_session_changed=self._on_account_session_changed,
-            allow_logout=True,
-        )
-        self.account_panel.pack(anchor="w", fill=tk.X, pady=(0, 12))
-
-        activities_card = ui_foundation.ctk_card(card, corner_radius=14)
-        activities_card.pack(anchor="w", fill=tk.X, pady=(0, 12))
-        activities = ctk.CTkFrame(activities_card, fg_color="transparent", corner_radius=0)
-        activities.pack(fill=tk.X, padx=16, pady=14)
-        ui_foundation.ctk_label(
-            activities,
-            config.ui("Phần cần làm", "Parts to study"),
-            size=14,
-            weight="bold",
-        ).pack(anchor="w", pady=(0, 8))
-        self.vocab_required = tk.BooleanVar(value=True)
-        ui_foundation.ctk_checkbox(
-            activities,
-            config.ui("Từ vựng (bắt buộc)", "Vocabulary (required)"),
-            variable=self.vocab_required,
-            state="disabled",
-        ).pack(anchor="w")
-        self.activity_vars = {}
-        for activity in config.OPTIONAL_ACTIVITIES:
-            variable = tk.BooleanVar(value=config.activity_enabled(activity["id"]))
-            self.activity_vars[activity["id"]] = variable
-            ui_foundation.ctk_checkbox(
-                activities,
-                config.ui(activity["vi"], activity["en"]),
-                variable=variable,
-                command=lambda activity_id=activity["id"]: self._on_activity_toggled(activity_id),
-            ).pack(anchor="w", pady=(6, 0))
+        self.lang_list = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+        self.lang_list.pack(anchor="w", fill=tk.X, pady=(0, 8))
 
         self.early_button = ui_foundation.ctk_secondary_button(
             card,
@@ -397,12 +355,41 @@ class StudyMasterApp:
             font_size=12,
         )
 
+        # What to study: extra parts and languages in one place.
+        activities_card = ui_foundation.ctk_card(card, corner_radius=14)
+        activities_card.pack(anchor="w", fill=tk.X, pady=(0, 12))
+        activities = ctk.CTkFrame(activities_card, fg_color="transparent", corner_radius=0)
+        activities.pack(fill=tk.X, padx=18, pady=16)
+        ui_foundation.ctk_label(
+            activities,
+            config.ui("Bạn muốn học gì?", "What do you want to study?"),
+            size=15,
+            weight="bold",
+        ).pack(anchor="w", pady=(0, 8))
+        parts = ctk.CTkFrame(activities, fg_color="transparent", corner_radius=0)
+        parts.pack(anchor="w", fill=tk.X)
+        self.vocab_required = tk.BooleanVar(value=True)
+        ui_foundation.ctk_checkbox(
+            parts,
+            config.ui("Từ vựng (luôn có)", "Vocabulary (always on)"),
+            variable=self.vocab_required,
+            state="disabled",
+        ).pack(side=tk.LEFT)
+        self.activity_vars = {}
+        for activity in config.OPTIONAL_ACTIVITIES:
+            variable = tk.BooleanVar(value=config.activity_enabled(activity["id"]))
+            self.activity_vars[activity["id"]] = variable
+            ui_foundation.ctk_checkbox(
+                parts,
+                config.ui(activity["vi"], activity["en"]),
+                variable=variable,
+                command=lambda activity_id=activity["id"]: self._on_activity_toggled(activity_id),
+            ).pack(side=tk.LEFT, padx=(20, 0))
+
         # Keep ttk.Combobox for native/add pickers so ScreenGuard popdown tracking
         # stays 100% compatible under lock enforcement.
-        pickers_card = ui_foundation.ctk_card(card, corner_radius=14)
-        pickers_card.pack(anchor="w", fill=tk.X, pady=(0, 12))
-        pickers = ctk.CTkFrame(pickers_card, fg_color="transparent", corner_radius=0)
-        pickers.pack(fill=tk.X, padx=16, pady=12)
+        pickers = ctk.CTkFrame(activities, fg_color="transparent", corner_radius=0)
+        pickers.pack(fill=tk.X, pady=(14, 0))
         self.native_caption = ui_foundation.ctk_label(
             pickers, "", size=12, muted=True
         )
@@ -430,64 +417,60 @@ class StudyMasterApp:
         self.add_box.pack(side=tk.LEFT, padx=(8, 0))
         self.guard.track_combobox(self.add_box)
         self.add_box.bind("<<ComboboxSelected>>", self._on_add_language)
+        ui_foundation.ctk_label(
+            activities,
+            config.ui(
+                "Bấm Bỏ nếu bạn chưa muốn học một tiếng. Từ đã lưu vẫn còn, "
+                "chỉ từ điển phải tải lại khi bạn thêm lại tiếng đó.",
+                "Press Remove to pause a language. Your saved words stay. Only its "
+                "dictionary has to be downloaded again when you add it back.",
+            ),
+            size=12,
+            muted=True,
+            wraplength=780,
+        ).pack(anchor="w", pady=(12, 0))
 
-        self.lang_list = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
-        self.lang_list.pack(anchor="w", fill=tk.X, pady=(0, 8))
         self._build_language_rows()
 
-        summary_card = ui_foundation.ctk_card(card, corner_radius=14)
-        summary_card.pack(anchor="w", fill=tk.X, pady=(6, 0))
-        summary = ctk.CTkFrame(summary_card, fg_color="transparent", corner_radius=0)
-        summary.pack(fill=tk.X, padx=16, pady=14)
+        from account_panel import AccountPanel
 
-        self.status_label = ui_foundation.ctk_label(
-            summary, "", size=16, weight="bold", justify="left"
+        # Account UX: login/logout/switch without restart. Under --lock, logout is
+        # allowed but must not finish/bypass ScreenGuard (session stays open).
+        self.account_panel = AccountPanel(
+            card,
+            on_session_changed=self._on_account_session_changed,
+            allow_logout=True,
         )
-        self.status_label.pack(anchor="w", pady=(0, 4))
+        self.account_panel.pack(anchor="w", fill=tk.X)
 
-        self.detail_label = ui_foundation.ctk_label(
-            summary, "", size=12, muted=True, justify="left", wraplength=820
-        )
-        self.detail_label.pack(anchor="w")
-
-        self.warning_label = ui_foundation.ctk_label(
-            summary,
-            "",
-            size=12,
-            color=ui_common.COLOR_WARN,
-            wraplength=820,
-            justify="left",
-        )
-        self.warning_label.pack(anchor="w", pady=(6, 8))
-
-        self.sync_row = ctk.CTkFrame(summary, fg_color="transparent", corner_radius=0)
-        self.sync_row.pack(anchor="w", fill=tk.X)
+        # Only shown when there is something for the learner to decide.
+        self.sync_row = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
         self.sync_status_label = ui_foundation.ctk_label(
-            self.sync_row, "", size=11, muted=True, wraplength=480
+            self.sync_row, "", size=12, color=ui_common.COLOR_WARN, wraplength=480
         )
-        self.sync_status_label.pack(side=tk.LEFT, anchor="w")
         self.sync_status_label.bind("<Destroy>", self._cancel_sync_refresh, add="+")
-        ui_foundation.ctk_quiet_button(
+        self.vocab_conflict_button = ui_foundation.ctk_secondary_button(
             self.sync_row,
-            config.ui("Xung đột đồng bộ", "Sync conflicts"),
+            config.ui("Chọn bản từ vựng muốn giữ", "Choose which words to keep"),
             self._open_sync_conflicts,
-            height=30,
-            font_size=11,
-        ).pack(side=tk.LEFT, padx=(12, 0))
-        ui_foundation.ctk_quiet_button(
+            height=32,
+            font_size=12,
+        )
+        self.prefs_conflict_button = ui_foundation.ctk_secondary_button(
             self.sync_row,
-            config.ui("Xung đột tùy chọn", "Preference conflict"),
+            config.ui("Chọn cài đặt muốn giữ", "Choose which settings to keep"),
             self._open_prefs_conflict,
-            height=30,
-            font_size=11,
-        ).pack(side=tk.LEFT, padx=(6, 0))
-        ui_foundation.ctk_quiet_button(
-            self.sync_row,
-            config.ui("Nhập guest", "Import guest"),
-            self._open_legacy_import,
-            height=30,
-            font_size=11,
-        ).pack(side=tk.LEFT, padx=(6, 0))
+            height=32,
+            font_size=12,
+        )
+
+        self.support_row = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+        self.support_row.pack(anchor="w", fill=tk.X, pady=(4, 0))
+        ui_foundation.ctk_text_button(
+            self.support_row,
+            config.ui("Thông tin hỗ trợ", "Support details"),
+            self._open_environment_details,
+        ).pack(side=tk.LEFT)
 
         self.emergency_button = ui_foundation.ctk_danger_button(
             shell,
@@ -713,8 +696,8 @@ class StudyMasterApp:
             self.guard.show_info(
                 config.ui("Cần ít nhất một ngôn ngữ", "Keep at least one language"),
                 config.ui(
-                    "Hãy giữ lại ít nhất một ngôn ngữ. Bỏ khỏi danh sách nghĩa là lần mở máy này không phải học ngôn ngữ đó.",
-                    "Keep at least one language. Removing a language means you don't study it this launch.",
+                    "Hãy giữ lại ít nhất một ngôn ngữ để học.",
+                    "Keep at least one language to study.",
                 ),
             )
             return
@@ -860,19 +843,15 @@ class StudyMasterApp:
                 names[activity["id"]] = config.ui(activity["vi"].lower(), activity["en"].lower())
             if not missing:
                 done_count += 1
-                label.configure(text=config.ui("xong lần này", "done this launch"))
+                label.configure(text=config.ui("Đã xong", "Done"))
             else:
                 shown = [names.get(item, item) for item in missing]
-                label.configure(text=config.ui("còn " + " và ".join(shown), "still " + " and ".join(shown)))
+                label.configure(text=config.ui("Còn " + ", ".join(shown), "Left: " + ", ".join(shown)))
 
         target = config.QUIZ_TARGET_CORRECT
         self.intro_label.configure(text=config.ui(
-            f"Mỗi lần mở máy, mỗi ngôn ngữ trong danh sách cần "
-            f"{target} câu từ vựng đúng. Tick thêm phần ở khung "
-            "“Phần cần làm” nếu bạn muốn làm thêm trong lần này.",
-            f"Each time the computer starts, every language in the list needs "
-            f"{target} correct vocabulary answers. Tick extra parts under "
-            "“Parts to study” if you want them this launch.",
+            f"Trả lời đúng {target} câu từ vựng cho mỗi ngôn ngữ là xong.",
+            f"Get {target} vocabulary answers right in each language and you are done.",
         ))
         if (
             (
@@ -889,20 +868,14 @@ class StudyMasterApp:
             self.early_button.pack(anchor="w", pady=(0, 8))
         else:
             self.early_button.pack_forget()
-        self.native_caption.configure(text=config.ui("Ngôn ngữ gốc", "Your language"))
-        self.add_caption.configure(text=config.ui("Thêm ngôn ngữ", "Add a language"))
+        self.native_caption.configure(text=config.ui("Tiếng của bạn", "Your language"))
+        self.add_caption.configure(text=config.ui("Học thêm tiếng", "Add a language"))
         self.emergency_button.configure(text=config.ui("Thoát khẩn cấp", "Emergency exit"))
 
         self.status_label.configure(
             text=config.ui(
-                f"Đã xong {done_count}/{len(required)} ngôn ngữ trong lần mở máy này.",
-                f"{done_count}/{len(required)} languages done this launch.",
-            )
-        )
-        self.detail_label.configure(
-            text=config.ui(
-                "Thêm tiếng bằng danh sách phía trên. Bỏ một tiếng thì lần này không phải học tiếng đó, và gói từ điển của nó được xóa.",
-                "Add a language from the list above. Removing one skips it this launch and deletes its dictionary.",
+                f"Đã xong {done_count}/{len(required)} ngôn ngữ",
+                f"{done_count} of {len(required)} languages done",
             )
         )
 
@@ -912,21 +885,21 @@ class StudyMasterApp:
             if code != native and not dictionary.is_ready(code, native):
                 name = config.language_name(code)
                 warnings.append(config.ui(
-                    f"Chưa có từ điển {name}. Hãy bỏ rồi thêm lại để tải.",
-                    f"No {name} dictionary yet. Remove it and add it again to download.",
+                    f"{name} chưa có từ điển. Bấm Bỏ rồi thêm lại để tải.",
+                    f"{name} has no dictionary yet. Press Remove, then add it again to download.",
                 ))
             count = open_study_data(code).vocab.count()
             if count == 0:
                 name = config.language_name(code)
                 warnings.append(config.ui(
-                    f"Chưa có từ {name}. Hãy thêm trong phần Quản lý từ vựng.",
-                    f"No {name} words yet. Add some in Manage vocabulary.",
+                    f"{name} chưa có từ nào. Hãy thêm từ trước khi học.",
+                    f"{name} has no words yet. Add some before you study.",
                 ))
         if not config.ai_is_configured():
             if config.is_frozen():
                 warnings.append(config.ui(
-                    "Chưa đăng nhập. Hãy đăng nhập để AI chấm câu và viết bài đọc.",
-                    "Not signed in. Sign in so the AI can grade sentences and write readings.",
+                    "Đăng nhập để AI chấm câu và viết bài đọc cho bạn.",
+                    "Sign in so the AI can check your sentences and write readings for you.",
                 ))
             else:
                 warnings.append(config.ui(
@@ -935,13 +908,25 @@ class StudyMasterApp:
                     "OPENAI_API_KEY is missing from .env, so the AI cannot grade sentences or write readings.",
                 ))
         self.warning_label.configure(text="\n".join(warnings))
+        if warnings:
+            self.warning_label.pack(anchor="w", pady=(0, 8), after=self.intro_label)
+        else:
+            self.warning_label.pack_forget()
         self._refresh_sync_status()
 
-    def _cloud_sync_state(self) -> tuple[str, str]:
-        """Accurate Cloud Sync label — never claim Synced without catch-up proof."""
-        import account_session
+    def _open_conflicts(self) -> tuple[int, bool]:
+        """(words, settings) waiting for a choice. Guest or no store: (0, False)."""
+        try:
+            from study_data import active_account_store, is_signed_in
 
-        return account_session.describe_cloud_sync()
+            store = active_account_store() if is_signed_in() else None
+            if store is None:
+                return 0, False
+            words = len(store.list_open_vocab_conflicts() or [])
+            prefs = store.get_preferences() or {}
+            return words, bool(prefs.get("_prefs_conflict_remote_values"))
+        except Exception:
+            return 0, False
 
     def _on_account_session_changed(self):
         """Rebind StudyMaster data after login/logout/switch. Does not bypass lock."""
@@ -1029,28 +1014,33 @@ class StudyMasterApp:
         if not self._sync_label_alive():
             return
         label = self.sync_status_label
-        status, detail = self._cloud_sync_state()
-        extra = ""
+        vocab_conflicts, prefs_conflict = self._open_conflicts()
+        # The account card already tells the sync state. This line only asks.
+        text = ""
+        if vocab_conflicts:
+            text = config.ui(
+                f"{vocab_conflicts} từ đang khác nhau giữa hai máy.",
+                f"{vocab_conflicts} word(s) differ between your devices.",
+            )
         try:
-            from account_sync_engine import active_engine
-            from study_data import is_signed_in
-
-            engine = active_engine() if is_signed_in() else None
-            if engine is not None:
-                conflicts = len(engine.store.list_open_vocab_conflicts())
-                if conflicts:
-                    extra = config.ui(
-                        f" · {conflicts} xung đột",
-                        f" · {conflicts} conflict(s)",
-                    )
-        except Exception:
-            extra = ""
-        try:
-            text = f"Cloud Sync: {status}{extra} — {detail}"
-            if hasattr(label, "configure"):
-                label.configure(text=text)
-            else:
-                label.config(text=text)
+            configure = getattr(label, "configure", None) or label.config
+            configure(text=text)
+            for widget, visible in (
+                (label, bool(text)),
+                (getattr(self, "vocab_conflict_button", None), vocab_conflicts > 0),
+                (getattr(self, "prefs_conflict_button", None), prefs_conflict),
+            ):
+                if widget is None or not hasattr(widget, "pack_forget"):
+                    continue
+                widget.pack_forget()
+                if visible:
+                    widget.pack(side=tk.LEFT, padx=(0, 10), pady=(10, 0))
+            row = getattr(self, "sync_row", None)
+            if row is not None:
+                if text or prefs_conflict:
+                    row.pack(anchor="w", fill=tk.X, before=self.support_row)
+                else:
+                    row.pack_forget()
         except tk.TclError:
             return
         try:
@@ -1062,51 +1052,9 @@ class StudyMasterApp:
             self._schedule_sync_refresh(5000)
 
     def _open_environment_details(self):
-        import app_environment
-        from study_data import is_signed_in
+        from support_info import show_support_info
 
-        identity = config.environment_identity()
-        sync_label, sync_detail = self._cloud_sync_state()
-        account = "(guest)"
-        if is_signed_in():
-            settings = config._read_settings()
-            username = str(settings.get("account_username") or "").strip()
-            user_id = config.account_user_id()
-            if username and user_id:
-                account = f"{username} (id {user_id})"
-            elif username:
-                account = username
-            elif user_id:
-                account = f"id {user_id}"
-            else:
-                account = "(signed in)"
-        details = app_environment.environment_details(
-            identity=identity,
-            backend_url=str(config.ACCOUNT_SERVER_URL or ""),
-            data_directory=config.data_dir(),
-            account_label=account,
-            cloud_sync_label=sync_label,
-            cloud_sync_detail=sync_detail,
-        )
-        lines = [
-            f"Application version: {details['application_version']}",
-            f"Build channel: {details['build_channel']}",
-            f"Git commit SHA: {details['git_commit_sha']}",
-            f"Runtime environment: {details['runtime_environment']}",
-            f"Backend host: {details['backend_host']}",
-            f"Data directory: {details['data_directory']}",
-            f"Logged-in account: {details['logged_in_account']}",
-            f"Cloud Sync status: {details['cloud_sync_status']}",
-            f"Cloud Sync detail: {details['cloud_sync_detail']}",
-            f"Network writes allowed: {details['network_writes_allowed']}",
-        ]
-        if details.get("identity_error"):
-            lines.append(f"Identity error: {details['identity_error']}")
-        messagebox.showinfo(
-            config.ui("Chi tiết môi trường", "Environment details"),
-            "\n".join(lines),
-            parent=self.root,
-        )
+        show_support_info(self.root)
 
     def _open_sync_conflicts(self):
         from sync_conflict_app import open_sync_conflicts
@@ -1117,15 +1065,6 @@ class StudyMasterApp:
         from prefs_conflict_app import open_prefs_conflict
 
         open_prefs_conflict(self.root, on_resolved=self._refresh_sync_status)
-
-    def _open_legacy_import(self):
-        from legacy_import_app import open_legacy_import
-
-        open_legacy_import(
-            self.root,
-            language_code=config.active_code(),
-            on_done=lambda _result: self._refresh_status(),
-        )
 
     # ============================================================
     # Mở từng phần
@@ -1154,8 +1093,8 @@ class StudyMasterApp:
             self.guard.show_info(
                 config.ui("Chưa có từ vựng", "No vocabulary yet"),
                 config.ui(
-                    "Ngôn ngữ này chưa có từ để luyện trong lần này.",
-                    "This language has no vocabulary to practice this launch.",
+                    "Ngôn ngữ này chưa có từ nào để luyện. Hãy thêm từ trước.",
+                    "This language has no words to practice yet. Add some first.",
                 ),
             )
             return
@@ -1227,10 +1166,10 @@ class StudyMasterApp:
 
         if not adaptive_vocab_allowed(self.guard):
             self.guard.show_info(
-                config.ui("Chế độ từ vựng khóa", "Vocabulary mode locked"),
+                config.ui("Chưa mở được phần này", "Not available"),
                 config.ui(
-                    "Phiên hiện tại không bật Adaptive Vocabulary, dùng bài kiểm tra gõ từ.",
-                    "Adaptive Vocabulary is not enabled in this runtime mode.",
+                    "Hiện chưa dùng được kiểu học này. Bạn vẫn học được bằng bài gõ từ.",
+                    "This way of studying is not available now. You can still use the typing quiz.",
                 ),
             )
             return
@@ -1250,8 +1189,8 @@ class StudyMasterApp:
             self.guard.show_info(
                 config.ui("Chưa có từ vựng", "No vocabulary yet"),
                 config.ui(
-                    "Ngôn ngữ này chưa có từ để luyện trong lần này.",
-                    "This language has no vocabulary to practice this launch.",
+                    "Ngôn ngữ này chưa có từ nào để luyện. Hãy thêm từ trước.",
+                    "This language has no words to practice yet. Add some first.",
                 ),
             )
             return
@@ -1266,8 +1205,8 @@ class StudyMasterApp:
             self.guard.show_info(
                 config.ui("Chưa sẵn sàng", "Not ready"),
                 config.ui(
-                    "Chưa có từ vựng đủ điều kiện cho phiên học hôm nay.",
-                    "No eligible words for today's vocabulary session.",
+                    "Hôm nay chưa có từ nào phù hợp để học. Hãy thêm từ mới.",
+                    "There are no words ready for today. Add some new ones.",
                 ),
             )
             return
@@ -1438,10 +1377,10 @@ class StudyMasterApp:
             return
         if not adaptive_unlocked_allowed(self.guard):
             self.guard.show_info(
-                config.ui("Sentence Practice khóa", "Sentence Practice locked"),
+                config.ui("Chưa luyện câu được", "Sentence practice unavailable"),
                 config.ui(
-                    "Luyện câu chỉ mở với LG_ADAPTIVE_STUDY=1 và LG_DATA_DIR cô lập.",
-                    "Sentence practice only opens with LG_ADAPTIVE_STUDY=1 and an isolated LG_DATA_DIR.",
+                    "Phần luyện câu chưa dùng được trên bản này.",
+                    "Sentence practice is not available in this version.",
                 ),
             )
             return
@@ -1505,10 +1444,10 @@ class StudyMasterApp:
                 except Exception:
                     pass
             self.guard.show_info(
-                config.ui("Chưa có bài câu", "No sentence pack"),
+                config.ui("Chưa có bài luyện câu", "No sentence practice yet"),
                 config.ui(
-                    f"Chưa có gói luyện câu cho ngôn ngữ này.\n{error}",
-                    f"No sentence pack for this language yet.\n{error}",
+                    "Ngôn ngữ này chưa có bài luyện câu.",
+                    "There is no sentence practice for this language yet.",
                 ),
             )
             if after_vocab:
@@ -1517,7 +1456,7 @@ class StudyMasterApp:
 
         if skill_persist_status == "unavailable":
             self.guard.show_info(
-                config.ui("Lịch sử kỹ năng câu", "Sentence skill history"),
+                config.ui("Luyện câu", "Sentence practice"),
                 config.ui(
                     "Không mở được lưu lịch sử kỹ năng câu. Bạn vẫn luyện được, "
                     "nhưng lịch sử không được lưu trong phiên này.\n"
@@ -1762,17 +1701,19 @@ class StudyMasterApp:
         try:
             self.listening_check_label.configure(
                 text=config.ui(
-                    "Đang kiểm tra giọng đọc Windows…",
-                    "Checking Windows speech voices…",
+                    "Đang chuẩn bị giọng đọc…",
+                    "Getting the voice ready…",
                 )
             )
-        except tk.TclError:
+            self.listening_check_label.pack(anchor="w", before=self.lang_list)
+        except (tk.TclError, AttributeError):
             pass
 
     def _clear_listening_check_status(self):
         try:
             self.listening_check_label.configure(text="")
-        except tk.TclError:
+            self.listening_check_label.pack_forget()
+        except (tk.TclError, AttributeError):
             pass
 
     def _begin_listening_provider_resolve(self, code: str):
@@ -1853,9 +1794,9 @@ class StudyMasterApp:
             self.guard.show_info(
                 config.ui("Nghe", "Listening"),
                 config.ui(
-                    "Phần nghe chưa dùng được vì chưa có nguồn phát âm thanh. "
+                    "Máy này chưa có giọng đọc nên chưa nghe được. "
                     "Bạn vẫn có thể kết thúc phiên học.",
-                    "Listening is unavailable because no audio provider is configured. "
+                    "This PC has no voice installed, so listening is not available. "
                     "You can still finish the study session.",
                 ),
             )
@@ -1873,7 +1814,7 @@ class StudyMasterApp:
                 missing(code)
                 if callable(missing)
                 else config.ui(
-                    f"Chưa cài giọng đọc Windows cho {config.language_name(code)}.",
+                    f"Máy này chưa có giọng đọc {config.language_name(code)}.",
                     f"No Windows text-to-speech voice is installed for "
                     f"{config.language_name(code)}.",
                 )
@@ -1939,7 +1880,7 @@ class StudyMasterApp:
                 config.ui(f"Không mở được {label}", f"Could not open {label}"),
                 config.ui(
                     f"Có lỗi khi mở {label}.\n\n{detail}\n\n"
-                    "Phần tùy chọn sẽ được bỏ qua nếu cần để bạn vẫn kết thúc được.",
+                    "Bạn có thể bỏ qua phần này và học tiếp.",
                     f"Failed to open {label}.\n\n{detail}\n\n"
                     "Optional activities can be skipped so you can still finish.",
                 ),
@@ -2218,7 +2159,7 @@ class StudyMasterApp:
                 elif st == "skipped":
                     parts.append(config.ui("Đọc: bỏ qua", "Reading: skipped"))
                 elif st == STATUS_UNAVAILABLE:
-                    parts.append(config.ui("Đọc: không dùng được", "Reading: unavailable"))
+                    parts.append(config.ui("Đọc: chưa mở được", "Reading: unavailable"))
             if session.has_activity(KIND_LISTENING):
                 st = session.status(KIND_LISTENING)
                 if st == "completed":
@@ -2227,18 +2168,18 @@ class StudyMasterApp:
                     parts.append(config.ui("Nghe: bỏ qua", "Listening: skipped"))
                 elif st == STATUS_UNAVAILABLE:
                     parts.append(
-                        config.ui("Nghe: không dùng được", "Listening: unavailable")
+                        config.ui("Nghe: chưa mở được", "Listening: unavailable")
                     )
             if parts:
                 lines.append(f"{config.language_name(code)} — " + ", ".join(parts))
         detail = "\n".join(lines) if lines else names
         self.guard.show_info(
-            config.ui("Xong lần này", "Done for this launch"),
+            config.ui("Xong rồi!", "All done!"),
             config.ui(
                 f"Đã học hôm nay:\n{detail}\n\n"
-                "Lần mở máy sau, các ngôn ngữ đang được tick sẽ cần làm lại.",
+                "Hẹn gặp bạn ở lần học sau.",
                 f"Today's study:\n{detail}\n\n"
-                "The next time you open the app, the selected languages start again.",
+                "See you next time.",
             ),
         )
         self.quit_all()
@@ -2267,8 +2208,8 @@ class StudyMasterApp:
             messagebox.showwarning(
                 config.ui("Chưa hoàn thành", "Not finished"),
                 config.ui(
-                    "Mỗi lần mở máy cần xong các phần đang được tick.\n\n",
-                    "Each launch needs every ticked part for the selected languages.\n\n",
+                    "Bạn còn các phần này:\n\n",
+                    "You still have:\n\n",
                 )
                 + "\n".join(lines)
                 + config.ui(

@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable, Optional
 
+import brand
 import config
 import ui_common
 import ui_foundation
@@ -73,7 +74,7 @@ class ListeningApp:
             window.configure(bg=ui_foundation.COLOR_BG if self._use_ctk else ui_common.COLOR_BG)
         except tk.TclError:
             pass
-        window.title(f"{config.APP_NAME} — {config.ui('Nghe', 'Listening')}")
+        window.title(f"{brand.NAME} — {config.ui('Nghe', 'Listening')}")
         if not locked:
             window.geometry("600x540")
             try:
@@ -285,9 +286,10 @@ class ListeningApp:
             if not reason:
                 if self.session.unavailable_reason == "no_voice":
                     reason = config.ui(
-                        f"Chưa cài giọng đọc Windows cho {config.language_name(self.language_code)}.",
-                        f"No Windows text-to-speech voice is installed for "
+                        "Máy này chưa có giọng đọc "
                         f"{config.language_name(self.language_code)}.",
+                        f"This PC has no {config.language_name(self.language_code)} voice "
+                        "yet.",
                     )
                 elif self.session.unavailable_reason == "no_content":
                     reason = config.ui(
@@ -296,8 +298,8 @@ class ListeningApp:
                     )
                 else:
                     reason = config.ui(
-                        "Phần nghe chưa dùng được — chưa có nguồn phát âm thanh.",
-                        "Listening is unavailable — no audio provider is configured yet.",
+                        "Máy này chưa có giọng đọc nên chưa nghe được.",
+                        "This PC has no voice installed, so listening is not available.",
                     )
         if extra and not reason:
             reason = extra
@@ -388,8 +390,8 @@ class ListeningApp:
             ui_foundation.ctk_label(
                 card,
                 config.ui(
-                    "Nghe đoạn nói, rồi trả lời câu hỏi. Nội dung chỉ hiện sau khi trả lời.",
-                    "Listen, then answer the question. The transcript appears after you answer.",
+                    "Nghe rồi trả lời câu hỏi. Lời thoại sẽ hiện sau khi bạn trả lời.",
+                    "Listen, then answer the question. The text appears after you answer.",
                 ),
                 size=12,
                 muted=True,
@@ -506,8 +508,8 @@ class ListeningApp:
         ttk.Label(
             self.body,
             text=config.ui(
-                "Nghe đoạn nói, rồi trả lời câu hỏi. Nội dung chỉ hiện sau khi trả lời.",
-                "Listen, then answer the question. The transcript appears after you answer.",
+                "Nghe rồi trả lời câu hỏi. Lời thoại sẽ hiện sau khi bạn trả lời.",
+                "Listen, then answer the question. The text appears after you answer.",
             ),
             style="Muted.TLabel",
             wraplength=480,
@@ -789,7 +791,7 @@ class ListeningApp:
             ctk = ui_foundation.init_ctk()
             ui_foundation.ctk_label(
                 self.transcript_frame,
-                config.ui("Nội dung", "Transcript"),
+                config.ui("Lời thoại", "Text"),
                 size=11,
                 muted=True,
             ).pack(anchor="w")
@@ -822,7 +824,7 @@ class ListeningApp:
         else:
             ttk.Label(
                 self.transcript_frame,
-                text=config.ui("Nội dung", "Transcript"),
+                text=config.ui("Lời thoại", "Text"),
                 style="Muted.TLabel",
             ).pack(anchor="w")
             self.transcript_text = prepare_clickable_text(

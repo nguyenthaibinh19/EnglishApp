@@ -6,6 +6,9 @@ import tkinter as tk
 
 import pytest
 
+import account_session
+import config
+
 
 @pytest.fixture
 def tk_root():
@@ -79,23 +82,26 @@ def test_visible_settings_panel_follows_poller_without_a_second_hook(tk_root, mo
         state["sync"] = ("Pending", "waiting")
         home.account_panel.refresh()
         assert hooks["n"] == 1
-        assert "Pending" in visible.sync_label.cget("text")
-        assert "Guest" in visible.status_label.cget("text")
+        assert account_session.friendly_sync("Pending").short in visible.sync_label.cget("text")
+        assert (
+            config.ui("Bạn chưa đăng nhập", "You are not signed in")
+            == visible.status_label.cget("text")
+        )
 
         state["signed_in"] = True
         state["sync"] = ("Synced", "caught up")
         home.account_panel.refresh()
         assert hooks["n"] == 2
         assert "Ada" in visible.status_label.cget("text")
-        assert "Synced" in visible.sync_label.cget("text")
+        assert account_session.friendly_sync("Synced").sentence in visible.sync_label.cget("text")
         assert home._sync_status_poller is poller
 
         vocab = home._open_vocab_conflicts()
         prefs = home._open_prefs_conflicts()
         assert vocab.winfo_exists()
         assert prefs.winfo_exists()
-        assert "Sync conflicts" in vocab.title() or "Xung đột đồng bộ" in vocab.title()
-        assert "Preference conflict" in prefs.title() or "Xung đột tùy chọn" in prefs.title()
+        assert "Which version" in vocab.title() or "giữ bản nào" in vocab.title()
+        assert "Which settings" in prefs.title() or "giữ cài đặt nào" in prefs.title()
         home._on_account_session_changed()
         assert not vocab.winfo_exists()
         assert not prefs.winfo_exists()

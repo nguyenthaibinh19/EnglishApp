@@ -186,8 +186,11 @@ def _offer(window, tag: str, url: str, expected_size: int = 0, kind: str = "exe"
             messagebox.askyesno(
                 config.APP_NAME,
                 config.ui(
-                    f"Đã có bản {tag}.\n\nBấm Có để tải và thay bản đang chạy. App sẽ mở lại sau khi cài xong.",
-                    f"Version {tag} is available.\n\nChoose Yes to download it and replace this copy. The app restarts when the install finishes.",
+                    f"Đã có phiên bản mới {tag}.\n\n"
+                    "Bấm Có để cập nhật. App sẽ tự mở lại khi xong.",
+                    f"A new version, {tag}, is available.\n"
+                    "\n"
+                    "Choose Yes to update. The app reopens when it is done.",
                 ),
                 parent=window,
             )
@@ -211,16 +214,16 @@ def _assert_exe(path: str) -> None:
     if not os.path.isfile(path) or os.path.getsize(path) < _MIN_EXE_BYTES:
         raise OSError(
             config.ui(
-                "File .exe trong bản cập nhật bị thiếu hoặc quá nhỏ.",
-                "The .exe inside the update is missing or too small.",
+                "Bản cập nhật tải về bị lỗi. Hãy thử lại sau.",
+                "The update did not download correctly. Please try again later.",
             )
         )
     with open(path, "rb") as handle:
         if handle.read(2) != b"MZ":
             raise OSError(
                 config.ui(
-                    "File tải về không phải file .exe hợp lệ.",
-                    "The downloaded file is not a valid .exe.",
+                    "Bản cập nhật tải về bị lỗi. Hãy thử lại sau.",
+                    "The update did not download correctly. Please try again later.",
                 )
             )
 
@@ -233,8 +236,8 @@ def _extract_exe_from_zip(zip_path: str, dest_exe: str) -> str:
         if not names:
             raise OSError(
                 config.ui(
-                    "File zip không chứa langstudyguard.exe.",
-                    "The zip file does not contain langstudyguard.exe.",
+                    "Bản cập nhật tải về bị lỗi. Hãy thử lại sau.",
+                    "The update did not download correctly. Please try again later.",
                 )
             )
         preferred = next(
@@ -299,8 +302,9 @@ def _download_release(url: str, expected_size: int = 0, kind: str = "exe") -> st
             pass
         raise OSError(
             config.ui(
-                f"File tải về quá nhỏ ({written} byte). Có thể mạng bị cắt hoặc GitHub trả trang lỗi.",
-                f"Downloaded file is too small ({written} bytes). The network may have dropped or GitHub returned an error page.",
+                "Tải bản cập nhật chưa xong. Hãy kiểm tra mạng rồi thử lại.",
+                "The update did not finish downloading. Check your internet and try "
+                "again.",
             )
         )
     if declared and abs(written - declared) > 1024:
@@ -310,8 +314,9 @@ def _download_release(url: str, expected_size: int = 0, kind: str = "exe") -> st
             pass
         raise OSError(
             config.ui(
-                f"File tải về không đủ ({written}/{declared} byte). Hãy thử lại.",
-                f"Download incomplete ({written}/{declared} bytes). Please try again.",
+                "Tải bản cập nhật chưa xong. Hãy kiểm tra mạng rồi thử lại.",
+                "The update did not finish downloading. Check your internet and try "
+                "again.",
             )
         )
 
@@ -401,8 +406,8 @@ def _swap_and_restart(downloaded: str):
     if not os.path.isfile(downloaded) or os.path.getsize(downloaded) < _MIN_EXE_BYTES:
         raise OSError(
             config.ui(
-                "File cập nhật bị thiếu hoặc quá nhỏ.",
-                "The update file is missing or too small.",
+                "Bản cập nhật tải về bị lỗi. Hãy thử lại sau.",
+                "The update did not download correctly. Please try again later.",
             )
         )
     script = os.path.join(tempfile.gettempdir(), "langstudyguard-update.ps1")

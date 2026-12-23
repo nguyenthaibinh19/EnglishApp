@@ -57,7 +57,7 @@ class VocabQuizApp:
             self.store = store or bundle.vocab
 
         default_title = (
-            config.ui("Kho từ", "Word list")
+            config.ui("Danh sách từ", "Word list")
             if manage_only
             else config.ui("Từ vựng", "Vocabulary")
         )
@@ -102,7 +102,7 @@ class VocabQuizApp:
         )
         if not self.guard.enabled:
             try:
-                window.geometry("560x520")
+                window.geometry("740x560" if manage_only else "560x520")
                 window.minsize(480, 480)
                 window.configure(bg=ui_foundation.COLOR_BG)
             except tk.TclError:
@@ -112,12 +112,12 @@ class VocabQuizApp:
             self.guard.show_error(
                 config.ui("Chưa có từ vựng", "No vocabulary yet"),
                 config.ui(
-                    "Danh sách từ của ngôn ngữ này đang trống.\n\n"
-                    "Hãy thêm từ bằng nút Kho từ trên menu, "
-                    f"ví dụ: {config.current_language()['sample']}.",
-                    "This language's word list is empty.\n\n"
-                    "Add words with the Word list button on the menu, "
-                    f"for example: {config.current_language()['sample']}.",
+                    "Bạn chưa có từ nào cho ngôn ngữ này.\n"
+                    "\n"
+                    f"Hãy thêm từ trước, ví dụ: {config.current_language()['sample']}.",
+                    "You have no words for this language yet.\n"
+                    "\n"
+                    f"Add some first, for example: {config.current_language()['sample']}.",
                 ),
             )
             self.window.destroy()
@@ -225,7 +225,10 @@ class VocabQuizApp:
         self._revealed_word = ""
         entry = self.engine.pick_next()
         if entry is None:
-            self.shell.exercise.set_prompt("", config.ui("Kho từ vựng đang trống.", "The word list is empty."))
+            self.shell.exercise.set_prompt("", config.ui(
+                "Danh sách từ đang trống.",
+                "The word list is empty.",
+            ))
             return
         self._phase = "answer"
         self.shell.exercise.set_prompt(self._question_kicker, self._learner_meaning(entry))
@@ -532,7 +535,7 @@ class VocabQuizApp:
         buttons.pack(fill=tk.X)
         self.grade_button = ui_foundation.ctk_primary_button(
             buttons,
-            config.ui("Chấm câu (Ctrl+Enter)", "Grade sentence (Ctrl+Enter)"),
+            config.ui("Chấm câu", "Check sentence"),
             self._grade_sentence,
             height=38,
             font_size=13,
@@ -564,7 +567,7 @@ class VocabQuizApp:
 
         self.grade_button.configure(state="disabled")
         self.practice_status.configure(
-            text=config.ui("Đang gửi cho AI chấm…", "Sending to the AI…"),
+            text=config.ui("AI đang chấm câu của bạn…", "The AI is checking your sentence…"),
             text_color=ui_foundation.COLOR_MUTED,
         )
 
@@ -661,7 +664,7 @@ class VocabQuizApp:
         header.pack(fill=tk.X, pady=(0, 8))
         ui_foundation.ctk_label(
             header,
-            config.ui("Quản lý từ vựng", "Manage vocabulary"),
+            config.ui("Danh sách từ", "Word list"),
             size=20,
             weight="bold",
         ).pack(side=tk.LEFT)
@@ -704,7 +707,7 @@ class VocabQuizApp:
             exportselection=False,
             bg=ui_foundation.COLOR_CARD,
             fg=ui_foundation.COLOR_TEXT,
-            selectbackground=ui_foundation.COLOR_SOFT_GREEN,
+            selectbackground=ui_foundation.COLOR_SOFT,
             selectforeground=ui_foundation.COLOR_TEXT,
             relief="flat",
             borderwidth=0,
@@ -720,7 +723,8 @@ class VocabQuizApp:
 
         # ----- Biểu mẫu bên phải -----
         right_card = ui_foundation.ctk_card(body, corner_radius=14)
-        right_card.pack(side=tk.RIGHT, fill=tk.Y, padx=(16, 0))
+        # Packed before the list, so a narrow window shortens the list, not the form.
+        right_card.pack(side=tk.RIGHT, fill=tk.Y, padx=(16, 0), before=left)
         right = ctk.CTkFrame(right_card, fg_color="transparent", corner_radius=0)
         right.pack(fill=tk.BOTH, expand=True, padx=16, pady=14)
 
@@ -750,11 +754,11 @@ class VocabQuizApp:
         button_row = ctk.CTkFrame(right, fg_color="transparent", corner_radius=0)
         button_row.grid(row=len(fields) * 2, column=0, sticky="ew", pady=(16, 10))
         ui_foundation.ctk_primary_button(
-            button_row, config.ui("Thêm mới", "Add"), self._add_word,
+            button_row, config.ui("Thêm từ", "Add word"), self._add_word,
             height=34, font_size=12, width=88,
         ).pack(side=tk.LEFT)
         ui_foundation.ctk_secondary_button(
-            button_row, config.ui("Cập nhật", "Update"), self._update_word,
+            button_row, config.ui("Lưu thay đổi", "Save changes"), self._update_word,
             height=34, font_size=12, width=88,
         ).pack(side=tk.LEFT, padx=6)
         delete_btn = ui_foundation.ctk_danger_button(
@@ -769,12 +773,8 @@ class VocabQuizApp:
         ui_foundation.ctk_label(
             right,
             config.ui(
-                "Enter để thêm từ mới, hoặc cập nhật từ đang chọn.\n"
-                "Xóa từ phải bấm nút Xóa.\n"
-                "Mẹo: viết danh từ kèm mạo từ nếu ngôn ngữ đó có.",
-                "Press Enter to add a new word, or to update the selected one.\n"
-                "Deleting requires the Delete button.\n"
-                "Tip: include the article when the language uses one.",
+                "Mẹo: viết danh từ kèm mạo từ, nếu ngôn ngữ đó có.",
+                "Tip: write nouns with their article, if the language has one.",
             ),
             size=12,
             muted=True,
@@ -823,8 +823,8 @@ class VocabQuizApp:
 
         self.manager_count_label.configure(
             text=config.ui(
-                f"Hiển thị {len(self._filtered_indices)}/{self.store.count()} từ",
-                f"Showing {len(self._filtered_indices)}/{self.store.count()}",
+                f"{len(self._filtered_indices)}/{self.store.count()} từ",
+                f"{len(self._filtered_indices)} of {self.store.count()} words",
             )
         )
 
@@ -892,7 +892,7 @@ class VocabQuizApp:
         word, vi, extra = self._form_values()
         if not word or not vi:
             self.guard.show_error(
-                config.ui("Thiếu dữ liệu", "Missing fields"),
+                config.ui("Còn thiếu", "Something is missing"),
                 config.ui("Cần nhập cả từ và nghĩa.", "Enter both the word and its meaning."),
             )
             return
@@ -917,7 +917,7 @@ class VocabQuizApp:
         word, vi, extra = self._form_values()
         if not self.store.update(index, word, vi, **extra):
             self.guard.show_error(
-                config.ui("Thiếu dữ liệu", "Missing fields"),
+                config.ui("Còn thiếu", "Something is missing"),
                 config.ui("Cần nhập cả từ và nghĩa.", "Enter both the word and its meaning."),
             )
             return
@@ -1011,11 +1011,12 @@ class VocabQuizApp:
         self.guard.show_info(
             config.ui("Chưa xong", "Not finished"),
             config.ui(
-                f"Cần trả lời đúng {self.engine.target} câu mới đóng được cửa sổ này.\n"
-                f"Hiện tại: {self.engine.correct_count}/{self.engine.target}.\n\n"
+                f"Hãy trả lời đúng {self.engine.target} câu rồi mới đóng được cửa sổ này.\n"
+                f"Bạn đã đúng {self.engine.correct_count}/{self.engine.target} câu.\n"
+                "\n"
                 "Nếu app bị lỗi, hãy dùng nút “Thoát khẩn cấp”.",
-                f"Answer {self.engine.target} correctly before this window can close.\n"
-                f"Now: {self.engine.correct_count}/{self.engine.target}.\n\n"
+                f"Get {self.engine.target} answers right before you close this window.\n"
+                f"So far: {self.engine.correct_count} of {self.engine.target}.\n\n"
                 "If the app is stuck, use Emergency exit.",
             ),
         )

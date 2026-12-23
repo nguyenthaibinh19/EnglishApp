@@ -97,18 +97,15 @@ def test_today_nav_uses_real_plan(tk_root, monkeypatch):
         home._add_words = lambda: calls.append("add")
         home._open_progress = lambda: calls.append("you")
         home._open_mistake_book = lambda: calls.append("mistakes")
-        home.words_button.configure(command=home._open_vocabulary)
         home.words_nav_button.configure(command=home._open_vocabulary)
         home.add_word_button.configure(command=home._add_words)
-        home.progress_button.configure(command=home._open_progress)
         home.you_button.configure(command=home._open_progress)
         home.mistake_button.configure(command=home._open_mistake_book)
-        home.words_button.invoke()
+        home.words_nav_button.invoke()
         home.add_word_button.invoke()
-        home.progress_button.invoke()
         home.you_button.invoke()
         home.mistake_button.invoke()
-        assert calls == ["words", "add", "you", "you", "mistakes"]
+        assert calls == ["words", "add", "you", "mistakes"]
     finally:
         home._stop_sync_status_polling()
 
@@ -122,6 +119,12 @@ def test_environment_badge_hides_production_and_marks_the_others():
     assert ui_foundation.environment_badge(staging) == "STAGING"
     assert ui_foundation.environment_badge(production) == ""
     assert ui_foundation.environment_badge(rc) == "RC TEST"
+    broken = type(
+        "I",
+        (),
+        {"runtime_environment": "production", "rc_smoke": False, "identity_error": "bad"},
+    )()
+    assert ui_foundation.environment_badge(broken) == "ENVIRONMENT ERROR"
 
 
 def test_ctk_option_menu_cleanup_removes_only_destroyed_dropdown_callbacks(tk_root):

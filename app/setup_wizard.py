@@ -1,4 +1,4 @@
-"""Lần đầu mở bản cài đặt: đăng nhập tài khoản do dev tạo.
+"""Đăng nhập tài khoản LangStudyGuard trong app.
 
 API key không nhập ở đây. Key chỉ nằm trên server tài khoản.
 """
@@ -31,8 +31,8 @@ def _env_banner(parent) -> None:
         text = "PRODUCTION BACKEND · RC TEST DATA"
         color = ui_common.COLOR_WARN
     elif identity.runtime_environment == "production":
-        text = "PRODUCTION"
-        color = ui_common.COLOR_OK
+        # The normal build is not labelled. Every other one is.
+        return
     elif identity.runtime_environment == "staging":
         text = "STAGING"
         color = ui_common.COLOR_WARN
@@ -49,12 +49,6 @@ def _env_banner(parent) -> None:
         return
     if identity.identity_error:
         fg_color, text_color = ui_foundation.COLOR_ERROR_BG, ui_foundation.COLOR_ERROR_TEXT
-    elif identity.runtime_environment == "production" and not (
-        getattr(identity, "local_candidate", False)
-        or getattr(identity, "isolated_rc", False)
-        or getattr(identity, "rc_smoke", False)
-    ):
-        fg_color, text_color = ui_foundation.COLOR_SOFT_GREEN, ui_foundation.COLOR_TEXT
     else:
         fg_color, text_color = ui_foundation.COLOR_WARM, ui_foundation.COLOR_TEXT
     ui_foundation.ctk_badge(
@@ -63,7 +57,7 @@ def _env_banner(parent) -> None:
 
 
 def _window_title() -> str:
-    return config.environment_identity().display_title("Language Guard")
+    return ui_foundation.window_title(config.environment_identity())
 
 
 def _form(parent, on_success, *, commit_session: bool = True, result_holder: dict = None):
@@ -81,34 +75,38 @@ def _form(parent, on_success, *, commit_session: bool = True, result_holder: dic
     card = ctk.CTkFrame(card_outer, fg_color="transparent", corner_radius=0)
     card.pack(fill=tk.BOTH, expand=True, padx=22, pady=20)
 
+    ui_foundation.ctk_brand_mark(card, bg=ui_foundation.COLOR_CARD).pack(anchor="w")
     ui_foundation.ctk_label(
-        card, config.ui("Đăng nhập", "Sign in"), size=22, weight="bold"
-    ).pack(anchor="w")
+        card, config.ui("Chào mừng quay lại.", "Welcome back."), size=24, weight="bold"
+    ).pack(anchor="w", pady=(16, 0))
     _env_banner(card)
     ui_foundation.ctk_label(
         card,
         config.ui(
-            "Dùng tài khoản do người phát triển tạo. App tự dùng AI, bạn không cần API key.",
-            "Use the account the developer created. The app uses the AI for you. You do not need an API key.",
+            "Đăng nhập để lưu từ vựng vào tài khoản và dùng AI chấm câu, viết bài đọc.",
+            "Sign in to save your words to your account and use AI feedback and readings.",
         ),
-        size=12,
+        size=13,
         muted=True,
         wraplength=390,
         justify="left",
-    ).pack(anchor="w", pady=(2, 16))
+    ).pack(anchor="w", pady=(2, 18))
 
     ui_foundation.ctk_label(
-        card, config.ui("Tên tài khoản", "Username"), size=12, weight="bold"
+        card,
+        config.ui("Email hoặc tên đăng nhập", "Email or username"),
+        size=12,
+        weight="bold",
     ).pack(anchor="w")
     user_var = tk.StringVar()
-    user_entry = ui_foundation.ctk_entry(card, textvariable=user_var, width=380, height=38)
+    user_entry = ui_foundation.ctk_entry(card, textvariable=user_var, width=380, height=42)
     user_entry.pack(fill=tk.X, pady=(4, 12))
 
     ui_foundation.ctk_label(
         card, config.ui("Mật khẩu", "Password"), size=12, weight="bold"
     ).pack(anchor="w")
     password_var = tk.StringVar()
-    pass_entry = ui_foundation.ctk_entry(card, textvariable=password_var, width=380, height=38)
+    pass_entry = ui_foundation.ctk_entry(card, textvariable=password_var, width=380, height=42)
     pass_entry.configure(show="*")
     pass_entry.pack(fill=tk.X, pady=(4, 8))
 
@@ -118,9 +116,20 @@ def _form(parent, on_success, *, commit_session: bool = True, result_holder: dic
     error_label.pack(anchor="w", pady=(4, 8))
 
     button = ui_foundation.ctk_primary_button(
-        card, config.ui("Đăng nhập", "Sign in"), lambda: None, height=40, width=160
+        card, config.ui("Đăng nhập", "Sign in"), lambda: None, height=44
     )
-    button.pack(anchor="w", pady=(4, 0))
+    button.pack(fill=tk.X, pady=(4, 0))
+    if not ui_foundation.environment_badge(config.environment_identity()):
+        ui_foundation.ctk_label(
+            card,
+            config.ui(
+                "Chưa có tài khoản? Xem cách tham gia tại langstudyguard.com",
+                "No account yet? See how to join at langstudyguard.com",
+            ),
+            size=12,
+            muted=True,
+            wraplength=390,
+        ).pack(pady=(14, 0))
 
     def submit(_event=None):
         username = user_var.get().strip()
@@ -128,8 +137,8 @@ def _form(parent, on_success, *, commit_session: bool = True, result_holder: dic
         if not username or not password:
             error_label.configure(
                 text=config.ui(
-                    "Hãy nhập tên tài khoản và mật khẩu.",
-                    "Enter a username and password.",
+                    "Hãy nhập email hoặc tên đăng nhập và mật khẩu.",
+                    "Enter your email or username, and your password.",
                 )
             )
             return
@@ -193,7 +202,7 @@ def run(root: tk.Tk) -> bool:
         root.quit()
 
     _form(root, success)
-    _place(root, 480, 440)
+    _place(root, 480, 500)
     root.deiconify()
     root.protocol("WM_DELETE_WINDOW", root.quit)
     root.mainloop()
@@ -220,7 +229,7 @@ def ask(parent, *, commit_session: bool = True) -> bool:
         dialog.destroy()
 
     _form(dialog, success, commit_session=commit_session)
-    _place(dialog, 480, 440)
+    _place(dialog, 480, 500)
     dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
     dialog.grab_set()
     parent.wait_window(dialog)
@@ -251,7 +260,7 @@ def authenticate(parent):
         dialog.destroy()
 
     _form(dialog, success, commit_session=False, result_holder=holder)
-    _place(dialog, 480, 440)
+    _place(dialog, 480, 500)
     dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
     dialog.grab_set()
     parent.wait_window(dialog)

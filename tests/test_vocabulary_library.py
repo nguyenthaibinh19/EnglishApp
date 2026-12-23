@@ -314,7 +314,7 @@ def test_presentation_helpers(monkeypatch):
         is_due = True
         due_at = None
 
-    assert "Due" in due_status_label(_D())
+    assert "Time to review" in due_status_label(_D())
 
     class _New:
         is_new = True
@@ -328,18 +328,21 @@ def test_presentation_helpers(monkeypatch):
         is_due = False
         due_at = "2026-10-14T00:00:00+00:00"
 
-    assert "Next review: 2026-10-14" in due_status_label(_Future())
+    label = due_status_label(_Future())
+    assert label.startswith("Next review: ")
+    assert "Oct" in label
+    assert "2026-10-14" not in label
 
-    assert "Needs attention" in attention_status_label(True, 3)
-    assert "No attention" in attention_status_label(False, 0)
-    assert "No mastery" in mastery_rate_label(None, 0)
-    assert "Mastered" in mastery_rate_label(0.5, 2)
+    assert "Tricky" in attention_status_label(True, 3)
+    assert "No mistakes" in attention_status_label(False, 0)
+    assert "Practice it" in mastery_rate_label(None, 0)
+    assert "50%" in mastery_rate_label(0.5, 2)
 
     mastered = _attempt("w", ts="t", correct=True, verdict="exact")
     hinted = _attempt("w", ts="t", correct=False, verdict="exact", hint_used=True)
     near = _attempt("w", ts="t", correct=False, verdict="near")
     wrong = _attempt("w", ts="t", correct=False, verdict="wrong")
-    assert attempt_status_label(mastered) == "Mastered"
+    assert attempt_status_label(mastered) == "Remembered"
     assert "hint" in attempt_status_label(hinted).lower()
     assert "Almost" in attempt_status_label(near)
     assert attempt_status_label(wrong) == "Wrong"
@@ -364,7 +367,7 @@ def test_presentation_helpers(monkeypatch):
     )[0]
     subtitle = format_list_subtitle(item)
     # Phase 19.6: one quiet label; attention wins over new.
-    assert subtitle == "Needs attention"
+    assert subtitle == "Tricky"
     assert learning_state_label(item) == subtitle
 
 

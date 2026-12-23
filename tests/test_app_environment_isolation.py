@@ -396,7 +396,7 @@ def test_f3_login_window_title_exposes_environment(tmp_path, monkeypatch):
     for channel, expected in (
         ("staging", "STAGING"),
         ("development", "DEVELOPMENT"),
-        ("production", "PRODUCTION"),
+        ("production", ""),
     ):
         identity = app_environment.resolve_identity(
             manifest=_manifest(channel, tmp_path / channel),
@@ -404,6 +404,10 @@ def test_f3_login_window_title_exposes_environment(tmp_path, monkeypatch):
         )
         monkeypatch.setattr(config, "environment_identity", lambda idn=identity: idn)
         title = setup_wizard._window_title()
-        assert expected in title
+        if expected:
+            assert expected in title
+        else:
+            # Learners see the product name only. A test build never does.
+            assert title == "LangStudyGuard"
         assert "token" not in title.lower()
         assert "password" not in title.lower()

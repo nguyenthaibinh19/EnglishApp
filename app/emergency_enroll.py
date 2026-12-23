@@ -7,11 +7,13 @@ or the window title.
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox
 
+import brand
 import config
 import emergency_credential
 import install
+import ui_foundation
 
 
 def offer(parent: tk.Misc) -> bool:
@@ -36,8 +38,8 @@ def recover(parent: tk.Misc, *, lock_active: bool) -> None:
         _error(
             parent,
             config.ui(
-                "Chỉ khôi phục mã thoát khẩn cấp khi khóa màn hình đang tắt.",
-                "Emergency-code recovery is available only while screen lock is off.",
+                "Màn hình đang khóa nên chưa xem được mã. Hãy thử lại sau khi học xong.",
+                "The screen is locked, so the code cannot be shown. Try again after you finish.",
             ),
         )
         return
@@ -53,7 +55,7 @@ def recover(parent: tk.Misc, *, lock_active: bool) -> None:
 
 def _recover_enrolled(parent: tk.Misc) -> None:
     choice = messagebox.askyesnocancel(
-        config.APP_NAME,
+        brand.NAME,
         config.ui(
             "Có: xem lại mã hiện tại.\nKhông: tạo mã mới.\nHủy: giữ nguyên.",
             "Yes: show the current code.\nNo: create a new code.\nCancel: keep it unchanged.",
@@ -69,7 +71,7 @@ def _recover_enrolled(parent: tk.Misc) -> None:
             _error(parent, str(error))
             return
         messagebox.showinfo(
-            config.APP_NAME,
+            brand.NAME,
             config.ui("Mã thoát khẩn cấp hiện tại:\n\n", "Current emergency code:\n\n") + secret,
             parent=parent,
         )
@@ -79,11 +81,11 @@ def _recover_enrolled(parent: tk.Misc) -> None:
 
 def _offer_unreadable(parent: tk.Misc) -> bool:
     replace = messagebox.askyesno(
-        config.APP_NAME,
+        brand.NAME,
         config.ui(
-            "Mã thoát khẩn cấp đang lưu không đọc được. Khóa màn hình sẽ tắt.\n\n"
+            "App không đọc được mã thoát khẩn cấp đã lưu nên sẽ không khóa màn hình.\n\n"
             "Tạo mã mới trên máy này?",
-            "The saved emergency code cannot be read. Screen lock stays off.\n\n"
+            "The app cannot read your saved emergency code, so it will not lock the screen.\n\n"
             "Create a new code on this computer?",
         ),
         parent=parent,
@@ -141,8 +143,8 @@ def _acknowledge_shown(parent: tk.Misc, secret: str) -> bool:
         parent,
         secret,
         intro=config.ui(
-            "Hãy lưu mã thoát khẩn cấp này. Khóa màn hình chỉ bật sau khi bạn nhập lại mã.",
-            "Save this emergency code. Screen lock turns on only after you type it back.",
+            "Hãy ghi lại mã này. App chỉ khóa màn hình sau khi bạn nhập lại mã.",
+            "Write this code down. The app only locks the screen after you type it back.",
         ),
     )
     if not accepted:
@@ -228,37 +230,39 @@ def _choose_source(parent: tk.Misc) -> str:
     dialog.resizable(False, False)
     dialog.transient(parent)
     result = {"value": ""}
-    frame = ttk.Frame(dialog, padding=16)
-    frame.pack(fill=tk.BOTH, expand=True)
-    ttk.Label(
+    frame = ui_foundation.ctk_dialog_body(dialog)
+    ui_foundation.ctk_label(
+        frame, config.ui("Mã thoát khẩn cấp", "Emergency code"), size=18, weight="bold"
+    ).pack(anchor="w")
+    ui_foundation.ctk_label(
         frame,
-        text=config.ui(
-            "Chọn cách đặt mã thoát khẩn cấp. Hủy sẽ giữ nguyên trạng thái hiện tại.",
-            "Choose how to set the emergency code. Cancel leaves the current state unchanged.",
+        config.ui(
+            "Bạn dùng mã này để thoát ngay khi màn hình đang khóa để học. "
+            "Bạn muốn tự đặt mã hay để app tạo giúp?",
+            "This code lets you out right away while the screen is locked for study. "
+            "Set your own, or let the app make one?",
         ),
-        wraplength=420,
-        justify="left",
-    ).pack(anchor="w", pady=(0, 12))
+        size=13,
+        muted=True,
+        wraplength=380,
+    ).pack(anchor="w", pady=(4, 16))
 
     def pick(value: str):
         result["value"] = value
         dialog.destroy()
 
-    ttk.Button(
-        frame,
-        text=config.ui("Tự đặt mã", "Set my own emergency code"),
-        command=lambda: pick("own"),
+    ui_foundation.ctk_primary_button(
+        frame, config.ui("Tự đặt mã", "Set my own code"), lambda: pick("own"), height=42
     ).pack(fill=tk.X)
-    ttk.Button(
+    ui_foundation.ctk_secondary_button(
         frame,
-        text=config.ui("Tạo mã ngẫu nhiên an toàn", "Generate a secure random emergency code"),
-        command=lambda: pick("random"),
+        config.ui("Tạo mã giúp tôi", "Make a code for me"),
+        lambda: pick("random"),
+        height=42,
     ).pack(fill=tk.X, pady=(8, 0))
-    ttk.Button(
-        frame,
-        text=config.ui("Hủy", "Cancel"),
-        command=lambda: pick(""),
-    ).pack(anchor="e", pady=(12, 0))
+    ui_foundation.ctk_text_button(
+        frame, config.ui("Để sau", "Not now"), lambda: pick("")
+    ).pack(pady=(10, 0))
     dialog.protocol("WM_DELETE_WINDOW", lambda: pick(""))
     dialog.grab_set()
     parent.wait_window(dialog)
@@ -272,25 +276,39 @@ def _collect_own_code(parent: tk.Misc) -> str:
     dialog.resizable(False, False)
     dialog.transient(parent)
     result = {"value": ""}
-    frame = ttk.Frame(dialog, padding=16)
-    frame.pack(fill=tk.BOTH, expand=True)
-    ttk.Label(
-        frame,
-        text=config.ui(
-            "Nhập mã rồi nhập lại để xác nhận. Mã trống hoặc quá dễ sẽ bị từ chối.",
-            "Type the code, then type it again to confirm. Empty or very easy codes are rejected.",
-        ),
-        wraplength=420,
-        justify="left",
+    frame = ui_foundation.ctk_dialog_body(dialog)
+    ui_foundation.ctk_label(
+        frame, config.ui("Tự đặt mã", "Set my own code"), size=18, weight="bold"
     ).pack(anchor="w")
+    ui_foundation.ctk_label(
+        frame,
+        config.ui(
+            "Chọn mã bạn dễ nhớ nhưng người khác khó đoán.",
+            "Pick a code that is easy for you and hard for others to guess.",
+        ),
+        size=13,
+        muted=True,
+        wraplength=380,
+    ).pack(anchor="w", pady=(4, 0))
     first = tk.StringVar()
     second = tk.StringVar()
-    ttk.Label(frame, text=config.ui("Mã mới", "New code")).pack(anchor="w", pady=(12, 0))
-    ttk.Entry(frame, textvariable=first, show="*", width=42).pack(anchor="w", fill=tk.X)
-    ttk.Label(frame, text=config.ui("Nhập lại mã", "Confirm the code")).pack(anchor="w", pady=(8, 0))
-    entry = ttk.Entry(frame, textvariable=second, show="*", width=42)
-    entry.pack(anchor="w", fill=tk.X)
-    problem = ttk.Label(frame, text="", wraplength=420)
+
+    def code_entry(label: str, variable: tk.StringVar):
+        ui_foundation.ctk_label(frame, label, size=12, weight="bold").pack(
+            anchor="w", pady=(12, 4)
+        )
+        widget = ui_foundation.ctk_entry(
+            frame, textvariable=variable, width=380, height=40
+        )
+        widget.configure(show="*")
+        widget.pack(fill=tk.X)
+        return widget
+
+    entry = code_entry(config.ui("Mã mới", "New code"), first)
+    code_entry(config.ui("Nhập lại mã", "Type it again"), second)
+    problem = ui_foundation.ctk_label(
+        frame, "", size=12, color=ui_foundation.COLOR_ERROR_TEXT, wraplength=380
+    )
     problem.pack(anchor="w", pady=(8, 0))
 
     def accept():
@@ -313,10 +331,13 @@ def _collect_own_code(parent: tk.Misc) -> str:
         result["value"] = ""
         dialog.destroy()
 
-    buttons = ttk.Frame(frame)
-    buttons.pack(anchor="e", pady=(12, 0))
-    ttk.Button(buttons, text=config.ui("Xác nhận", "Confirm"), command=accept).pack(side=tk.LEFT)
-    ttk.Button(buttons, text=config.ui("Hủy", "Cancel"), command=cancel).pack(side=tk.LEFT, padx=(8, 0))
+    ui_foundation.ctk_dialog_buttons(
+        frame,
+        config.ui("Lưu mã", "Save code"),
+        accept,
+        config.ui("Hủy", "Cancel"),
+        cancel,
+    )
     dialog.protocol("WM_DELETE_WINDOW", cancel)
     entry.focus_set()
     dialog.grab_set()
@@ -331,20 +352,27 @@ def _confirm_dialog(parent: tk.Misc, secret: str, *, intro: str) -> str:
     dialog.resizable(False, False)
     dialog.transient(parent)
     result = {"value": ""}
-    frame = ttk.Frame(dialog, padding=16)
-    frame.pack(fill=tk.BOTH, expand=True)
-    ttk.Label(frame, text=intro, wraplength=420, justify="left").pack(anchor="w")
-    shown = ttk.Entry(frame, width=42)
-    shown.insert(0, secret)
-    shown.configure(state="readonly")
-    shown.pack(anchor="w", pady=(12, 8), fill=tk.X)
-    ttk.Label(
-        frame,
-        text=config.ui("Nhập lại mã để xác nhận.", "Type the code again to confirm."),
+    frame = ui_foundation.ctk_dialog_body(dialog)
+    ui_foundation.ctk_label(
+        frame, config.ui("Mã thoát khẩn cấp", "Emergency code"), size=18, weight="bold"
     ).pack(anchor="w")
+    ui_foundation.ctk_label(frame, intro, size=13, muted=True, wraplength=380).pack(
+        anchor="w", pady=(4, 12)
+    )
+    shown = ui_foundation.ctk_entry(frame, width=380, height=44)
+    shown.insert(0, secret)
+    shown.configure(state="readonly", justify="center")
+    shown.pack(fill=tk.X)
+    ui_foundation.ctk_label(
+        frame,
+        config.ui("Nhập lại mã để xác nhận", "Type the code again to confirm"),
+        size=12,
+        weight="bold",
+    ).pack(anchor="w", pady=(14, 4))
     typed = tk.StringVar()
-    entry = ttk.Entry(frame, textvariable=typed, show="*", width=42)
-    entry.pack(anchor="w", pady=(4, 12), fill=tk.X)
+    entry = ui_foundation.ctk_entry(frame, textvariable=typed, width=380, height=40)
+    entry.configure(show="*")
+    entry.pack(fill=tk.X)
 
     def accept():
         result["value"] = typed.get()
@@ -354,10 +382,13 @@ def _confirm_dialog(parent: tk.Misc, secret: str, *, intro: str) -> str:
         result["value"] = ""
         dialog.destroy()
 
-    buttons = ttk.Frame(frame)
-    buttons.pack(anchor="e")
-    ttk.Button(buttons, text=config.ui("Xác nhận", "Confirm"), command=accept).pack(side=tk.LEFT)
-    ttk.Button(buttons, text=config.ui("Hủy", "Cancel"), command=cancel).pack(side=tk.LEFT, padx=(8, 0))
+    ui_foundation.ctk_dialog_buttons(
+        frame,
+        config.ui("Lưu mã", "Save code"),
+        accept,
+        config.ui("Hủy", "Cancel"),
+        cancel,
+    )
     dialog.protocol("WM_DELETE_WINDOW", cancel)
     entry.focus_set()
     dialog.grab_set()
@@ -374,6 +405,6 @@ def _register_startup(parent: tk.Misc) -> None:
 
 def _error(parent: tk.Misc, text: str) -> None:
     try:
-        messagebox.showerror(config.APP_NAME, text, parent=parent)
+        messagebox.showerror(brand.NAME, text, parent=parent)
     except tk.TclError:
         pass

@@ -111,10 +111,7 @@ class SentencePracticeApp:
         self._active_submission_id = ""
         self._active_instance_id = ""
         self.window.title(
-            config.ui(
-                "LanguageGuard — Luyện câu",
-                "LanguageGuard — Sentence practice",
-            )
+            config.ui("LangStudyGuard — Luyện câu", "LangStudyGuard — Sentence practice")
         )
         self.guard = ui_common.ScreenGuard(
             window,
@@ -171,9 +168,9 @@ class SentencePracticeApp:
             height=28,
             corner_radius=8,
             fg_color="transparent",
-            hover_color=ui_foundation.COLOR_SOFT_GREEN,
-            text_color="#5C7268",
-            font=ctk.CTkFont(family="Segoe UI", size=13),
+            hover_color=ui_foundation.COLOR_SOFT,
+            text_color=ui_foundation.COLOR_MUTED,
+            font=ui_foundation.ctk_font(13),
         )
         bind_activation(self.why_button)
         self.slow_hear_button = ctk.CTkButton(
@@ -183,34 +180,32 @@ class SentencePracticeApp:
             height=28,
             corner_radius=8,
             fg_color="transparent",
-            hover_color=ui_foundation.COLOR_SOFT_GREEN,
-            text_color="#5C7268",
-            font=ctk.CTkFont(family="Segoe UI", size=13),
+            hover_color=ui_foundation.COLOR_SOFT,
+            text_color=ui_foundation.COLOR_MUTED,
+            font=ui_foundation.ctk_font(13),
         )
         bind_activation(self.slow_hear_button)
         self.easier_button = ctk.CTkButton(
             self.shell.host,
-            text=config.ui(
-                "Thử bài dễ hơn (cùng mục tiêu)",
-                "Try an easier related exercise",
-            ),
+            text=config.ui("Thử bài dễ hơn", "Try an easier one"),
             command=self._offer_easier,
             height=32,
             corner_radius=10,
-            fg_color=ui_foundation.COLOR_SOFT_GREEN,
-            hover_color="#D7E8DC",
+            fg_color=ui_foundation.COLOR_SOFT,
+            hover_color=ui_foundation.COLOR_SOFT_HOVER,
             text_color=ui_foundation.COLOR_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            font=ui_foundation.ctk_font(13, "bold"),
         )
         bind_activation(self.easier_button)
         self.sim_note = ctk.CTkLabel(
             self.shell.host,
             text=config.ui(
-                "Chấm AI ở đây là giả lập phát triển — không gọi AI thật.",
-                "Grading here uses a simulated development provider — not a live AI call.",
+                "Bản thử nghiệm: câu trả lời được chấm bằng dữ liệu mẫu, không phải AI "
+                "thật.",
+                "Test version: answers are checked with sample data, not a real AI.",
             ),
-            font=ctk.CTkFont(family="Segoe UI", size=11),
-            text_color="#5C7268",
+            font=ui_foundation.ctk_font(11),
+            text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_BG,
             wraplength=460,
         )
@@ -356,8 +351,8 @@ class SentencePracticeApp:
                 result.status = "feedback"
                 result.tone = "near"
                 result.feedback = config.ui(
-                    "Câu này chưa nằm trong đáp án đã duyệt. Chưa chấm sai chắc chắn.",
-                    "This answer is not in the reviewed set. It is not marked definitively wrong.",
+                    "Câu của bạn khác câu mẫu, nhưng chưa chắc đã sai.",
+                    "Your sentence differs from the example, but it may still be right.",
                 )
                 self._show_feedback_result(result)
                 return
@@ -436,8 +431,8 @@ class SentencePracticeApp:
         if getattr(result, "skill_persist_error", ""):
             # Honest storage failure — never silent.
             note = config.ui(
-                "Không lưu được lịch sử kỹ năng câu. Bạn vẫn có thể tiếp tục.",
-                "Sentence skill history could not be saved. You can continue.",
+                "Chưa lưu được kết quả luyện câu. Bạn vẫn học tiếp được.",
+                "Your sentence results could not be saved. You can continue.",
             )
             feedback = f"{feedback}\n{note}" if feedback else note
             self.shell.show_feedback(
@@ -508,23 +503,23 @@ class SentencePracticeApp:
             child.destroy()
         view = self._companion
         box = ctk.CTkFrame(
-            self.grammar_host, fg_color=ui_foundation.COLOR_SOFT_GREEN, corner_radius=12
+            self.grammar_host, fg_color=ui_foundation.COLOR_SOFT, corner_radius=12
         )
         box.pack(fill=tk.X, padx=8, pady=(4, 8))
         ctk.CTkLabel(
             box,
             text=view.title,
-            font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
+            font=ui_foundation.ctk_font(15, "bold"),
             text_color=ui_foundation.COLOR_TEXT,
-            fg_color=ui_foundation.COLOR_SOFT_GREEN,
+            fg_color=ui_foundation.COLOR_SOFT,
             anchor="w",
         ).pack(fill=tk.X, padx=12, pady=(10, 4))
         ctk.CTkLabel(
             box,
             text=view.beginner,
-            font=ctk.CTkFont(family="Segoe UI", size=13),
+            font=ui_foundation.ctk_font(13),
             text_color=ui_foundation.COLOR_TEXT,
-            fg_color=ui_foundation.COLOR_SOFT_GREEN,
+            fg_color=ui_foundation.COLOR_SOFT,
             wraplength=460,
             justify="left",
             anchor="w",
@@ -532,26 +527,26 @@ class SentencePracticeApp:
         ctk.CTkLabel(
             box,
             text=view.full,
-            font=ctk.CTkFont(family="Segoe UI", size=12),
-            text_color="#5C7268",
-            fg_color=ui_foundation.COLOR_SOFT_GREEN,
+            font=ui_foundation.ctk_font(12),
+            text_color=ui_foundation.COLOR_MUTED,
+            fg_color=ui_foundation.COLOR_SOFT,
             wraplength=460,
             justify="left",
             anchor="w",
         ).pack(fill=tk.X, padx=12, pady=(0, 8))
         if view.original_segment or view.corrected_segment:
-            seg = ctk.CTkFrame(box, fg_color=ui_foundation.COLOR_SOFT_GREEN, corner_radius=0)
+            seg = ctk.CTkFrame(box, fg_color=ui_foundation.COLOR_SOFT, corner_radius=0)
             seg.pack(fill=tk.X, padx=12, pady=(0, 8))
             if view.original_segment:
                 ctk.CTkLabel(
                     seg,
                     text=config.ui(
-                        f"Đoạn gốc: {view.original_segment}",
-                        f"Original: {view.original_segment}",
+                        f"Bạn viết: {view.original_segment}",
+                        f"You wrote: {view.original_segment}",
                     ),
-                    font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
-                    text_color="#8B3A3A",
-                    fg_color="#F3E4E4",
+                    font=ui_foundation.ctk_font(13, "bold"),
+                    text_color=ui_foundation.COLOR_ERROR_TEXT,
+                    fg_color=ui_foundation.COLOR_ERROR_BG,
                     corner_radius=8,
                     padx=8,
                     pady=4,
@@ -560,25 +555,25 @@ class SentencePracticeApp:
                 ctk.CTkLabel(
                     seg,
                     text=config.ui(
-                        f"Sửa: {view.corrected_segment}",
-                        f"Correction: {view.corrected_segment}",
+                        f"Nên là: {view.corrected_segment}",
+                        f"Should be: {view.corrected_segment}",
                     ),
-                    font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
-                    text_color="#1F4E79",
-                    fg_color="#DCE8F5",
+                    font=ui_foundation.ctk_font(13, "bold"),
+                    text_color=ui_foundation.COLOR_OK,
+                    fg_color=ui_foundation.COLOR_OK_SOFT,
                     corner_radius=8,
                     padx=8,
                     pady=4,
                 ).pack(side=tk.LEFT, padx=(0, 6))
         if view.components:
-            row = ctk.CTkFrame(box, fg_color=ui_foundation.COLOR_SOFT_GREEN, corner_radius=0)
+            row = ctk.CTkFrame(box, fg_color=ui_foundation.COLOR_SOFT, corner_radius=0)
             row.pack(fill=tk.X, padx=12, pady=(0, 8))
             for part in view.components:
                 chip = ctk.CTkLabel(
                     row,
                     text=part.text,
-                    font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
-                    text_color="#FFFFFF",
+                    font=ui_foundation.ctk_font(13, "bold"),
+                    text_color=ui_foundation.COLOR_CARD,
                     fg_color=component_color(part.role),
                     corner_radius=8,
                     padx=8,
@@ -589,17 +584,17 @@ class SentencePracticeApp:
             label = config.ui(f"Câu đúng: {view.corrected}", f"Corrected: {view.corrected}")
             if view.model_suggestion:
                 label = config.ui(
-                    f"Gợi ý mô hình (chưa duyệt): {view.corrected}",
-                    f"Model suggestion (not reviewed): {view.corrected}",
+                    f"AI gợi ý: {view.corrected}",
+                    f"AI suggestion: {view.corrected}",
                 )
             ctk.CTkLabel(
                 box,
                 text=label,
-                font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+                font=ui_foundation.ctk_font(13, "bold"),
                 text_color=(
-                    "#6B4E16" if view.model_suggestion else ui_foundation.COLOR_PRIMARY
+                    ui_foundation.COLOR_WARM_TEXT if view.model_suggestion else ui_foundation.COLOR_PRIMARY
                 ),
-                fg_color=ui_foundation.COLOR_SOFT_GREEN,
+                fg_color=ui_foundation.COLOR_SOFT,
                 wraplength=460,
                 justify="left",
                 anchor="w",
@@ -607,19 +602,19 @@ class SentencePracticeApp:
         if view.examples:
             ctk.CTkLabel(
                 box,
-                text=config.ui("Ví dụ đã duyệt:", "Reviewed examples:"),
-                font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-                text_color="#2C654E",
-                fg_color=ui_foundation.COLOR_SOFT_GREEN,
+                text=config.ui("Ví dụ:", "Examples:"),
+                font=ui_foundation.ctk_font(12, "bold"),
+                text_color=ui_foundation.COLOR_OK,
+                fg_color=ui_foundation.COLOR_SOFT,
                 anchor="w",
             ).pack(fill=tk.X, padx=12, pady=(4, 2))
             for example in view.examples:
                 ctk.CTkLabel(
                     box,
                     text=f"• {example}",
-                    font=ctk.CTkFont(family="Segoe UI", size=12),
-                    text_color="#5C7268",
-                    fg_color=ui_foundation.COLOR_SOFT_GREEN,
+                    font=ui_foundation.ctk_font(12),
+                    text_color=ui_foundation.COLOR_MUTED,
+                    fg_color=ui_foundation.COLOR_SOFT,
                     anchor="w",
                 ).pack(fill=tk.X, padx=12, pady=(0, 2))
         self.grammar_host.pack(fill=tk.X, before=self.shell.continue_button)
@@ -718,11 +713,8 @@ class SentencePracticeApp:
             self.shell.set_stage("")
             self._update_progress()
             self.shell.show_complete(
-                config.ui("Chưa xong bốn mức.", "The four levels are not finished yet."),
-                config.ui(
-                    "Phiên câu chưa hoàn thành.",
-                    "This sentence round is not complete.",
-                ),
+                config.ui("Bạn chưa làm hết bài.", "Not finished yet."),
+                config.ui("Lúc khác bạn có thể làm tiếp.", "You can come back to it later."),
                 config.ui("Để lúc khác", "Leave for now"),
                 celebrate=False,
             )
@@ -734,14 +726,12 @@ class SentencePracticeApp:
         self.shell.set_stage("")
         self.shell.set_progress(done, total, f"{done}/{total}")
         self.shell.show_complete(
-            config.ui("Xong phần luyện câu.", "Sentence practice is done."),
+            config.ui("Xong phần luyện câu!", "Sentence practice done!"),
             config.ui(
-                "Phần này không ghi tiến độ từ vựng hay SRS.\n"
-                "Bạn có thể quay lại Study.",
-                "This round does not write vocabulary progress or SRS.\n"
-                "You can return to Study.",
+                "Bạn đã làm hết các câu hôm nay.",
+                "You finished all of today's sentences.",
             ),
-            config.ui("Về Study", "Back to Study"),
+            config.ui("Quay lại", "Go back"),
             celebrate=True,
         )
 
@@ -751,10 +741,10 @@ class SentencePracticeApp:
         self.shell.set_stage("")
         self.shell.set_progress(0, 4, "0/4")
         self.shell.show_complete(
-            config.ui("Chưa có bài câu.", "No sentence content is available."),
+            config.ui("Chưa có bài luyện câu.", "There is no sentence practice yet."),
             config.ui(
-                "Phiên này chưa hoàn thành.",
-                "This is not a completed session.",
+                "Ngôn ngữ này sẽ có bài luyện câu sau.",
+                "Sentences for this language will come later.",
             ),
             config.ui("Để lúc khác", "Leave for now"),
             celebrate=False,
@@ -767,12 +757,9 @@ class SentencePracticeApp:
         self.shell.set_stage("")
         self._update_progress()
         self.shell.show_complete(
-            config.ui("Đã thoát luyện câu.", "Sentence practice was left."),
-            config.ui(
-                "Chưa hoàn thành. Tiến độ từ vựng không đổi.",
-                "Not completed. Vocabulary progress is unchanged.",
-            ),
-            config.ui("Về Study", "Back to Study"),
+            config.ui("Đã dừng luyện câu.", "Sentence practice stopped."),
+            config.ui("Từ vựng bạn đã học vẫn được giữ.", "The words you studied are kept."),
+            config.ui("Quay lại", "Go back"),
             celebrate=False,
         )
         self.shell.continue_button.configure(command=self._leave)
@@ -884,15 +871,15 @@ class WordBankExercise(_BaseSentenceBody):
         ctk.CTkLabel(
             self.frame,
             text=exercise.prompt,
-            font=ctk.CTkFont(family="Segoe UI", size=16),
-            text_color="#5C7268",
+            font=ui_foundation.ctk_font(16),
+            text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_CARD,
             wraplength=460,
         ).pack(pady=(8, 6))
         self.built = ctk.CTkLabel(
             self.frame,
             text="",
-            font=ctk.CTkFont(family="Segoe UI", size=22, weight="bold"),
+            font=ui_foundation.ctk_font(22, "bold"),
             text_color=ui_foundation.COLOR_TEXT,
             fg_color=ui_foundation.COLOR_CARD,
             wraplength=460,
@@ -908,10 +895,10 @@ class WordBankExercise(_BaseSentenceBody):
                 width=64,
                 height=36,
                 corner_radius=10,
-                fg_color=ui_foundation.COLOR_SOFT_GREEN,
-                hover_color="#D7E8DC",
+                fg_color=ui_foundation.COLOR_SOFT,
+                hover_color=ui_foundation.COLOR_SOFT_HOVER,
                 text_color=ui_foundation.COLOR_TEXT,
-                font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
+                font=ui_foundation.ctk_font(14, "bold"),
                 command=lambda t=token: self._pick(t),
             )
             button.pack(side=tk.LEFT, padx=4, pady=4)
@@ -923,8 +910,8 @@ class WordBankExercise(_BaseSentenceBody):
             height=32,
             corner_radius=10,
             fg_color="transparent",
-            hover_color=ui_foundation.COLOR_SOFT_GREEN,
-            text_color="#5C7268",
+            hover_color=ui_foundation.COLOR_SOFT,
+            text_color=ui_foundation.COLOR_MUTED,
             command=self._undo,
         )
         undo.pack(pady=(8, 4))
@@ -937,8 +924,8 @@ class WordBankExercise(_BaseSentenceBody):
         self.support = ctk.CTkLabel(
             self.frame,
             text=translation,
-            font=ctk.CTkFont(family="Segoe UI", size=13),
-            text_color="#5C7268",
+            font=ui_foundation.ctk_font(13),
+            text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_CARD,
         )
         self.support.pack(pady=(4, 0))
@@ -997,15 +984,15 @@ class FillBlankExercise(_BaseSentenceBody):
         ctk.CTkLabel(
             self.frame,
             text=exercise.prompt,
-            font=ctk.CTkFont(family="Segoe UI", size=16),
-            text_color="#5C7268",
+            font=ui_foundation.ctk_font(16),
+            text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_CARD,
             wraplength=460,
         ).pack(pady=(8, 6))
         ctk.CTkLabel(
             self.frame,
             text=exercise.blank_sentence,
-            font=ctk.CTkFont(family="Segoe UI", size=24, weight="bold"),
+            font=ui_foundation.ctk_font(24, "bold"),
             text_color=ui_foundation.COLOR_TEXT,
             fg_color=ui_foundation.COLOR_CARD,
         ).pack(pady=(0, 10))
@@ -1014,8 +1001,8 @@ class FillBlankExercise(_BaseSentenceBody):
             height=48,
             corner_radius=12,
             justify="center",
-            font=ctk.CTkFont(family="Segoe UI", size=20),
-            fg_color="#FFFFFF",
+            font=ui_foundation.ctk_font(20),
+            fg_color=ui_foundation.COLOR_CARD,
             border_color=ui_foundation.COLOR_BORDER,
             text_color=ui_foundation.COLOR_TEXT,
         )
@@ -1028,8 +1015,8 @@ class FillBlankExercise(_BaseSentenceBody):
         self.support = ctk.CTkLabel(
             self.frame,
             text=translation,
-            font=ctk.CTkFont(family="Segoe UI", size=13),
-            text_color="#5C7268",
+            font=ui_foundation.ctk_font(13),
+            text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_CARD,
         )
         self.support.pack()
@@ -1064,17 +1051,17 @@ class GuidedWritingExercise(_BaseSentenceBody):
         ctk.CTkLabel(
             self.frame,
             text=exercise.prompt,
-            font=ctk.CTkFont(family="Segoe UI", size=16),
-            text_color="#5C7268",
+            font=ui_foundation.ctk_font(16),
+            text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_CARD,
             wraplength=460,
         ).pack(pady=(8, 4))
         ctk.CTkLabel(
             self.frame,
             text=exercise.grammar_template,
-            font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
+            font=ui_foundation.ctk_font(15, "bold"),
             text_color=ui_foundation.COLOR_PRIMARY,
-            fg_color=ui_foundation.COLOR_SOFT_GREEN,
+            fg_color=ui_foundation.COLOR_SOFT,
             corner_radius=8,
             padx=10,
             pady=6,
@@ -1084,8 +1071,8 @@ class GuidedWritingExercise(_BaseSentenceBody):
             height=48,
             corner_radius=12,
             justify="center",
-            font=ctk.CTkFont(family="Segoe UI", size=18),
-            fg_color="#FFFFFF",
+            font=ui_foundation.ctk_font(18),
+            fg_color=ui_foundation.COLOR_CARD,
             border_color=ui_foundation.COLOR_BORDER,
             text_color=ui_foundation.COLOR_TEXT,
         )
@@ -1098,8 +1085,8 @@ class GuidedWritingExercise(_BaseSentenceBody):
         self.support = ctk.CTkLabel(
             self.frame,
             text=translation,
-            font=ctk.CTkFont(family="Segoe UI", size=13),
-            text_color="#5C7268",
+            font=ui_foundation.ctk_font(13),
+            text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_CARD,
         )
         self.support.pack()
@@ -1129,7 +1116,7 @@ class IndependentWritingExercise(_BaseSentenceBody):
         ctk.CTkLabel(
             self.frame,
             text=exercise.prompt,
-            font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
+            font=ui_foundation.ctk_font(18, "bold"),
             text_color=ui_foundation.COLOR_TEXT,
             fg_color=ui_foundation.COLOR_CARD,
             wraplength=460,
@@ -1139,8 +1126,8 @@ class IndependentWritingExercise(_BaseSentenceBody):
             height=48,
             corner_radius=12,
             justify="center",
-            font=ctk.CTkFont(family="Segoe UI", size=18),
-            fg_color="#FFFFFF",
+            font=ui_foundation.ctk_font(18),
+            fg_color=ui_foundation.COLOR_CARD,
             border_color=ui_foundation.COLOR_BORDER,
             text_color=ui_foundation.COLOR_TEXT,
         )
@@ -1151,8 +1138,8 @@ class IndependentWritingExercise(_BaseSentenceBody):
                 "Viết câu hoàn chỉnh bằng tiếng đang học.",
                 "Write a full sentence in the study language.",
             ),
-            font=ctk.CTkFont(family="Segoe UI", size=13),
-            text_color="#5C7268",
+            font=ui_foundation.ctk_font(13),
+            text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_CARD,
         )
         self.support.pack()

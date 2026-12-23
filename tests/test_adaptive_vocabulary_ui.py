@@ -260,7 +260,7 @@ def test_empty_plan_does_not_show_successful_completion(tmp_path, tk_root):
         )
         window.update()
         assert app._phase == "empty"
-        assert config.ui("Chưa có từ", "no planned words") in app.shell.feedback.cget("text")
+        assert config.ui("Chưa có từ", "no words to study") in app.shell.feedback.cget("text")
         app.shell.continue_button.invoke()
         tk_root.update()
     finally:
@@ -315,7 +315,7 @@ def test_keyboard_walk_completes_once_with_authoritative_write(tmp_path, tk_root
         app.session.submit = original
         assert app.session.counters.recognition_successes == before + 1
         chosen = app.shell.exercise.buttons[card.correct_index]
-        assert chosen.cget("fg_color") == ui_foundation.COLOR_SOFT_GREEN
+        assert chosen.cget("fg_color") == ui_foundation.COLOR_OK_SOFT
         # Multiple choice completes the word without writing LearningAttempt or Progress.
         assert attempts.load_attempts() == []
         assert progress.data["words"] == {}
@@ -328,8 +328,8 @@ def test_keyboard_walk_completes_once_with_authoritative_write(tmp_path, tk_root
         assert app._phase == "complete"
         assert config.ui("Từ vựng 1/1", "Vocabulary 1/1") in app.shell.counter.cget("text")
         assert app.shell.progress.get() == 1
-        assert config.ui("Xong phần từ vựng", "vocabulary round is done") in app.shell.feedback.cget("text")
-        assert config.ui("vẫn còn", "still waiting") in app.shell.feedback.cget("text")
+        assert config.ui("Xong phần từ vựng", "Vocabulary done") in app.shell.feedback.cget("text")
+        assert config.ui("Tiếp theo", "Next") in app.shell.feedback.cget("text")
         app.shell.continue_button.invoke()
         app._close_complete()
     finally:
@@ -850,7 +850,7 @@ def test_free_review_window_refuses_bridge_and_writes_zero_srs(tmp_path, tk_root
         app._continue()
         window.update()
         assert app._phase == "complete"
-        assert config.ui("không thay đổi lịch ôn SRS", "SRS schedule unchanged") in app.shell.feedback.cget("text")
+        assert config.ui("Lịch ôn của bạn vẫn giữ nguyên", "review schedule stays the same") in app.shell.feedback.cget("text")
     finally:
         _close_window(window)
 

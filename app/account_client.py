@@ -69,8 +69,8 @@ def _post(path: str, payload: dict, token: str = "", timeout: float = None) -> d
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as error:
         raise AccountError(
             config.ui(
-                "Không kết nối được máy chủ tài khoản.",
-                "Couldn't reach the account server.",
+                "Không kết nối được. Hãy kiểm tra mạng rồi thử lại.",
+                "Could not connect. Check your internet and try again.",
             )
         ) from error
     if not isinstance(body, dict):

@@ -111,23 +111,35 @@ def build_home_view_model(
         )
     else:
         plan_headline = config.ui(
-            f"{planned} từ trong phiên hôm nay",
+            f"{planned} từ trong phiên học hôm nay",
             f"{planned} words in today's session",
         )
-        support_parts = [
-            config.ui(
-                f"{int(plan.due_review_count or 0)} từ sẵn sàng để ôn",
-                f"{int(plan.due_review_count or 0)} ready to review",
-            ),
-            config.ui(
-                f"{int(plan.new_word_count or 0)} từ mới",
-                f"{int(plan.new_word_count or 0)} new",
-            ),
-        ]
+        due = int(plan.due_review_count or 0)
+        new = int(plan.new_word_count or 0)
+        support_parts = []
+        if due:
+            support_parts.append(
+                config.ui(f"{due} từ đến lúc ôn lại", f"{due} due for review")
+            )
+        if new:
+            support_parts.append(
+                config.ui(f"{new} từ chưa học trong kho", f"{new} not studied yet")
+            )
+        if not support_parts:
+            support_parts.append(
+                config.ui(
+                    "Bạn đã ôn hết từ đến hạn, phiên này để luyện thêm",
+                    "Nothing is due, so this session is extra practice",
+                )
+            )
+        extras = []
         if plan.reading_enabled:
-            support_parts.append(config.ui("Có phần đọc", "Reading included"))
+            extras.append(config.ui("đọc", "reading"))
         if listening_enabled:
-            support_parts.append(config.ui("Có phần nghe", "Listening included"))
+            extras.append(config.ui("nghe", "listening"))
+        if extras:
+            joined = config.ui(" và ", " and ").join(extras)
+            support_parts.append(config.ui(f"kèm bài {joined}", f"plus {joined}"))
         plan_support = " · ".join(support_parts)
 
     return HomeViewModel(
@@ -140,7 +152,7 @@ def build_home_view_model(
         vocab_plan_label=vocab_plan_label,
         reading_label=reading_label,
         listening_label=listening_label,
-        primary_action_label=config.ui("Bắt đầu học hôm nay", "Start learning"),
+        primary_action_label=config.ui("Bắt đầu học", "Start learning"),
         plan_headline=plan_headline,
         plan_support=plan_support,
         empty_vocab=empty,

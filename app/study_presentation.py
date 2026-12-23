@@ -41,8 +41,8 @@ class IndependentTyping:
         self.kicker = ctk.CTkLabel(
             self.frame,
             text="",
-            font=ctk.CTkFont(family="Segoe UI", size=15),
-            text_color="#5C7268",
+            font=ui_foundation.ctk_font(15),
+            text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_CARD,
             wraplength=460,
             justify="center",
@@ -51,7 +51,7 @@ class IndependentTyping:
         self.question = ctk.CTkLabel(
             self.frame,
             text="",
-            font=ctk.CTkFont(family="Segoe UI", size=28, weight="bold"),
+            font=ui_foundation.ctk_font(28, "bold"),
             text_color=ui_foundation.COLOR_TEXT,
             fg_color=ui_foundation.COLOR_CARD,
             wraplength=460,
@@ -63,8 +63,8 @@ class IndependentTyping:
             height=48,
             corner_radius=12,
             justify="center",
-            font=ctk.CTkFont(family="Segoe UI", size=20),
-            fg_color="#FFFFFF",
+            font=ui_foundation.ctk_font(20),
+            fg_color=ui_foundation.COLOR_CARD,
             border_color=ui_foundation.COLOR_BORDER,
             text_color=ui_foundation.COLOR_TEXT,
         )
@@ -72,8 +72,8 @@ class IndependentTyping:
         self.support = ctk.CTkLabel(
             self.frame,
             text="",
-            font=ctk.CTkFont(family="Segoe UI", size=14),
-            text_color="#5C7268",
+            font=ui_foundation.ctk_font(14),
+            text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_CARD,
             wraplength=460,
             justify="center",
@@ -129,7 +129,7 @@ class StudyCardShell:
         self.stage = ctk.CTkLabel(
             header,
             text="",
-            font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
+            font=ui_foundation.ctk_font(15, "bold"),
             text_color=ui_foundation.COLOR_PRIMARY,
             fg_color=ui_foundation.COLOR_BG,
         )
@@ -137,7 +137,7 @@ class StudyCardShell:
         self.counter = ctk.CTkLabel(
             header,
             text="",
-            font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
+            font=ui_foundation.ctk_font(15, "bold"),
             text_color=ui_foundation.COLOR_TEXT,
             fg_color=ui_foundation.COLOR_BG,
         )
@@ -150,9 +150,9 @@ class StudyCardShell:
             height=32,
             corner_radius=10,
             fg_color="transparent",
-            hover_color=ui_foundation.COLOR_SOFT_GREEN,
-            text_color="#5C7268",
-            font=ctk.CTkFont(family="Segoe UI", size=13),
+            hover_color=ui_foundation.COLOR_SOFT,
+            text_color=ui_foundation.COLOR_MUTED,
+            font=ui_foundation.ctk_font(13),
         )
         self.emergency_button = ctk.CTkButton(
             header,
@@ -162,9 +162,9 @@ class StudyCardShell:
             height=32,
             corner_radius=10,
             fg_color=ui_foundation.COLOR_WARM,
-            hover_color="#E8C98A",
+            hover_color=ui_foundation.COLOR_WARM_HOVER,
             text_color=ui_foundation.COLOR_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=13),
+            font=ui_foundation.ctk_font(13),
         )
         if locked:
             self.emergency_button.pack(side=tk.RIGHT)
@@ -199,7 +199,7 @@ class StudyCardShell:
         self.feedback = ctk.CTkLabel(
             self.card,
             text="",
-            font=ctk.CTkFont(family="Segoe UI", size=16),
+            font=ui_foundation.ctk_font(16),
             text_color=ui_foundation.COLOR_TEXT,
             fg_color=ui_foundation.COLOR_CARD,
             wraplength=460,
@@ -209,9 +209,9 @@ class StudyCardShell:
         self.expected = ctk.CTkLabel(
             self.card,
             text="",
-            font=ctk.CTkFont(family="Segoe UI", size=28, weight="bold"),
+            font=ui_foundation.ctk_font(28, "bold"),
             text_color=ui_foundation.COLOR_PRIMARY,
-            fg_color=ui_foundation.COLOR_SOFT_GREEN,
+            fg_color=ui_foundation.COLOR_SOFT,
             corner_radius=12,
             wraplength=460,
             justify="center",
@@ -222,9 +222,9 @@ class StudyCardShell:
             width=56,
             height=56,
             corner_radius=28,
-            fg_color=ui_foundation.COLOR_SOFT_GREEN,
-            text_color=ui_foundation.COLOR_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=28, weight="bold"),
+            fg_color=ui_foundation.COLOR_OK_SOFT,
+            text_color=ui_foundation.COLOR_OK,
+            font=ui_foundation.ctk_font(28, "bold"),
         )
         self.hint_button = ctk.CTkButton(
             actions,
@@ -233,9 +233,9 @@ class StudyCardShell:
             height=32,
             corner_radius=10,
             fg_color="transparent",
-            hover_color=ui_foundation.COLOR_SOFT_GREEN,
+            hover_color=ui_foundation.COLOR_SOFT,
             text_color=ui_foundation.COLOR_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=14),
+            font=ui_foundation.ctk_font(14),
         )
         self.hint_button.pack(pady=(0, 8))
         self.check_button = ctk.CTkButton(
@@ -247,7 +247,7 @@ class StudyCardShell:
             fg_color=ui_foundation.COLOR_PRIMARY,
             hover_color=ui_foundation.COLOR_PRIMARY_ACTIVE,
             text_color=ui_foundation.COLOR_ON_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
+            font=ui_foundation.ctk_font(16, "bold"),
         )
         self.check_button.pack(fill=tk.X)
         self.continue_button = ctk.CTkButton(
@@ -259,7 +259,7 @@ class StudyCardShell:
             fg_color=ui_foundation.COLOR_PRIMARY,
             hover_color=ui_foundation.COLOR_PRIMARY_ACTIVE,
             text_color=ui_foundation.COLOR_ON_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
+            font=ui_foundation.ctk_font(16, "bold"),
         )
         self.sentence_button = ctk.CTkButton(
             actions,
@@ -268,9 +268,9 @@ class StudyCardShell:
             height=32,
             corner_radius=10,
             fg_color="transparent",
-            hover_color=ui_foundation.COLOR_SOFT_GREEN,
-            text_color="#5C7268",
-            font=ctk.CTkFont(family="Segoe UI", size=14),
+            hover_color=ui_foundation.COLOR_SOFT,
+            text_color=ui_foundation.COLOR_MUTED,
+            font=ui_foundation.ctk_font(14),
         )
         self.hear_button = ctk.CTkButton(
             actions,
@@ -279,9 +279,9 @@ class StudyCardShell:
             height=32,
             corner_radius=10,
             fg_color="transparent",
-            hover_color=ui_foundation.COLOR_SOFT_GREEN,
-            text_color="#5C7268",
-            font=ctk.CTkFont(family="Segoe UI", size=14),
+            hover_color=ui_foundation.COLOR_SOFT,
+            text_color=ui_foundation.COLOR_MUTED,
+            font=ui_foundation.ctk_font(14),
         )
         bind_activation(self.hint_button)
         bind_activation(self.check_button)
@@ -346,7 +346,7 @@ class StudyCardShell:
         self.feedback.configure(
             text="",
             text_color=ui_foundation.COLOR_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=16),
+            font=ui_foundation.ctk_font(16),
         )
         if clear_support:
             self.exercise.show_support("")
@@ -354,25 +354,25 @@ class StudyCardShell:
 
     def show_expected(self, word: str, tone: str) -> None:
         if tone == "ok":
-            fill = ui_foundation.COLOR_SOFT_GREEN
-            ink = ui_foundation.COLOR_PRIMARY
+            fill = ui_foundation.COLOR_OK_SOFT
+            ink = ui_foundation.COLOR_OK
         else:
             fill = ui_foundation.COLOR_WARM
-            ink = "#6B4E16"
+            ink = ui_foundation.COLOR_WARM_TEXT
         self.expected.configure(text=word, fg_color=fill, text_color=ink)
         self.expected.pack(side=tk.BOTTOM, fill=tk.X, padx=18, pady=(8, 2), before=self.feedback)
 
     def show_feedback(self, text: str, tone: str, *, offer_sentence: bool = False, offer_hear: bool = False) -> None:
         colors = {
-            "ok": ui_foundation.COLOR_PRIMARY,
-            "near": "#6B4E16",
-            "bad": "#6B4E16",
-            "empty": "#6B4E16",
+            "ok": ui_foundation.COLOR_OK,
+            "near": ui_foundation.COLOR_WARM_TEXT,
+            "bad": ui_foundation.COLOR_WARM_TEXT,
+            "empty": ui_foundation.COLOR_WARM_TEXT,
         }
         self.feedback.configure(
             text=text,
             text_color=colors.get(tone, ui_foundation.COLOR_TEXT),
-            font=ctk.CTkFont(family="Segoe UI", size=16),
+            font=ui_foundation.ctk_font(16),
         )
         if tone == "empty":
             self.exercise.focus_answer()
@@ -412,7 +412,7 @@ class StudyCardShell:
         self.feedback.configure(
             text=f"{title}\n\n{detail}",
             text_color=ui_foundation.COLOR_TEXT,
-            font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
+            font=ui_foundation.ctk_font(18, "bold"),
         )
         self.continue_button.configure(text=button_text, state="normal", command=self._on_done)
         self.continue_button.pack(fill=tk.X, pady=(8, 0))
@@ -426,7 +426,7 @@ def _label(parent, text, size, weight=None):
     return ctk.CTkLabel(
         parent,
         text=text,
-        font=ctk.CTkFont(family="Segoe UI", size=size, weight=weight) if weight else ctk.CTkFont(family="Segoe UI", size=size),
+        font=ui_foundation.ctk_font(size, weight or "normal"),
         text_color=ui_foundation.COLOR_TEXT,
         fg_color=ui_foundation.COLOR_CARD,
         wraplength=420,
@@ -453,13 +453,13 @@ class IntroductionExercise:
         row.pack(pady=(4, 4))
         self.normal_button = ctk.CTkButton(
             row, text=config.ui("Nghe", "Listen"), width=120, height=34, corner_radius=10,
-            fg_color=ui_foundation.COLOR_SOFT_GREEN, hover_color="#D3E6DA",
+            fg_color=ui_foundation.COLOR_SOFT, hover_color=ui_foundation.COLOR_SOFT_HOVER,
             text_color=ui_foundation.COLOR_PRIMARY,
             command=lambda: on_hear(0),
         )
         self.slow_button = ctk.CTkButton(
             row, text=config.ui("Nghe chậm", "Listen slowly"), width=140, height=34, corner_radius=10,
-            fg_color=ui_foundation.COLOR_SOFT_GREEN, hover_color="#D3E6DA",
+            fg_color=ui_foundation.COLOR_SOFT, hover_color=ui_foundation.COLOR_SOFT_HOVER,
             text_color=ui_foundation.COLOR_PRIMARY,
             command=lambda: on_hear(-4),
         )
@@ -513,8 +513,8 @@ class MultipleChoiceExercise:
                 text=f"{index + 1}.  {label}",
                 height=42,
                 corner_radius=12,
-                fg_color="#FFFFFF",
-                hover_color=ui_foundation.COLOR_SOFT_GREEN,
+                fg_color=ui_foundation.COLOR_CARD,
+                hover_color=ui_foundation.COLOR_SOFT,
                 text_color=ui_foundation.COLOR_TEXT,
                 border_width=1,
                 border_color=ui_foundation.COLOR_BORDER,
@@ -536,14 +536,14 @@ class MultipleChoiceExercise:
         for position, button in enumerate(self.buttons):
             if position == index:
                 button.configure(
-                    fg_color=ui_foundation.COLOR_SOFT_GREEN,
+                    fg_color=ui_foundation.COLOR_SOFT,
                     text_color=ui_foundation.COLOR_PRIMARY,
                     border_width=2,
                     border_color=ui_foundation.COLOR_PRIMARY,
                 )
             else:
                 button.configure(
-                    fg_color="#FFFFFF",
+                    fg_color=ui_foundation.COLOR_CARD,
                     text_color=ui_foundation.COLOR_TEXT,
                     border_width=1,
                     border_color=ui_foundation.COLOR_BORDER,
@@ -555,24 +555,24 @@ class MultipleChoiceExercise:
         for index, button in enumerate(self.buttons):
             if index == correct_index:
                 button.configure(
-                    fg_color=ui_foundation.COLOR_SOFT_GREEN,
-                    text_color=ui_foundation.COLOR_PRIMARY,
+                    fg_color=ui_foundation.COLOR_OK_SOFT,
+                    text_color=ui_foundation.COLOR_OK,
                     border_width=2,
-                    border_color=ui_foundation.COLOR_PRIMARY,
+                    border_color=ui_foundation.COLOR_OK_BORDER,
                     state="normal",
                 )
             elif chosen is not None and index == chosen:
                 button.configure(
                     fg_color=ui_foundation.COLOR_WARM,
-                    text_color="#6B4E16",
+                    text_color=ui_foundation.COLOR_WARM_TEXT,
                     border_width=2,
-                    border_color="#C4A15A",
+                    border_color=ui_foundation.COLOR_WARM_BORDER,
                     state="normal",
                 )
             else:
                 button.configure(
-                    fg_color="#FFFFFF",
-                    text_color="#8AA099",
+                    fg_color=ui_foundation.COLOR_CARD,
+                    text_color=ui_foundation.COLOR_DISABLED,
                     border_width=1,
                     border_color=ui_foundation.COLOR_BORDER,
                     state="normal",
@@ -592,7 +592,7 @@ class MultipleChoiceExercise:
         self._selected = None
         for index, button in enumerate(self.buttons):
             button.configure(
-                fg_color="#FFFFFF",
+                fg_color=ui_foundation.COLOR_CARD,
                 text_color=ui_foundation.COLOR_TEXT,
                 border_width=1,
                 border_color=ui_foundation.COLOR_BORDER,
@@ -637,8 +637,8 @@ class MissingLettersExercise:
                         width=36,
                         height=44,
                         justify="center",
-                        font=ctk.CTkFont(family="Segoe UI", size=20),
-                        fg_color="#FFFFFF",
+                        font=ui_foundation.ctk_font(20),
+                        fg_color=ui_foundation.COLOR_CARD,
                         border_color=ui_foundation.COLOR_BORDER,
                         text_color=ui_foundation.COLOR_TEXT,
                     )
@@ -655,7 +655,7 @@ class MissingLettersExercise:
                     fixed = ctk.CTkLabel(
                         row,
                         text=char,
-                        font=ctk.CTkFont(family="Segoe UI", size=22, weight="bold"),
+                        font=ui_foundation.ctk_font(22, "bold"),
                         text_color=ui_foundation.COLOR_TEXT,
                         fg_color=ui_foundation.COLOR_CARD,
                     )
@@ -762,8 +762,8 @@ class TypingExercise:
             height=48,
             corner_radius=12,
             justify="center",
-            font=ctk.CTkFont(family="Segoe UI", size=20),
-            fg_color="#FFFFFF",
+            font=ui_foundation.ctk_font(20),
+            fg_color=ui_foundation.COLOR_CARD,
             border_color=ui_foundation.COLOR_BORDER,
             text_color=ui_foundation.COLOR_TEXT,
         )
@@ -801,7 +801,7 @@ class TypingExercise:
                         row,
                         text=char,
                         width=22,
-                        font=ctk.CTkFont(family="Segoe UI", size=26, weight="bold"),
+                        font=ui_foundation.ctk_font(26, "bold"),
                         text_color=ui_foundation.COLOR_PRIMARY,
                         fg_color=ui_foundation.COLOR_CARD,
                     )
