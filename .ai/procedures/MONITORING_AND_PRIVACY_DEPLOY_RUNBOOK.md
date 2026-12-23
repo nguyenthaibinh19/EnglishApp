@@ -208,7 +208,9 @@ sudo sha256sum /etc/caddy/Caddyfile "$APP/.env" "$MARKER" "$APP/accounts.identit
 db_state | sudo tee "$W/db.txt"
 ```
 
-Continue only if there is no `STOP`, both services are `active`, `PUBLIC_REGISTRATION_ENABLED=0`, `OPENAI_MODEL=gpt-6-luna` and `quick_check ok`.
+> Written while registration was closed. It has been open since 2026-12-23 (Owner-confirmed), so the expected value is now `PUBLIC_REGISTRATION_ENABLED=1`. Do not change the flag to pass this check. Running this upgrade with open registration was not rehearsed; the Tech Lead should review that first.
+
+Continue only if there is no `STOP`, both services are `active`, `PUBLIC_REGISTRATION_ENABLED` has the value the Owner set (`1` since 2026-12-23), `OPENAI_MODEL=gpt-6-luna` and `quick_check ok`.
 
 Try the new clean-up check against the live databases **before** deploying it. It only counts. The new files and copies of the live peer modules run from a temporary folder as `guard`:
 

@@ -8,7 +8,7 @@
 ## 1. Controller and scope
 
 - **Controller:** the Owner, an independent developer in the Netherlands (full identity in the private register and, before launch, in the website Privacy Notice). Contact: `mrbin12192003@gmail.com`.
-- **Service:** Free Public Beta, registration for people aged 18 or older. Registration is currently **closed**.
+- **Service:** Free Public Beta, registration for people aged 18 or older. Registration has been **open** since 2026-12-23 (Owner-confirmed); it was closed when this document was accepted.
 - **People concerned:** registered users, people who started a registration, and people who write to the contact address.
 - **Hosting:** one Hetzner server in Falkenstein, Germany (`fsn1`) (Owner).
 - **Why a register is kept:** the exemption for small organisations in GDPR Article 30(5) does not cover processing that is more than occasional. Running user accounts is continuous.
