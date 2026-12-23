@@ -166,10 +166,9 @@ def apply_preferences_to_settings(values: Dict[str, Any], *, from_remote: bool =
         if "native" in values:
             native = str(values["native"] or "").strip().lower()
             if native in {"vi", "en"}:
-                payload = config._read_settings()
-                payload["native"] = native
-                payload.pop("emergency_password", None)
-                config._write_settings(payload)
+                with config.edit_settings() as payload:
+                    payload["native"] = native
+                    payload.pop("emergency_password", None)
                 config.reload()
         if "reading_level" in values:
             level = str(values["reading_level"] or "").strip().upper()

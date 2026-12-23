@@ -707,7 +707,7 @@ class StudyMasterApp:
             return
         if not self._ensure_dictionary([(code, config.native_code())]):
             return
-        config.set_study_codes(list(config.study_codes()) + [code])
+        config.add_study_code(code)
         self.sessions[code] = build_study_session(plan_for_language(code))
         self._build_language_rows()
         self._refresh_status()
@@ -723,7 +723,7 @@ class StudyMasterApp:
                 ),
             )
             return
-        config.set_study_codes(chosen)
+        config.remove_study_code(code)
         dictionary.remove_language(code)
         self.sessions.pop(code, None)
         self._build_language_rows()
@@ -794,7 +794,7 @@ class StudyMasterApp:
         code = str(code or "").strip().lower()
         previous = str(config.active_code() or "").strip().lower()
         if code not in config.study_codes():
-            config.set_study_codes(list(config.study_codes()) + [code])
+            config.add_study_code(code)
             self.sessions[code] = build_study_session(plan_for_language(code))
             self._build_language_rows()
         language_changed = bool(previous) and previous != code
