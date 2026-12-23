@@ -18,6 +18,8 @@ The app and langstudyguard.com looked like two products. Learners also read inte
 - The street is decoration. It is packed last, so a short window drops the street and never a button. It reads no learner data, stops moving after about half a minute or while hidden, and stays still when Windows animations are off.
 - The learner's own language is asked first, on the sign-in window before signing in, then the study language. It can change at any time. Fixed texts are made with `ui_foundation.bilingual`, so an open screen can be redrawn without a restart. A language picked in setup or Settings is sent to the account like the other account preferences. Before, the next sync put the account's old language back.
 - A language picked before signing in belongs to the first account that signs in, and never moves to another one. It joins edits not sent yet, on the revision those were made on; a different newer value on the account becomes a conflict for the learner to resolve.
+- **Rollback policy:** v1.6.1 does not know about a waiting choice, and nothing it leaves in `settings.json` says who signed in. This version ends the file with a line break, which v1.6.1 does not write. If it is missing, a choice still waiting for the next sign-in is dropped, never given to anyone. A choice that already has an owner is kept. The cost: after a rollback the learner may have to choose again.
+- Accounts that sign in before the server gives their id each keep their own waiting choice, under a short hash of the name.
 - An upload holds only the preferences the learner changed. Everything else on the account stays as it is, including absent fields and activity keys this app does not know.
 
 ## Consequences

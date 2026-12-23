@@ -257,6 +257,6 @@ Current production, 2026-11-24: `STUDY_SYNC_ENABLED` is exactly `1`, the seven S
 
 - Study language and UI/native language are **distinct**.
 - The learner's own (UI/native) language is an account preference. Every way to change it must mark it for sync or keep it for the first sync, or the account's older value comes back (`tests/test_native_language_switch.py`).
-- A language picked before sign-in belongs to the first account that signs in. It must never reach another account, and it is forgotten only after that account's store holds it (`tests/test_native_language_sync.py`).
+- A language picked before sign-in belongs to the first account that signs in. It must never reach another account. It is forgotten once that account's store holds it, or when an older app version has written `settings.json` before anyone signed in here: then the owner cannot be known, so do not guess. That is detected by the line break at the end of the file (`config._SETTINGS_END`), which v1.6.1 does not write; keep it (`tests/test_native_language_sync.py`).
 - Upload only the preferences the learner edited (`account_prefs.persist_account_preferences(edits=...)`), on the revision they were edited on. Never fill absent fields or drop unknown activity keys on the account.
 - Core architecture must not assume Dutch except explicit backward-compatibility / default behavior.
