@@ -256,4 +256,5 @@ Current production, 2026-11-24: `STUDY_SYNC_ENABLED` is exactly `1`, the seven S
 ## Language architecture
 
 - Study language and UI/native language are **distinct**.
+- The learner's own (UI/native) language is an account preference. Every way to change it must mark it for sync or keep it for the first sync, or the account's older value comes back (`tests/test_native_language_switch.py`).
 - Core architecture must not assume Dutch except explicit backward-compatibility / default behavior.

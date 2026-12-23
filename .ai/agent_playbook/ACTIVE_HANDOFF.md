@@ -17,6 +17,10 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 2. Active task and scope
 
+- **Waiting for Tech Lead review: app redesign, PR [#57](https://github.com/nguyenthaibinh19/EnglishApp/pull/57)** (branch `claude/project-thread-u8xw09`, product commit `ed4a0066ade6`, Owner request 2026-12-23). Not merged, not released. Owner order: Owner test, Tech Lead review, then release. Rules: [ADR-028](../decisions/ADR-028-learner-facing-presentation.md) (Proposed, amends one point of ADR-025).
+  - **Before a release:** a Windows build of the final commit, the own language kept after a real sync, and screen lock and auto-update tried on Windows. A version number has to be chosen.
+  - **For the next agent:** make fixed texts with `ui_foundation.bilingual`; do not put text on the street picture; do not write `native` to settings without marking preferences for sync. `app/reading_schema.py` is also deployed on the server, so its default texts are translated in `app/reading_app.py`.
+
 - **Waiting for the Owner: deployment of PR #54 and PR #55.** No active development task. [Deploy runbook](../procedures/MONITORING_AND_PRIVACY_DEPLOY_RUNBOOK.md): prepared and rehearsed with synthetic data, not executed, and not authorized by its existence.
   - **Deferred, separate future task, not started:** extend the unexpected-trigger protection to manual account erasure.
 
@@ -60,6 +64,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 4. Remaining open gates / limitations
 
+- PR #57: not run on Windows after `3186fd5`; own language after a real sync, screen lock and auto-update are **UNVERIFIED**.
 - GDPR: decisions D1–D8, transfer-impact assessments for OpenAI and Resend, and backlog GDPR-RET-01, GDPR-ERASE-01 and GDPR-LOG-01 are **OPEN**. Live `SECURE_DELETE=1` and a 2.4 GB journal are Owner-reported; log age limit and Caddy logging are **UNVERIFIED**.
 - PR #51: the live signup gate's complete matcher, IPv6 and behaviour while the flag is `1`, registration with real email delivery, and the coordinated 18+ website (reviewed HEAD `85e48c778583`, not deployed, final QA pending) remain **UNVERIFIED**.
 - Independent Codex QA was not executed prior to Owner-authorized `v1.6.0` release.

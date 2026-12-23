@@ -20,6 +20,7 @@ The app and langstudyguard.com looked like two products. Learners also read inte
 
 ## Consequences
 
+- Reading questions are shown whole at any length. True / False / Not Given shows each label once, and a click on the words answers.
 - No change to study rules, SRS, network, or screen-lock behavior. One sync fix: the learner's own language is now sent (see above); the protocol and conflict rules are unchanged. `settings.json` gets one short-lived key, `native_chosen_by`, removed at the first sync.
 - Word meanings already saved in one language are not translated when the learner changes language.
 - PyInstaller specs must bundle `data/assets` and the two font licences.

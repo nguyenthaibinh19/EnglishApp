@@ -67,3 +67,10 @@ Durable engineering lessons from Phases 1–14. Prefer these over repeating past
 - Exercise rotation must use monotonic event ordering over actual rendered kinds rather than fuzzy timestamp tolerances.
 - In CustomTkinter `5.2.2`, `CTkOptionMenu.destroy()` leaves `_dropdown_menu` registered in `ScalingTracker`; isolate any private-API cleanup in `app/ui_foundation.py`, make it idempotent, and remove only that dropdown's bound callback (`cb.__self__ is dropdown`).
 - Cancel `root.after(...)` jobs on container `<Destroy>` and stub `dictionary.is_ready` in isolated Tk lifecycle tests so modal dictionary-download `wait_window` calls do not hang `mainloop()`.
+
+## Tk display traps (PR #57)
+
+- `Text.dlineinfo()` returns `None` for a line that is not visible, so it cannot size a box that is too short. Count with `count(..., "update", "displaylines")`.
+- CustomTkinter `5.2.2` scrolls 20 px per wheel notch on Windows. A widget that handles `<MouseWheel>` itself must pass the event on to the page's own handler, not call `yview_scroll` in units.
+- A `ttk.Combobox` changes its value when the wheel passes over it. The class binding is removed in `ui_common.apply_theme`.
+- Pack buttons before long labels and decoration: Tk shortens what is packed last.
