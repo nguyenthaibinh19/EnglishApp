@@ -485,10 +485,20 @@ def _read_settings() -> dict:
         return {}
     try:
         with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
+            text = f.read()
+        data = json.loads(text)
     except (json.JSONDecodeError, OSError):
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    if not text.endswith(_SETTINGS_END):
+        _drop_unowned_native(data)
+    return data
+
+
+# v1.6.1 and earlier end settings.json without this line break, so it is gone once
+# they have written the file. Any of their sign-ins writes it.
+_SETTINGS_END = "\n"
 
 
 def _write_settings(payload: dict):
@@ -497,6 +507,7 @@ def _write_settings(payload: dict):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
+        f.write(_SETTINGS_END)
     os.replace(tmp, path)
 
 
@@ -531,13 +542,9 @@ def save_account(username: str, token: str, user_id: int = None):
     payload = _read_settings()
     payload.pop("openai_api_key", None)
     payload.pop("emergency_password", None)
-    if username.strip().lower() != payload.get("account_username"):
-        same_session = payload.get("account_token") in (None, "", token.strip())
-        if not same_session and user_id != _account_id(payload):
-            _drop_unclaimed_native(payload)
-        if user_id is None:
-            # Never pair a new person's token with the previous person's id.
-            payload.pop("account_user_id", None)
+    if user_id is None and username.strip().lower() != payload.get("account_username"):
+        # Never pair a new person's token with the previous person's id.
+        payload.pop("account_user_id", None)
     payload["account_username"] = username.strip().lower()
     payload["account_token"] = token.strip()
     payload["environment"] = app_environment.settings_environment_marker(identity)
@@ -567,8 +574,6 @@ def account_user_id() -> int:
 def clear_account():
     """Xóa phiên đăng nhập đã hết hạn. Lần mở sau sẽ hỏi đăng nhập lại."""
     payload = _read_settings()
-    if payload.get("account_token"):
-        _drop_unclaimed_native(payload)
     payload.pop("account_token", None)
     payload.pop("account_username", None)
     payload.pop("account_user_id", None)
@@ -698,8 +703,9 @@ def set_native(code: str) -> str:
 
 
 # A language picked explicitly but not yet in an account's store, by owner:
-# "next" (nobody has signed in since), a user id, or "unresolved" (signed in, but
-# the server has not told us the id). A choice never moves from one owner to another.
+# "next" (nobody has signed in since), a user id, or "unresolved" (accounts that signed
+# in while the server had not told us the id, by fingerprint of the name). A choice
+# never moves from one owner to another. If it is not known who it belongs to, it is lost.
 _PENDING_KEY = "native_pending"
 _PENDING_NEXT = "next"
 _PENDING_UNRESOLVED = "unresolved"
@@ -765,10 +771,10 @@ def _fingerprint(text) -> str:
     return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()[:16]
 
 
-def _drop_unclaimed_native(payload: dict) -> None:
-    """A choice still unowned while someone is signed in was theirs, not the next person's.
+def _drop_unowned_native(payload: dict) -> None:
+    """Forget a choice waiting for the next sign-in: an older version wrote the file since.
 
-    This happens when v1.6.1, which does not bind it, handled the sign-in.
+    Someone may have signed in and out there, and nothing in the file says who.
     """
     pending = _pending_natives(payload)
     if pending.pop(_PENDING_NEXT, None) is not None:
@@ -780,20 +786,23 @@ def _bind_pending_native(payload: dict) -> None:
     pending = _pending_natives(payload)
     user = _fingerprint(payload.get("account_username"))
     token = _fingerprint(payload.get("account_token"))
-    waiting = pending.get(_PENDING_UNRESOLVED)
-    same = isinstance(waiting, dict) and (
-        waiting.get("user") == user or waiting.get("token") == token
-    )
-    chosen = pending.pop(_PENDING_NEXT, None)
-    if chosen is None and same:
-        chosen = waiting.get("native")
-    if chosen is not None:
-        if _account_id(payload):
-            pending[str(_account_id(payload))] = chosen
-            if same:
-                del pending[_PENDING_UNRESOLVED]
+    waiting = pending.pop(_PENDING_UNRESOLVED, None)
+    others = {}
+    chosen = None
+    for owner, choice in (waiting if isinstance(waiting, dict) else {}).items():
+        if not isinstance(choice, dict):
+            continue  # single-slot format of unreleased test builds
+        if owner == user or choice.get("token") == token:
+            chosen = choice.get("native")
         else:
-            pending[_PENDING_UNRESOLVED] = {"native": chosen, "user": user, "token": token}
+            others[owner] = choice
+    chosen = pending.pop(_PENDING_NEXT, None) or chosen
+    if chosen and _account_id(payload):
+        pending[str(_account_id(payload))] = chosen
+    elif chosen:
+        others[user] = {"native": chosen, "token": token}
+    if others:
+        pending[_PENDING_UNRESOLVED] = others
     _store_pending_natives(payload, pending)
 
 

@@ -6,7 +6,12 @@ Synthetic accounts only.
 
 from __future__ import annotations
 
+import io
 import json
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
 
 import pytest
 
@@ -211,28 +216,162 @@ def test_f1_new_name_without_id_does_not_inherit_the_old_id(pc):
     assert config.account_user_id() == 0
 
 
-@pytest.mark.parametrize("logout", [True, False])
-def test_f1_sign_in_by_an_older_version_leaves_nothing_for_the_next_account(pc, logout):
-    config.choose_native_before_login("en")
-    settings = config._read_settings()  # v1.6.1 signs Alice in without binding
-    settings.update(account_username="alice", account_token="synthetic", account_user_id=1)
-    config._write_settings(settings)
-    if logout:
+# The published v1.6.1 commit. Its own code signs in and out in these tests.
+V161 = "5b55dc6bc99fde58c0fb36ebd0f594d54a881fac"
+V161_STEP = """
+import sys
+root, settings, *args = sys.argv[1:]
+sys.path.insert(0, root + "/app")
+import config
+assert not hasattr(config, "pending_native")  # really the old code
+config.SETTINGS_FILE = settings
+config.reload()
+for name, *values in (arg.split(",") for arg in args):
+    if name == "sign_in":
+        config.save_account(values[0], values[1], user_id=int(values[2]))
+    elif name == "log_out":
         config.clear_account()
+"""
+
+
+@pytest.fixture(scope="session")
+def v161(tmp_path_factory):
+    repo = Path(__file__).resolve().parents[1]
+    folder = tmp_path_factory.mktemp("v161")
+    archive = subprocess.run(
+        ["git", "-C", str(repo), "archive", "--format=tar", V161, "app"], capture_output=True
+    )
+    if archive.returncode:
+        pytest.skip("The v1.6.1 commit is not in this clone (git fetch --tags).")
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(folder, filter="data")
+
+    def run(*steps):
+        subprocess.run(
+            [sys.executable, "-c", V161_STEP, str(folder), config.SETTINGS_FILE, *steps],
+            check=True,
+            cwd=folder,
+            timeout=60,
+        )
+        config.reload()
+
+    return run
+
+
+def assert_bob_gets_nothing(pc):
     sign_in("bob", 2)
-    assert pending() is None
+    assert config.pending_native(2) == ""
     bob = Server(pc.folder, 2, FULL)
     sync_preferences_once(pc.store(2), bob)
-    assert (bob.values, bob.revision) == (FULL, 1)
+    assert (bob.values, bob.revision, bob.puts) == (FULL, 1, [])
+    assert config.native_code() == "vi"
 
 
-def test_f1_older_version_session_resolved_later_keeps_its_choice(pc):
+def test_f1_rollback_alice_signs_in_and_out_with_v161(pc, v161):
     config.choose_native_before_login("en")
-    settings = config._read_settings()  # v1.6.1 signed in by email, id not known
-    settings.update(account_username="alice@example.test", account_token="synthetic")
-    config._write_settings(settings)
-    config.save_account("alice", "synthetic", user_id=1)
-    assert pending() == {"1": "en"}
+    v161("sign_in,alice,synthetic,1", "log_out")
+    assert_bob_gets_nothing(pc)
+
+
+def test_f1_rollback_and_the_new_version_changes_a_setting_before_bob(pc, v161):
+    config.choose_native_before_login("en")
+    v161("sign_in,alice,synthetic,1", "log_out")
+    config.set_activity_enabled("listening", True)
+    config.set_native("en")  # a guest's own choice stays on this PC
+    assert_bob_gets_nothing(pc)
+
+
+@pytest.mark.parametrize("logout", [True, False])
+def test_f1_rollback_alice_is_still_signed_in_after_the_upgrade(pc, v161, logout):
+    config.choose_native_before_login("en")
+    v161("sign_in,alice,synthetic,1")
+    if logout:
+        config.clear_account()
+    assert_bob_gets_nothing(pc)
+
+
+def test_f1_rollback_keeps_a_choice_that_already_has_an_owner(pc, v161):
+    config.choose_native_before_login("en")
+    sign_in("alice", 1)
+    v161("log_out", "sign_in,bob,synthetic,2", "log_out")
+    assert_bob_gets_nothing(pc)
+    config.clear_account()
+    sign_in("alice", 1)
+    alice = Server(pc.folder, 1, FULL)
+    sync_preferences_once(pc.store(1), alice)
+    assert alice.values == {**FULL, "native": "en"}
+
+
+def test_f1_any_rewrite_by_an_older_version_drops_an_unowned_choice(pc):
+    config.choose_native_before_login("en")
+    path = pc.folder / "settings.json"
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    assert settings["native_pending"] == {"next": "en"}
+    with open(path, "w", encoding="utf-8") as file:  # as v1.6.1 writes it
+        json.dump(settings, file, ensure_ascii=False, indent=2)
+    assert_bob_gets_nothing(pc)
+
+
+def test_f1_a_choice_made_after_the_rollback_counts(pc, v161):
+    config.choose_native_before_login("en")
+    v161("sign_in,alice,synthetic,1", "log_out")
+    config.choose_native_before_login("en")
+    sign_in("bob", 2)
+    assert pending() == {"2": "en"}
+
+
+# --- Several accounts whose id the server has not given yet ------------------
+
+
+def test_unknown_ids_keep_one_choice_per_account(pc):
+    people = {"alice": ("en", 1), "bob": ("vi", 2), "carol": ("en", 3)}
+    for name, (language, _) in people.items():
+        config.choose_native_before_login(language)
+        config.save_account(name, f"first-{name}")
+        config.clear_account()
+    pc.restart()
+    for name in people:
+        assert name not in json.dumps(pending())
+    for name, (language, user_id) in people.items():
+        config.save_account(name, f"second-{name}", user_id=user_id)
+        assert config.pending_native(user_id) == language
+        config.clear_account()
+    assert pending() == {"1": "en", "2": "vi", "3": "en"}
+
+
+def test_unknown_ids_reach_each_account_on_the_server(pc):
+    for name, language in (("alice", "en"), ("bob", "vi")):
+        config.choose_native_before_login(language)
+        config.save_account(name, f"first-{name}")
+        config.clear_account()
+    english = {**FULL, "native": "en"}
+    for name, user_id, before, after in (("alice", 1, FULL, english), ("bob", 2, english, FULL)):
+        sign_in(name, user_id)
+        server = Server(pc.folder, user_id, before)
+        sync_preferences_once(pc.store(user_id), server)
+        assert (server.values, server.revision) == (after, 2)
+        config.clear_account()
+    assert pending() is None
+
+
+def test_unknown_id_newer_choice_replaces_only_the_same_account(pc):
+    for name, language in (("alice", "en"), ("bob", "en"), ("alice", "vi")):
+        config.choose_native_before_login(language)
+        config.save_account(name, f"synthetic-{name}")
+        config.clear_account()
+    sign_in("bob", 2)
+    config.clear_account()
+    sign_in("alice", 1)
+    assert pending() == {"2": "en", "1": "vi"}
+
+
+def test_unknown_id_stranger_gets_none_of_the_waiting_choices(pc):
+    for name in ("alice", "bob"):
+        config.choose_native_before_login("en")
+        config.save_account(name, f"synthetic-{name}")
+        config.clear_account()
+    sign_in("carol", 3)
+    assert config.pending_native(3) == ""
 
 
 def test_guest_choice_stays_on_this_pc(pc):
