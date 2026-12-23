@@ -17,9 +17,11 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 2. Active task and scope
 
-- **Waiting for Tech Lead review: app redesign, PR [#57](https://github.com/nguyenthaibinh19/EnglishApp/pull/57)** (branch `claude/project-thread-u8xw09`, product commit `ed4a0066ade6`, Owner request 2026-12-23). Not merged, not released. Owner order: Owner test, Tech Lead review, then release. Rules: [ADR-028](../decisions/ADR-028-learner-facing-presentation.md) (Proposed, amends one point of ADR-025).
+- **Waiting for Tech Lead re-review (`PR57_SYNC_CORRECTIONS_READY_FOR_TECH_LEAD_REVIEW`): app redesign, PR [#57](https://github.com/nguyenthaibinh19/EnglishApp/pull/57)** (branch `claude/project-thread-u8xw09`, product commit `5eeec63f9d6f`, Owner request 2026-12-23). Not merged, not released. Owner order: Owner test, Tech Lead review, then release. Rules: [ADR-028](../decisions/ADR-028-learner-facing-presentation.md) (Accepted, amends one point of ADR-025).
+  - **Corrected after the review of `6c06c20c774d`:** F1, a language picked before sign-in could reach another account; F2, it was lost when other preferences were not sent yet; F3, a language change uploaded the whole local document and overwrote absent fields and unknown activity keys. Changed: `app/config.py`, `app/account_prefs.py`, and tests (`tests/test_native_language_sync.py` uses the real account store and `sync_store.py`).
+  - **Tests at `5eeec63f9d6f` (Linux, synthetic data):** 1845 passed, 15 skipped, 26 failed, 8 errors; all 34 also fail in the `main` run.
   - **Before a release:** a Windows build of the final commit, the own language kept after a real sync, and screen lock and auto-update tried on Windows. A version number has to be chosen.
-  - **For the next agent:** make fixed texts with `ui_foundation.bilingual`; do not put text on the street picture; do not write `native` to settings without marking preferences for sync. `app/reading_schema.py` is also deployed on the server, so its default texts are translated in `app/reading_app.py`.
+  - **For the next agent:** make fixed texts with `ui_foundation.bilingual`; do not put text on the street picture; do not write `native` to settings without marking preferences for sync; pass `edits=` so that only the changed preference is uploaded. `app/reading_schema.py` is also deployed on the server, so its default texts are translated in `app/reading_app.py`.
 
 - **Waiting for the Owner: deployment of PR #54 and PR #55.** No active development task. [Deploy runbook](../procedures/MONITORING_AND_PRIVACY_DEPLOY_RUNBOOK.md): prepared and rehearsed with synthetic data, not executed, and not authorized by its existence.
   - **Deferred, separate future task, not started:** extend the unexpected-trigger protection to manual account erasure.
@@ -48,6 +50,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 3. Latest Leader / Owner decisions
 
+- Tech Lead (2026-12-23), PR [#57](https://github.com/nguyenthaibinh19/EnglishApp/pull/57) at `6c06c20c774d82b5dd35edfc852357dc84c8a413`: `CHANGES_REQUESTED`. ADR-028 **approved**, visual direction **accepted**, targeted correction of F1–F3 only. No merge, release, deployment or Brain sync.
 - Tech Lead + Owner (2026-12-22): Tech Lead accepted PR [#53](https://github.com/nguyenthaibinh19/EnglishApp/pull/53) at HEAD `aa6bad1e8b0808ca49fade58a539d656044bceba`; the Owner authorized the merge; merged at `7bf43250f8d05b47e5d694e5d464105d7c1d7fb7`. Documentation only: production still runs `7994dc59f467`, and `app/`, `tests/` and `deploy/` on `main` are identical to it.
 - Owner (2026-12-22), confirmed for the GDPR documents: controller is an independent developer in the Netherlands; registration 18+; Hetzner `fsn1`; DPA documentation obtained for Hetzner, OpenAI and Resend; no Zero Data Retention claim; 14 newest scheduled snapshots; manual removal of pre-upgrade archives 30 days after verified deployment, subject to recorded holds.
 - Owner (2026-12-22): prioritize deployment; defer the GDPR retention improvements (GDPR-RET-01, GDPR-ERASE-01, GDPR-LOG-01) to the first post-launch maintenance patch. This does not authorize a deployment step, opening registration or starting those items.
@@ -64,7 +67,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 4. Remaining open gates / limitations
 
-- PR #57: not run on Windows after `3186fd5`; own language after a real sync, screen lock and auto-update are **UNVERIFIED**.
+- PR #57: the F1–F3 correction has not run on Windows (`6c06c20c774d` has); own language after a real sync, screen lock and auto-update are **UNVERIFIED**.
 - GDPR: decisions D1–D8, transfer-impact assessments for OpenAI and Resend, and backlog GDPR-RET-01, GDPR-ERASE-01 and GDPR-LOG-01 are **OPEN**. Live `SECURE_DELETE=1` and a 2.4 GB journal are Owner-reported; log age limit and Caddy logging are **UNVERIFIED**.
 - PR #51: the live signup gate's complete matcher, IPv6 and behaviour while the flag is `1`, registration with real email delivery, and the coordinated 18+ website (reviewed HEAD `85e48c778583`, not deployed, final QA pending) remain **UNVERIFIED**.
 - Independent Codex QA was not executed prior to Owner-authorized `v1.6.0` release.

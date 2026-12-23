@@ -74,3 +74,5 @@ Durable engineering lessons from Phases 1–14. Prefer these over repeating past
 - CustomTkinter `5.2.2` scrolls 20 px per wheel notch on Windows. A widget that handles `<MouseWheel>` itself must pass the event on to the page's own handler, not call `yview_scroll` in units.
 - A `ttk.Combobox` changes its value when the wheel passes over it. The class binding is removed in `ui_common.apply_theme`.
 - Pack buttons before long labels and decoration: Tk shortens what is packed last.
+- A test that waits on the main thread for a server thread in the same process can hang: if the garbage collector runs in the server thread, it destroys a leftover Tk font there, and Tk waits for the main thread. Seen in `test_login_api_compatibility.py` and `test_health_monitor.py`; adding any test file can move the timing. Check with `gc.collect()` on the main thread before the test.
+- On one Windows PC, opening Tk while pytest captures output sometimes failed, even for an empty window; `--capture=no` did not fail. Cause not known.

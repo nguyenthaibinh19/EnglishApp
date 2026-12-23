@@ -1,6 +1,6 @@
 # ADR-028 One look with the website, and plain words for learners
 
-Status: **Proposed.** Requested by the Owner on 2026-12-23. Waiting for review of the pull request. Amends one rule of [ADR-025](ADR-025-environment-identity-and-isolation.md); the rest of ADR-025 stands.
+Status: **Accepted.** Requested by the Owner and approved by the Tech Lead on 2026-12-23 (review of PR #57 at `6c06c20c774d`). The pull request itself is still under review. Amends one rule of [ADR-025](ADR-025-environment-identity-and-isolation.md); the rest of ADR-025 stands.
 
 ## Context
 
@@ -16,12 +16,14 @@ The app and langstudyguard.com looked like two products. Learners also read inte
 - Dates shown to learners go through `friendly_time.py`, in local time.
 - `app/street_scene.py` draws the website's canal street (its own `scripts/pixel-town.js`, moved to Python; no image files) on every lesson page as well as Home, sign-in, language setup and StudyMaster (Owner request, 2026-12-23). In a lesson the fox waits by its bicycle and rides after a right answer. Text and answers stay on plain cards, never on the picture.
 - The street is decoration. It is packed last, so a short window drops the street and never a button. It reads no learner data, stops moving after about half a minute or while hidden, and stays still when Windows animations are off.
-- The learner's own language is asked first, on the sign-in window before signing in, then the study language. It can change at any time. Fixed texts are made with `ui_foundation.bilingual`, so an open screen can be redrawn without a restart. A language picked in setup or Settings is marked as a change to send, like the other account preferences. Before, the next sync put the account's old language back.
+- The learner's own language is asked first, on the sign-in window before signing in, then the study language. It can change at any time. Fixed texts are made with `ui_foundation.bilingual`, so an open screen can be redrawn without a restart. A language picked in setup or Settings is sent to the account like the other account preferences. Before, the next sync put the account's old language back.
+- A language picked before signing in belongs to the first account that signs in, and never moves to another one. It joins edits not sent yet, on the revision those were made on; a different newer value on the account becomes a conflict for the learner to resolve.
+- An upload holds only the preferences the learner changed. Everything else on the account stays as it is, including absent fields and activity keys this app does not know.
 
 ## Consequences
 
 - Reading questions are shown whole at any length. True / False / Not Given shows each label once, and a click on the words answers.
-- No change to study rules, SRS, network, or screen-lock behavior. One sync fix: the learner's own language is now sent (see above); the protocol and conflict rules are unchanged. `settings.json` gets one short-lived key, `native_chosen_by`, removed at the first sync.
+- No change to study rules, SRS, network, or screen-lock behavior. One sync fix: the learner's own language is now sent (see above); the server API and conflict rules are unchanged. `settings.json` can hold `native_pending` (owner to language) until that account's store has the choice. The account store gets `_prefs_edits`, which records what was edited. v1.6.1 ignores both keys and can read the files.
 - Word meanings already saved in one language are not translated when the learner changes language.
 - PyInstaller specs must bundle `data/assets` and the two font licences.
 - Tests that pinned internal wording now pin the plain wording and the non-production badges.
