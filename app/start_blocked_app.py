@@ -47,6 +47,7 @@ def resolve(instance, *, lock: bool) -> bool:
     try:
         if lock and instance.problem == single_instance.SILENT:
             return LockedWait(root, instance).run()
+        instance.withdraw()  # nothing may happen later in the other copy
         root.withdraw()
         messagebox.showwarning(brand.NAME, message(instance.problem), parent=root)
         return False
@@ -60,8 +61,9 @@ def resolve(instance, *, lock: bool) -> bool:
 class LockedWait:
     """Covers the screen for a ``--lock`` start while the running copy does not answer.
 
-    The emergency exit works from the first moment. The page keeps asking the other copy,
-    and ends as soon as that copy has locked its own page or has closed.
+    The emergency exit works from the first moment. The page ends as soon as the other copy
+    has locked its own page or has closed. After an emergency exit, or once the page has
+    opened up, the request is withdrawn: the other copy must not lock later.
     """
 
     def __init__(self, root: tk.Tk, instance):
@@ -83,8 +85,8 @@ class LockedWait:
             body, config.ui("Thoát khẩn cấp", "Emergency exit"), self._emergency
         )
         self.button.pack(padx=32, pady=(8, 28))
-        root.after(RETRY_MS, self._retry)
-        root.after(LOCKED_SECONDS * 1000, self._open_up)
+        self._retry_job = root.after(RETRY_MS, self._retry)
+        self._open_up_job = root.after(LOCKED_SECONDS * 1000, self._open_up)
 
     def run(self) -> bool:
         self.root.mainloop()
@@ -92,13 +94,20 @@ class LockedWait:
 
     def _emergency(self) -> None:
         if self.guard.confirm_emergency_exit():
-            self.owner = False
+            self._give_up()
             self.root.quit()
 
+    def _give_up(self) -> None:
+        self.owner = False
+        self.root.after_cancel(self._retry_job)
+        self.root.after_cancel(self._open_up_job)
+        self.instance.withdraw()
+
     def _retry(self) -> None:
-        if self.instance.ask_again(0) and not self.instance.owner:
-            self.root.after(RETRY_MS, self._retry)
+        if self.instance.wait_for_answer(0) and not self.instance.owner:
+            self._retry_job = self.root.after(RETRY_MS, self._retry)
             return
+        self.root.after_cancel(self._open_up_job)
         self.owner = self.instance.owner
         for child in self.root.winfo_children():
             child.destroy()  # also ends a code question that is still open
@@ -106,6 +115,7 @@ class LockedWait:
 
     def _open_up(self) -> None:
         """The other copy stays silent: stop covering the screen and allow closing."""
+        self._give_up()
         self.guard.enabled = False
         for attribute in ("-fullscreen", "-topmost"):
             self.root.attributes(attribute, False)

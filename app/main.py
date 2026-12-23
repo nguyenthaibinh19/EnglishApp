@@ -2632,16 +2632,28 @@ def _native_dialog_open(root: tk.Tk) -> bool:
     return any(not enabled(int(window.wm_frame(), 16)) for window in windows)
 
 
+# A ``--lock`` start came during language setup. The setup goes on, then the app locks.
+_lock_after_setup = False
+
+
+def _lock_eligible(*, allow_lock: bool) -> bool:
+    import emergency_credential
+
+    return allow_lock and config.LOCK_SCREEN and emergency_credential.lock_allowed()
+
+
 def _lock_for_new_start(root: tk.Tk, *, allow_lock: bool) -> bool:
     """A ``--lock`` start came while the app was open. False: closing, so that it can lock."""
-    import emergency_credential
+    global _lock_after_setup
     import updater
 
+    home = getattr(root, "_free_home", None)
+    if home is None and getattr(root, "_study_master", None) is None:
+        _lock_after_setup = True  # checked again when the setup is done
     if updater.session_locked(root):
         return _bring_forward(root)
-    if not (allow_lock and config.LOCK_SCREEN and emergency_credential.lock_allowed()):
+    if not _lock_eligible(allow_lock=allow_lock):
         return _bring_forward(root)  # that start would not have been locked either
-    home = getattr(root, "_free_home", None)
     try:
         if home is not None and root.grab_current() is None and not _native_dialog_open(root):
             home.start_locked_study()
@@ -2721,7 +2733,10 @@ def _run_window(root: tk.Tk, *, guest_trial: bool, allow_lock: bool):
 
     import emergency_credential
 
-    if emergency_credential.screen_lock_enabled() and allow_lock:
+    locked = emergency_credential.screen_lock_enabled() and allow_lock
+    if _lock_after_setup and _lock_eligible(allow_lock=allow_lock):
+        locked = True
+    if locked:
         StudyMasterApp(root)
     else:
         FreeHome(root)
@@ -2731,7 +2746,7 @@ def _run_window(root: tk.Tk, *, guest_trial: bool, allow_lock: bool):
         # RC smoke / local candidate never schedule the production auto-updater.
         if updater.updates_allowed():
             # Chờ desktop ổn định rồi mới hỏi cập nhật — tránh tranh focus lúc login.
-            delay = 3500 if emergency_credential.screen_lock_enabled() else 800
+            delay = 3500 if locked else 800
             root.after(delay, lambda: updater.prompt_if_needed(root))
     root.mainloop()
 

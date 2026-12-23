@@ -188,9 +188,132 @@ def test_silent_owner_is_reported_and_ownership_follows_when_it_ends(windows):
     second = Instance(windows.process(), "app")
     assert second.claim(["main.py", "--lock"]) is True
     assert not second.owner and second.problem == SILENT
-    assert second.ask_again(0) and not second.owner
+    assert second.wait_for_answer(0) and not second.owner
     windows.end(first)
-    assert second.ask_again(0) and second.owner and not second.problem
+    assert second.wait_for_answer(0) and second.owner and not second.problem
+
+
+# --- Requests of a start that gave up, and requests answered late ---------------------
+
+
+class FrozenApp:
+    """An owner that answers only when the test says so."""
+
+    def __init__(self, windows, *, before_answer=lambda: None):
+        self.system = windows.process()
+        self.instance = Instance(self.system, "app")
+        assert self.instance.claim(["main.py"]) and self.instance.owner
+        self.root = Root()
+        self.asked = []
+        self.before_answer = before_answer
+        actions = {kind: self._action(kind) for kind in (SHOW, LOCK, CLOSE)}
+        self.instance.serve(self.root, **actions)
+
+    def _action(self, kind):
+        def act():
+            self.asked.append(kind)
+            self.before_answer()
+            return True
+
+        return act
+
+    def resumes(self):
+        for _ in range(3):
+            self.root.fire()
+        return self.asked
+
+
+@pytest.fixture
+def frozen(windows, monkeypatch):
+    monkeypatch.setattr(single_instance, "ANSWER_SECONDS", 0.05)
+    return FrozenApp(windows)
+
+
+def waiting_start(windows, *arguments):
+    start = Instance(windows.process(), "app")
+    assert start.claim(["main.py", *arguments]) and start.problem == SILENT
+    return start
+
+
+def test_nothing_happens_after_a_start_gave_up(windows, frozen):
+    waiting_start(windows, "--lock").withdraw()
+    assert frozen.resumes() == []
+
+
+def test_nothing_happens_after_a_start_crashed(windows, frozen):
+    start = waiting_start(windows, "--lock")
+    windows.end(start._system)
+    assert frozen.resumes() == []
+    # What it left behind does not reach the owner together with the next request either.
+    waiting_start(windows)
+    assert frozen.resumes() == [SHOW]
+
+
+@pytest.mark.parametrize("retries", [0, 1, 5])
+def test_a_late_answer_counts_once(windows, frozen, retries):
+    start = waiting_start(windows, "--lock")
+    for _ in range(retries):
+        assert start.wait_for_answer(0) and start.problem == SILENT
+    assert frozen.resumes() == [LOCK]
+    assert start.wait_for_answer(0) is False
+    assert frozen.resumes() == [LOCK]
+
+
+def test_answer_while_the_start_checks_again(windows, monkeypatch):
+    """The start looks for its answer while the owner is still busy with the request."""
+    monkeypatch.setattr(single_instance, "ANSWER_SECONDS", 0.05)
+    seen = []
+    app = FrozenApp(windows, before_answer=lambda: seen.append(start.wait_for_answer(0)))
+    start = waiting_start(windows, "--lock")
+    assert app.resumes() == [LOCK]
+    assert seen == [True] and start.wait_for_answer(0) is False
+    assert app.resumes() == [LOCK]
+
+
+def test_a_new_lock_start_works_after_one_was_withdrawn(windows, frozen):
+    waiting_start(windows, "--lock").withdraw()
+    fresh = waiting_start(windows, "--lock")
+    assert frozen.resumes() == [LOCK]
+    assert fresh.wait_for_answer(0) is False
+
+
+@pytest.mark.parametrize("first, second", [("--lock", "--lock"), ("--lock", None), (None, "--lock")])
+def test_overlapping_starts_do_not_touch_each_others_request(windows, frozen, first, second):
+    kinds = {"--lock": LOCK, None: SHOW}
+    one = waiting_start(windows, *filter(None, [first]))
+    two = waiting_start(windows, *filter(None, [second]))
+    two.withdraw()  # it never got its turn, so this must leave the first one alone
+    assert frozen.resumes() == [kinds[first]]
+    assert one.wait_for_answer(0) is False
+
+    one = waiting_start(windows, *filter(None, [first]))
+    two = waiting_start(windows, *filter(None, [second]))
+    one.withdraw()
+    assert two.wait_for_answer(0) and two.problem == SILENT  # its turn starts here
+    frozen.asked.clear()
+    assert frozen.resumes() == [kinds[second]]
+    assert two.wait_for_answer(0) is False
+
+
+def test_waiting_start_takes_over_and_serves_the_next_one(windows, frozen):
+    start = waiting_start(windows, "--lock")
+    other = waiting_start(windows, "--lock")
+    windows.end(frozen.system)
+    assert start.wait_for_answer(0) and start.owner
+    asked = []
+    root = Root()
+
+    def lock():
+        asked.append(LOCK)
+        return True
+
+    start.serve(root, show=lock, lock=lock, close=lock)
+    root.fire()
+    assert asked == []  # its own request is gone
+    assert other.wait_for_answer(0) and not other.owner
+    root.fire()
+    assert asked == [LOCK]
+    assert other.wait_for_answer(0) is False and not other.owner
 
 
 def test_other_folders_do_not_block_each_other(windows):
@@ -381,8 +504,12 @@ class Blocked:
         self.answers = list(answers)
         self.problem = SILENT
         self.owner = False
+        self.withdrawn = 0
 
-    def ask_again(self, _seconds):
+    def withdraw(self):
+        self.withdrawn += 1
+
+    def wait_for_answer(self, _seconds):
         answer = self.answers.pop(0) if self.answers else None
         self.owner = answer == "owner"
         return answer != "done"
@@ -435,6 +562,52 @@ def test_locked_page_opens_up_by_itself(locked_page, monkeypatch):
     assert page.button.cget("text") == config.ui("Đóng", "Close")
 
 
+@pytest.mark.parametrize("ending", ["emergency", "timeout"])
+def test_owner_that_recovers_after_the_locked_page_ended_does_not_lock(
+    root, monkeypatch, windows, frozen, ending
+):
+    monkeypatch.setattr(emergency_credential, "lock_allowed", lambda: True)
+    monkeypatch.setattr(start_blocked_app, "RETRY_MS", 20)
+    if ending == "timeout":
+        monkeypatch.setattr(start_blocked_app, "LOCKED_SECONDS", 0.2)
+        monkeypatch.setattr(tk.Misc, "after", whole_milliseconds(tk.Misc.after))
+    start = waiting_start(windows, "--lock")
+    waits = []
+    wait = start.wait_for_answer
+    monkeypatch.setattr(start, "wait_for_answer", lambda s: waits.append(s) or wait(s))
+    page = start_blocked_app.LockedWait(root, start)
+    root.after(8000, root.quit)
+    if ending == "emergency":
+        monkeypatch.setattr(page.guard, "confirm_emergency_exit", lambda: True)
+        root.after(150, page.button.invoke)
+    else:
+        root.after(500, root.quit)
+    assert page.run() is False
+    assert frozen.resumes() == []
+    # No timer goes on asking, and a later start still works.
+    count = len(waits)
+    assert count > 1
+    root.after(150, root.quit)
+    root.mainloop()
+    assert len(waits) == count and frozen.resumes() == []
+    waiting_start(windows, "--lock")
+    assert frozen.resumes() == [LOCK]
+
+
+def test_owner_that_ends_after_the_timeout_is_not_replaced(root, monkeypatch, windows, frozen):
+    """The page has opened up. It must not turn into a locked session by itself."""
+    monkeypatch.setattr(emergency_credential, "lock_allowed", lambda: True)
+    monkeypatch.setattr(start_blocked_app, "RETRY_MS", 20)
+    monkeypatch.setattr(start_blocked_app, "LOCKED_SECONDS", 0.1)
+    monkeypatch.setattr(tk.Misc, "after", whole_milliseconds(tk.Misc.after))
+    start = waiting_start(windows, "--lock")
+    page = start_blocked_app.LockedWait(root, start)
+    root.after(300, lambda: windows.end(frozen.system))
+    root.after(600, root.quit)
+    assert page.run() is False
+    assert not start.owner
+
+
 def whole_milliseconds(after):
     return lambda self, delay, *args: after(self, delay if delay == "idle" else int(delay), *args)
 
@@ -448,7 +621,150 @@ def test_start_without_lock_only_explains(root, monkeypatch, problem):
     instance = Blocked()
     instance.problem = problem
     assert start_blocked_app.resolve(instance, lock=problem != SILENT) is False
+    assert instance.withdrawn == 1
     assert shown == [start_blocked_app.message(problem)]
+
+
+# --- A --lock start during language setup ------------------------------------------------
+
+
+@pytest.fixture
+def setup_run(root, tmp_path, monkeypatch):
+    """Run the app's own start with the real language setup, up to the page it opens.
+
+    ``steps`` run one after the other while the setup is on the screen.
+    """
+    import dictionary
+    import home_app
+    import main
+
+    monkeypatch.setenv("LG_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(config, "LOCK_SCREEN", True)
+    monkeypatch.setattr(dictionary, "is_ready", lambda *_args: True)
+    monkeypatch.setattr(main, "_lock_after_setup", False)
+    monkeypatch.setattr(main, "_closed_for_new_start", False)
+    credential = SimpleNamespace(usable=True)
+    monkeypatch.setattr(emergency_credential, "lock_allowed", lambda: credential.usable)
+    opened = []
+
+    class Page:
+        def __init__(self, window):
+            opened.append(type(self).__name__)
+            window.after(1, window.quit)
+
+    class StudyPage(Page):
+        pass
+
+    class HomePage(Page):
+        pass
+
+    monkeypatch.setattr(main, "StudyMasterApp", StudyPage)
+    monkeypatch.setattr(home_app, "FreeHome", HomePage)
+
+    def run(*steps, allow_lock=True, argv=()):
+        monkeypatch.setattr(sys, "argv", ["main.py", *argv])
+        errors = []
+
+        def step(left):
+            try:
+                left[0]()
+            except Exception as error:
+                errors.append(error)
+                root.quit()
+                return
+            if left[1:]:
+                root.after(50, lambda: step(left[1:]))
+
+        root.after(300, lambda: step(list(steps)))
+        watchdog = root.after(15000, root.quit)
+        main._run_window(root, guest_trial=True, allow_lock=allow_lock)
+        if not errors:
+            try:
+                root.after_cancel(watchdog)
+            except tk.TclError:
+                pass  # the app closed
+        assert not errors, errors
+        return opened
+
+    run.credential = credential
+    run.lock_start = lambda allow_lock=True: main._lock_for_new_start(root, allow_lock=allow_lock)
+    run.press = lambda *labels: press(root, labels)
+    run.finish = [
+        lambda: press(root, ["English"]),
+        lambda: pick_first_language(root),
+        lambda: press(root, ["Start"]),
+    ]
+    return run
+
+
+def all_widgets(parent):
+    for child in parent.winfo_children():
+        yield child
+        yield from all_widgets(child)
+
+
+def press(root, labels):
+    import customtkinter
+
+    buttons = [w for w in all_widgets(root) if isinstance(w, customtkinter.CTkButton)]
+    [b for b in buttons if b.cget("text") in labels][0].invoke()
+
+
+def pick_first_language(root):
+    from tkinter import ttk
+
+    box = [w for w in all_widgets(root) if isinstance(w, ttk.Combobox)][0]
+    box.set(box.cget("values")[0])
+    box.event_generate("<<ComboboxSelected>>")
+
+
+def test_lock_start_during_setup_locks_when_the_setup_is_done(setup_run):
+    answers = []
+    request = lambda: answers.append(setup_run.lock_start())  # noqa: E731
+    assert setup_run(request, request, *setup_run.finish) == ["StudyPage"]
+    assert answers == [True, True]  # the other start may end
+    assert config.language_setup_done()
+
+
+def test_setup_without_a_lock_start_opens_home(setup_run):
+    assert setup_run(*setup_run.finish) == ["HomePage"]
+
+
+def test_emergency_exit_during_setup_cancels_the_lock(setup_run, monkeypatch, root):
+    import ui_common
+
+    monkeypatch.setattr(ui_common.ScreenGuard, "confirm_emergency_exit", lambda _self: True)
+    emergency = lambda: setup_run.press("Thoát khẩn cấp / Emergency exit")  # noqa: E731
+    assert setup_run(setup_run.lock_start, emergency) == []
+    with pytest.raises(tk.TclError):
+        root.winfo_exists()  # the app closed
+
+
+def test_cancelled_emergency_exit_keeps_the_lock(setup_run, monkeypatch):
+    import ui_common
+
+    monkeypatch.setattr(ui_common.ScreenGuard, "confirm_emergency_exit", lambda _self: False)
+    emergency = lambda: setup_run.press("Thoát khẩn cấp / Emergency exit")  # noqa: E731
+    assert setup_run(setup_run.lock_start, emergency, *setup_run.finish) == ["StudyPage"]
+
+
+@pytest.mark.parametrize("when", ["before", "during"])
+def test_no_lock_after_setup_without_a_usable_code(setup_run, when):
+    setup_run.credential.usable = when == "during"
+    lose = lambda: setattr(setup_run.credential, "usable", False)  # noqa: E731
+    assert setup_run(setup_run.lock_start, lose, *setup_run.finish) == ["HomePage"]
+
+
+@pytest.mark.parametrize("argv", [(), ("--lock",)])
+def test_no_lock_after_setup_where_it_is_not_allowed(setup_run, argv):
+    """RC smoke and trial builds never open the locked page."""
+    request = lambda: setup_run.lock_start(allow_lock=False)  # noqa: E731
+    assert setup_run(request, *setup_run.finish, allow_lock=False, argv=argv) == ["HomePage"]
+
+
+def test_no_lock_after_setup_when_the_lock_is_switched_off(setup_run, monkeypatch):
+    monkeypatch.setattr(config, "LOCK_SCREEN", False)
+    assert setup_run(setup_run.lock_start, *setup_run.finish) == ["HomePage"]
 
 
 # --- Real processes of the app (Windows) --------------------------------------------
@@ -520,6 +836,16 @@ class App:
 
     def runs(self):
         return self.process.poll() is None
+
+
+def assert_does_not_lock_when_it_recovers(app):
+    before = time.time()
+    app.tell("resume")
+    deadline = time.monotonic() + START
+    while app.state().get("time", 0) < before + 1 and time.monotonic() < deadline:
+        time.sleep(0.1)
+    time.sleep(3)
+    app.wait(owner=True, home=True, locked=False)
 
 
 @pytest.fixture
@@ -652,13 +978,17 @@ def test_real_lock_start_keeps_the_answers_of_an_unfinished_quiz(start, tmp_path
 
 @windows_only
 @covers_the_screen
-def test_real_lock_start_keeps_the_locked_language_setup(start, tmp_path):
+def test_real_lock_start_during_language_setup(start, tmp_path):
     (tmp_path / "data" / "settings.json").unlink()
     first = start()
     first.wait(owner=True, home=False, locked=True)
     start("--lock").ends()
     assert first.runs()
-    first.wait(owner=True, home=False, locked=True)
+    first.wait(owner=True, home=False, locked=True, study=False)
+    first.tell("setup")
+    first.wait(owner=True, home=False, locked=True, study=True)
+    first.tell("emergency")
+    first.ends()
 
 
 @windows_only
@@ -676,6 +1006,30 @@ def test_real_frozen_app_and_emergency_exit(start, tmp_path):
     assert first.runs()  # never ended by force
     after = {p.name: p.read_bytes() for p in (tmp_path / "data").iterdir() if p.is_file()}
     assert after == before
+    assert_does_not_lock_when_it_recovers(first)
+    start("--lock").ends()  # a new request still works
+    first.wait(owner=True, locked=True)
+
+
+@windows_only
+@covers_the_screen
+def test_real_locked_page_opens_up_and_the_app_recovers(start):
+    """With the real 60 seconds."""
+    first = start()
+    first.wait(owner=True, home=True)
+    first.tell("freeze")
+    time.sleep(1)
+    second = start("--lock")
+    second.wait(owner=False, problem=SILENT, locked=True)
+    opened = time.monotonic() + start_blocked_app.LOCKED_SECONDS + 15
+    while second.state().get("locked", True) and time.monotonic() < opened:
+        time.sleep(0.5)
+    second.wait(locked=False)
+    assert_does_not_lock_when_it_recovers(first)
+    second.tell("close")
+    second.ends()
+    start("--lock").ends()
+    first.wait(owner=True, locked=True)
 
 
 @windows_only

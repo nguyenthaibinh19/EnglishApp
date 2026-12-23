@@ -4,7 +4,8 @@ Usage: python single_instance_child.py STATE_FILE COMMAND_FILE [app arguments]
 
 Runs the real main.py. Writes what the window shows to STATE_FILE and does what
 COMMAND_FILE says: "practice" (opens a quiz and answers one word), "question" (a Windows
-message box), "freeze", "quit", "emergency" (answers the real dialog with LG_TEST_CODE).
+message box), "freeze" (until "resume"), "setup" (finishes the language setup), "close"
+(the button of an opened page), "quit", "emergency" (answers the real dialog with LG_TEST_CODE).
 """
 
 import json
@@ -34,6 +35,7 @@ def write_state(root):
         "owner": instance.owner,
         "problem": instance.problem,
         "locked": bool(guard is not None and guard.enabled),
+        "study": getattr(root, "_study_master", None) is not None,
         "home": getattr(root, "_free_home", None) is not None,
         "time": time.time(),
     }
@@ -67,6 +69,27 @@ def answer_emergency(root):
     buttons[0].invoke()
 
 
+def press(root, *labels):
+    import customtkinter
+
+    for widget in widgets(root):
+        if isinstance(widget, customtkinter.CTkButton) and widget.cget("text") in labels:
+            widget.invoke()
+            return
+    raise AssertionError(f"no button {labels}")
+
+
+def finish_setup(root):
+    from tkinter import ttk
+
+    press(root, "English")
+    box = [w for w in widgets(root) if isinstance(w, ttk.Combobox)][0]
+    box.set(box.cget("values")[0])
+    box.event_generate("<<ComboboxSelected>>")
+    root.update_idletasks()
+    root.after(300, lambda: press(root, "Start"))
+
+
 def practice(root):
     """The quiz that the mistake book opens, left unfinished after one answer."""
     from quiz_app import VocabQuizApp
@@ -96,7 +119,13 @@ def obey(root, command):
 
         root.after(1, lambda: messagebox.askyesno("Test", "Question?", parent=root))
     elif command == "freeze":
-        time.sleep(3600)
+        while not os.path.exists(command_file):
+            time.sleep(0.1)
+        os.remove(command_file)
+    elif command == "setup":
+        finish_setup(root)
+    elif command == "close":
+        press(root, "Đóng", "Close")
     elif command == "quit":
         root.destroy()
     elif command == "emergency":

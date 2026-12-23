@@ -10,12 +10,18 @@ a crash, so nothing stays behind. The name comes from the resolved data folder: 
 staging and RC builds do not block each other, and two paths to one folder do. A later start
 asks the owner through named events to come forward, to lock its page, or to close.
 
+Only one start at a time asks: it holds a second mutex, the turn, and sets its event once.
+It takes the event back when it gives up. Windows gives the event to one process only, so
+either the owner has accepted the request before that, or it never sees it. When the turn is
+free, nobody waits for an answer, and the owner ignores what a crashed start left behind.
+
 Other systems have no installed app; there every process counts as the owner.
 """
 
 import hashlib
 import os
 import sys
+import time
 import tkinter as tk
 
 import app_environment
@@ -114,8 +120,8 @@ class WindowsSystem:
         raise self._ctypes.WinError(self._ctypes.get_last_error())
 
     def release(self, mutex) -> None:
+        """Only the thread that got the mutex can do this."""
         self._kernel.ReleaseMutex(mutex)
-        self._kernel.CloseHandle(mutex)
 
     def session(self) -> int:
         """The Windows session: it differs after Switch user or over Remote Desktop."""
@@ -178,6 +184,8 @@ class Instance:
         self._system = system
         self._name = name
         self._mutex = None
+        self._turn = None
+        self._asking = False  # this process holds the turn
         self._events = {}
         self._session_mark = None
         self.owner = False
@@ -192,6 +200,7 @@ class Instance:
         """
         try:
             self._mutex = self._system.mutex(self._name)
+            self._turn = self._system.mutex(self._name + "-turn")
             if self._system.wait([self._mutex], 0) is not None:
                 self._become_owner()
                 return True
@@ -206,27 +215,64 @@ class Instance:
                     return True
                 self.request = CLOSE  # its window cannot lock this session
             self._system.let_others_take_the_foreground()
-            self._system.wait([self._event(self.request + " done")], 0)  # an old answer
-            return self.ask_again(ANSWER_SECONDS)
+            return self.wait_for_answer(ANSWER_SECONDS)
         except AccessDenied:
             self.problem = DENIED
             return True
 
-    def ask_again(self, seconds: float) -> bool:
-        """Send the request and wait. False: the owner did it, so this process has to end."""
+    def wait_for_answer(self, seconds: float) -> bool:
+        """Send the request, once, and wait. False: the owner did it, so this process ends.
+
+        Without an answer the request stays open. Call this again to go on waiting, or
+        ``withdraw`` to give up.
+        """
+        deadline = time.monotonic() + seconds
+        if not self._asking and not self._ask(seconds):
+            return True
         done = self._event(self.request + " done")
-        self._system.set(self._event(self.request))
-        answer = self._system.wait([done, self._mutex], seconds)
-        if answer == 1:
-            self.problem = ""
-            self._become_owner()
-        elif answer is None:
+        left = max(0.0, deadline - time.monotonic())
+        answer = self._system.wait([done, self._mutex], left)
+        if answer is None:
             self.problem = SILENT
+            return True
+        self.withdraw()
+        if answer == 1:
+            self._become_owner()
         elif self.request == CLOSE:
             self.problem = OTHER_SESSION  # it stays open, because its page is locked
         else:
             return False
         return True
+
+    def _ask(self, seconds: float) -> bool:
+        """Take the turn and send the request. False: became the owner, or no turn yet."""
+        free = self._system.wait([self._mutex, self._turn], seconds)
+        if free is None:
+            self.problem = SILENT
+            return False
+        if free == 0:
+            self._become_owner()
+            return False
+        self._asking = True
+        for kind in (SHOW, LOCK, CLOSE):  # left by a start that crashed
+            self._system.wait([self._event(kind)], 0)
+        self._system.wait([self._event(self.request + " done")], 0)
+        self._system.set(self._event(self.request))
+        return True
+
+    def withdraw(self) -> None:
+        """Take back a request that the owner has not accepted yet."""
+        if self._asking:
+            self._system.wait([self._event(self.request)], 0)
+            self._asking = False
+            self._system.release(self._turn)
+
+    def _requested(self, kind: str) -> bool:
+        """Accept a request of a start that is still waiting for the answer."""
+        if self._system.wait([self._turn], 0) is not None:
+            self._system.release(self._turn)
+            return False
+        return self._system.wait([self._event(kind)], 0) is not None
 
     def _owner_in_this_session(self) -> bool:
         mark = f"{self._name}-session-{self._system.session()}"
@@ -241,6 +287,7 @@ class Instance:
 
     def _become_owner(self) -> None:
         self.owner = True
+        self.problem = ""
         self._session_mark = self._system.event(f"{self._name}-session-{self._system.session()}")
         for kind in (SHOW, LOCK, CLOSE):
             self._event(kind)
@@ -271,7 +318,7 @@ class Instance:
         def poll():
             jobs.clear()
             for kind, action in actions.items():
-                if self._system.wait([self._event(kind)], 0) is None:
+                if not self._requested(kind):
                     continue
                 if action():
                     self._system.set(self._event(kind + " done"))
