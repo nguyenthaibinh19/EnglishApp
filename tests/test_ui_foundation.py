@@ -36,6 +36,7 @@ def test_today_nav_uses_real_plan(tk_root, monkeypatch):
         listening_enabled=False,
     )
     monkeypatch.setattr("home_app.plan_for_language", lambda _code: plan)
+    monkeypatch.setattr("home_app.config.native_code", lambda: "en")
     monkeypatch.setattr(
         "home_app.config.environment_identity",
         lambda: type(

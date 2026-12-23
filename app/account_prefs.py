@@ -195,7 +195,9 @@ def sync_preferences_once(store, client) -> None:
         apply_preferences_to_settings(accepted, from_remote=True)
         return
 
-    # Clean local: adopt remote when present. Never invent a dirty flag here.
+    # Clean local: adopt remote when present. The one local edit it may carry is
+    # the language this account has just picked on the setup screen.
+    setup_native = config.take_setup_native()
     _set_meta_flag(store, "_prefs_server_revision", remote_revision)
     _set_meta_flag(store, "_prefs_base_revision", remote_revision)
     _clear_conflict_meta(store)
@@ -205,6 +207,13 @@ def sync_preferences_once(store, client) -> None:
                 continue
             if key not in local or not _values_equal(local.get(key), remote_values[key]):
                 store.set_preference(key, remote_values[key])
+        if setup_native and setup_native != remote_values.get("native"):
+            apply_preferences_to_settings(
+                {**remote_values, "native": setup_native}, from_remote=True
+            )
+            persist_account_preferences(store)
+            sync_preferences_once(store, client)
+            return
         apply_preferences_to_settings(remote_values, from_remote=True)
         return
 
@@ -220,7 +229,7 @@ def sync_preferences_once(store, client) -> None:
         seed = {
             "study_languages": [languages.default_study_code()],
             "reading_level": "A2",
-            "native": "vi",
+            "native": setup_native or "vi",
             "activities": activities,
         }
         for key, value in seed.items():

@@ -45,7 +45,7 @@ ctk.deactivate_automatic_dpi_awareness()
 ctk.set_appearance_mode("light")
 
 PREVIEW_WIDTH = 560
-PREVIEW_HEIGHT = 720
+PREVIEW_HEIGHT = 800
 
 
 def speech_for_sentence(exercise, phase: str) -> SpeechPlan:
@@ -121,7 +121,7 @@ class SentencePracticeApp:
         )
         if not self.guard.enabled:
             try:
-                self.window.geometry(f"{PREVIEW_WIDTH}x{PREVIEW_HEIGHT}")
+                ui_foundation.size_window(self.window, PREVIEW_WIDTH, PREVIEW_HEIGHT)
                 self.window.minsize(480, 600)
                 self.window.configure(bg=ui_foundation.COLOR_BG)
             except tk.TclError:

@@ -658,6 +658,8 @@ def save_language_choices(native: str, codes) -> list:
         chosen = [languages.default_study_code()]
     payload = _read_settings()
     payload["native"] = "en" if str(native).strip().lower() == "en" else "vi"
+    # The first sync would replace this choice with the account's older one.
+    payload["native_chosen_by"] = _account_id(payload)
     payload["study_languages"] = chosen
     if str(payload.get("language") or "").strip().lower() not in chosen:
         payload["language"] = chosen[0]
@@ -670,9 +672,34 @@ def set_native(code: str) -> str:
     chosen = "en" if str(code).strip().lower() == "en" else "vi"
     payload = _read_settings()
     payload["native"] = chosen
+    payload.pop("native_chosen_by", None)
     payload.pop("emergency_password", None)
     _write_settings(payload)
+    try:
+        from account_prefs import mark_preferences_dirty
+
+        # Without this the next sync brings the previous language back.
+        mark_preferences_dirty()
+    except Exception:
+        pass
     return chosen
+
+
+def _account_id(payload: dict) -> int:
+    try:
+        return int(payload.get("account_user_id") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def take_setup_native() -> str:
+    """The language picked at setup by the signed-in account, once. Else ""."""
+    payload = _read_settings()
+    if "native_chosen_by" not in payload:
+        return ""
+    owner = payload.pop("native_chosen_by")
+    _write_settings(payload)
+    return native_code() if owner and owner == _account_id(payload) else ""
 
 
 # Phần ngoài từ vựng. Thêm mục vào đây khi có dạng bài mới.

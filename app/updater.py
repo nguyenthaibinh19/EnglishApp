@@ -13,6 +13,7 @@ import urllib.request
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+import brand
 import config
 import ui_common
 
@@ -184,7 +185,7 @@ def _offer(window, tag: str, url: str, expected_size: int = 0, kind: str = "exe"
     try:
         agreed = bool(
             messagebox.askyesno(
-                config.APP_NAME,
+                brand.NAME,
                 config.ui(
                     f"Đã có phiên bản mới {tag}.\n\n"
                     "Bấm Có để cập nhật. App sẽ tự mở lại khi xong.",
@@ -339,7 +340,7 @@ def _download_and_restart(
     window, url: str, restore_topmost: bool, expected_size: int = 0, kind: str = "exe"
 ):
     dialog = tk.Toplevel(window)
-    dialog.title(config.APP_NAME)
+    dialog.title(brand.NAME)
     dialog.resizable(False, False)
     dialog.transient(window)
     try:
@@ -367,7 +368,7 @@ def _download_and_restart(
             _swap_and_restart(path)
         except OSError as error:
             messagebox.showerror(
-                config.APP_NAME,
+                brand.NAME,
                 config.ui(f"Không cài được bản mới:\n{error}", f"Couldn't install the update:\n{error}"),
                 parent=window,
             )
@@ -382,7 +383,7 @@ def _download_and_restart(
         except tk.TclError:
             pass
         messagebox.showerror(
-            config.APP_NAME,
+            brand.NAME,
             config.ui(f"Không tải được bản mới:\n{error}", f"Couldn't download the update:\n{error}"),
             parent=window,
         )

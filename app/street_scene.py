@@ -52,7 +52,7 @@ LIGHT = {
 FOX_COLORS = {
     "K": INK, "O": FUR, "L": "#EC8C56", "R": "#B85126", "C": CREAM,
     "S": NAVY, "B": "#3D5A94", "D": "#1C2C4F", "A": LAMP, "G": "#FFE6A8",
-    "P": "#F1A69B",
+    "P": "#F1A69B", "W": WHITE, "E": INK,
 }  # fmt: skip
 
 FOX_RIDING = (
@@ -72,6 +72,51 @@ FOX_RIDING = (
     "....KOOOCCCOOOOKKOOK..",
 )
 
+FOX_WAITING = (
+    # tail down, tail up, blink
+    (
+        "....KK..........KK....",
+        "...KCKK........KKCK...",
+        "...KCOKK......KKOCK...",
+        "...KOOKKKKKKKKKKOOK...",
+        "...KOOLLOOOOOOLLOOK...",
+        "...KOOOOOOOOOOOOOOK...",
+        "...KOOWEOOOOOOWEOOK...",
+        "...KOEEOOOOOOOOEEOK...",
+        "..KOPCCCOKKKKOCCCPK...",
+        "...KKCCCCCCCCCCCCKK...",
+        ".....KKSSSSSSSSKK.....",
+        ".....KSBBSSSSSSDK..KK.",
+        ".....KOOCCCSSSDKK.KCCK",
+        "....KOOOCCCSSDKK.KCCOK",
+        "....KOOOCCCOOOOKKKOOK.",
+        "....KOOOCCOOOOOOKOOK..",
+        "....KKKROOOOOOOROKK...",
+        ".....KKK..KKKK.KKK....",
+    ),
+    (
+        "....KK..........KK....",
+        "...KCKK........KKCK...",
+        "...KCOKK......KKOCK...",
+        "...KOOKKKKKKKKKKOOK...",
+        "...KOOLLOOOOOOLLOOK...",
+        "...KOOOOOOOOOOOOOOK...",
+        "...KOOWEOOOOOOWEOOK...",
+        "...KOEEOOOOOOOOEEOK...",
+        "..KOPCCCOKKKKOCCCPK...",
+        "...KKCCCCCCCCCCCCKK.KK",
+        ".....KKSSSSSSSSKK..KCK",
+        ".....KSBBSSSSSSDK.KCCK",
+        ".....KOOCCCSSSDKKKCOOK",
+        "....KOOOCCCSSDKKKOOOK.",
+        "....KOOOCCCOOOOKKOOK..",
+        "....KOOOCCOOOOOOKKK...",
+        "....KKKROOOOOOORK.....",
+        ".....KKK..KKKKKK......",
+    ),
+)
+FOX_BLINK = {6: "...KOOOOOOOOOOOOOOK...", 7: "...KOKKOOOOOOOOOKKK..."}
+
 WHEEL_RING = (
     (2, 0), (3, 0), (4, 0), (1, 1), (5, 1), (0, 2), (6, 2), (0, 3), (6, 3),
     (0, 4), (6, 4), (1, 5), (5, 5), (2, 6), (3, 6), (4, 6),
@@ -81,9 +126,6 @@ WHEEL_RING = (
 HOUSES_MIN_ROWS = 62
 FULL_ROWS = 84
 MIN_ROWS = 24
-
-# How far the street fades into the page behind reading and exercises.
-CALM = 0.6
 
 IDLE_MS = 160
 RIDE_MS = 45
@@ -125,14 +167,16 @@ def _mix(a: str, b: str, t: float) -> str:
 
 
 class Street:
-    """One street as RGB rows. ``calm`` fades it into the page color."""
+    """One street as RGB rows. ``fox`` seats the fox beside the parked bike."""
 
-    def __init__(self, width: int, rows: int, light: str, page: str, calm: float = 0.0):
+    def __init__(
+        self, width: int, rows: int, light: str, page: str, fox: bool = False
+    ):
         self.w = width
         self.h = rows
         self.light = LIGHT[light]
         self.page = page
-        self.calm = calm
+        self.fox = fox
         self.t = 0
         self.ride_x: float | None = None
         self._ride_wrapped = False
@@ -217,7 +261,7 @@ class Street:
         found = self._colors.get(key)
         if found is None:
             shown = _mix(color, self.light["tint"], self.light["amount"] * k)
-            found = bytes(_rgb(_mix(shown, self.page, self.calm)))
+            found = bytes(_rgb(shown))
             self._colors[key] = found
         return found
 
@@ -415,15 +459,28 @@ class Street:
             self._duck()
         if self.ride_x is not None:
             hop = t // 3 % 2
-            top = self.ground - 24 - hop
-            for j, row in enumerate(FOX_RIDING):
-                for i, key in enumerate(row):
-                    if key != ".":
-                        r(_round(self.ride_x) - 1 + i, top + j, 1, 1, FOX_COLORS[key], 0)
+            self._sprite(FOX_RIDING, self.ride_x - 1, self.ground - 24 - hop)
             self._bike(self.ride_x, spinning=True)
         elif self.has_houses:
             self._bike(self.bike_x)
+        if self.fox and self.ride_x is None:
+            self._waiting_fox()
         return b"P6 %d %d 255\n" % (self.w, self.h) + bytes(self._buf)
+
+    def _sprite(self, rows, x: float, y: int) -> None:
+        left = _round(x)
+        for j, row in enumerate(rows):
+            for i, key in enumerate(row):
+                if key != ".":
+                    self._rect(left + i, y + j, 1, 1, FOX_COLORS[key], 0)
+
+    def _waiting_fox(self) -> None:
+        rows = FOX_WAITING[1 if self.t // 6 % 4 == 2 else 0]
+        if self.t % 40 in (38, 39):
+            rows = [FOX_BLINK.get(j, row) for j, row in enumerate(rows)]
+        # Between the bike and the mill, or under the tree when that is too tight.
+        roomy = self.mill_x is None or self.mill_x - self.bike_x > 62
+        self._sprite(rows, self.bike_x + (24 if roomy else -23), self.ground - 18)
 
     def _sails(self) -> None:
         r, x = self._rect, self.mill_x
@@ -529,17 +586,16 @@ def motion_allowed() -> bool:
 class StreetScene(tk.Canvas):
     """The street along the bottom of a page. It fills whatever room it gets.
 
-    ``calm`` (0 to 1) fades it into the page and keeps it still, for screens
-    where the learner is reading or answering.
+    ``fox`` seats the fox by the road, for pages that do not show it elsewhere.
     """
 
-    def __init__(self, parent, *, page: str, calm: float = 0.0, height: int = 1):
+    def __init__(self, parent, *, page: str, fox: bool = False, height: int = 1):
         super().__init__(
             parent, bg=page, bd=0, highlightthickness=0, height=height, takefocus=0
         )
         self._page = page
-        self._calm = calm
-        self._moving = not calm and motion_allowed()
+        self._fox = fox
+        self._moving = motion_allowed()
         self._street: Street | None = None
         self._zoom = 0
         self._small = self._shown = None
@@ -571,14 +627,9 @@ class StreetScene(tk.Canvas):
         if self._moving and self._street is not None and self._tick_job is None:
             self._tick_job = self.after(IDLE_MS, self._tick)
 
-    def fit(self, content: int, low: int, high: int, *, calm: float) -> None:
+    def fit(self, content: int, low: int, high: int) -> None:
         """Take what a page leaves after ``content`` pixels, from low to high."""
         self._limits = (content, low, high)
-        if calm != self._calm:
-            self._calm = calm
-            self._moving = not calm and motion_allowed()
-            if self._size[0]:
-                self._schedule_layout()
         self._use_page_height(self.master.winfo_height())
 
     def follow(self, page, *, content: int, low: int, high: int) -> None:
@@ -589,7 +640,7 @@ class StreetScene(tk.Canvas):
                 self._use_page_height(event.height)
 
         tk.Misc.bind(page, "<Configure>", on_resize, add="+")
-        self.fit(content, low, high, calm=self._calm)
+        self.fit(content, low, high)
 
     def _use_page_height(self, page_height: int) -> None:
         if self._limits is None:
@@ -628,7 +679,7 @@ class StreetScene(tk.Canvas):
             rows,
             light_for_hour(datetime.now().hour),
             self._page,
-            self._calm,
+            self._fox,
         )
         self._shown = tk.PhotoImage(
             master=self,
@@ -683,25 +734,27 @@ class StreetScene(tk.Canvas):
             self._cancel("_tick_job")
 
 
-def add_street(parent, *, calm: float = 0.0, height: int = 1, page: str | None = None):
+def add_street(
+    parent, *, fox: bool = False, height: int = 1, page: str | None = None
+):
     """A street widget to pack, or None when it cannot be drawn."""
     try:
         return StreetScene(
-            parent, page=page or ui_foundation.COLOR_BG, calm=calm, height=height
+            parent, page=page or ui_foundation.COLOR_BG, fox=fox, height=height
         )
     except (tk.TclError, AttributeError, TypeError, RuntimeError) as error:
         _LOGGER.debug("Street scene was not created: %s", error)
         return None
 
 
-def pack_street(page, *, content: int, low: int, high: int, calm: float = 0.0):
+def pack_street(page, *, content: int, low: int, high: int, fox: bool = False):
     """Put a street along the foot of ``page``, after what is already packed.
 
     Packing it last matters: Tk shrinks the last widget first, so a long answer
     or a small window takes the street away and never a button. Returns None when
     it cannot be drawn, and the page then looks as it did without it.
     """
-    street = add_street(page, calm=calm, height=low)
+    street = add_street(page, fox=fox, height=low)
     if street is None:
         return None
     try:

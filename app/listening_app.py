@@ -77,7 +77,7 @@ class ListeningApp:
             pass
         window.title(f"{brand.NAME} — {config.ui('Nghe', 'Listening')}")
         if not locked:
-            window.geometry("600x640")
+            window.geometry("600x700")
             try:
                 window.minsize(500, 440)
             except tk.TclError:
@@ -107,7 +107,7 @@ class ListeningApp:
             )
             self.body.pack(fill=tk.BOTH, expand=True)
             street_scene.pack_street(
-                self.root.master, content=540, low=1, high=192, calm=street_scene.CALM
+                self.root.master, content=560, low=1, high=400, fox=True
             )
         else:
             self.root = ttk.Frame(window, padding=ui_common.PAD_PAGE)

@@ -32,6 +32,9 @@ FUTURE_EXERCISE_KINDS = (
 ACTIVE_EXERCISE_KIND = "independent_typing"
 
 
+COLUMN_WIDTH = 820
+
+
 class IndependentTyping:
     """One meaning, one typed answer. This is the only exercise this wave shows."""
 
@@ -290,17 +293,23 @@ class StudyCardShell:
         bind_activation(self.sentence_button)
         bind_activation(self.hear_button)
         self.exercise.frame.pack(side=tk.TOP, fill=tk.X, padx=18, pady=(14, 8))
-        # Quiet while the learner answers; show_complete brings it to life.
+        # The fox waits by the road and rides past after a right answer.
         self.street = street_scene.pack_street(
-            parent.winfo_toplevel(),
-            content=600,
-            low=72,
-            high=252,
-            calm=street_scene.CALM,
+            parent.winfo_toplevel(), content=630, low=72, high=400, fox=True
         )
 
     def pack(self, **kwargs) -> None:
         self.host.pack(**kwargs)
+        # On a full screen the exercise stays a readable column, not a wide sheet.
+        tk.Misc.bind(self.host.master, "<Configure>", self._center_column, add="+")
+
+    def _center_column(self, event) -> None:
+        try:
+            if event.widget is self.host.master:
+                side = max(0, (event.width - COLUMN_WIDTH) // 2)
+                self.host.pack_configure(padx=side)
+        except tk.TclError:
+            pass
 
     def set_stage(self, text: str) -> None:
         self.stage.configure(text=text or "")
@@ -386,6 +395,8 @@ class StudyCardShell:
         if tone == "empty":
             self.exercise.focus_answer()
             return
+        if tone == "ok" and self.street is not None:
+            self.street.ride()
         self.exercise.set_enabled(False)
         self.hint_button.configure(state="disabled")
         self.hint_button.pack_forget()
@@ -416,7 +427,7 @@ class StudyCardShell:
         if celebrate:
             self.celebration.pack(side=tk.TOP, pady=(28, 8))
             if self.street is not None:
-                self.street.fit(420, 72, 336, calm=0)
+                self.street.fit(420, 72, 400)
                 self.street.ride()
         else:
             self.celebration.pack_forget()

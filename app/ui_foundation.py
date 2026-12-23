@@ -7,10 +7,12 @@ answers, write SRS, or complete a study session.
 from __future__ import annotations
 
 import logging
+import sys
 import tkinter as tk
 from typing import Callable, Optional
 
 import brand
+import config
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,8 +48,11 @@ COLOR_DANGER_SOFT = COLOR_ERROR_BG
 COLOR_DANGER_SOFT_HOVER = "#F2D5CA"
 COLOR_NEUTRAL_BTN = COLOR_SAND
 COLOR_NEUTRAL_BTN_HOVER = "#E9E2D6"
-COLOR_SCROLLBAR = "#D5D0C5"
-COLOR_SCROLLBAR_HOVER = "#B9B3A6"
+COLOR_SCROLLBAR = "#93A7BF"
+COLOR_SCROLLBAR_HOVER = "#6F86A3"
+
+# Pixels per wheel step; one notch on Windows is 20 steps.
+WHEEL_STEP = 4
 
 _CTK_INITIALIZED = False
 
@@ -421,15 +426,46 @@ def ctk_dialog_buttons(
 
 
 def ctk_scrollable(parent: tk.Misc, *, fg_color: str = COLOR_BG):
-    """Warm scrollable frame with muted scrollbar colors."""
+    """Scrollable page with a bar that is easy to see and to grab."""
     ctk = init_ctk()
-    return ctk.CTkScrollableFrame(
+    frame = ctk.CTkScrollableFrame(
         parent,
         fg_color=fg_color,
         corner_radius=0,
         scrollbar_button_color=COLOR_SCROLLBAR,
         scrollbar_button_hover_color=COLOR_SCROLLBAR_HOVER,
     )
+    # CustomTkinter 5.2.2 has no public option for either of these. On Windows
+    # it moves 20 steps of one pixel for a wheel notch, which feels stuck.
+    try:
+        frame._scrollbar.configure(width=20)
+        if sys.platform == "win32":
+            frame._parent_canvas.configure(yscrollincrement=WHEEL_STEP)
+    except (AttributeError, tk.TclError, ValueError):
+        pass
+    return frame
+
+
+def size_window(window: tk.Misc, width: int, height: int) -> None:
+    """Open at this size, or shorter when the screen has less room."""
+    height = min(height, window.winfo_screenheight() - 90)
+    window.geometry(f"{width}x{height}")
+
+
+def bilingual(widget, vi: str, en: str):
+    """Give a widget a text that follows the learner's language."""
+    widget.ui_text = (vi, en)
+    widget.configure(text=config.ui(vi, en))
+    return widget
+
+
+def respeak(widget: tk.Misc) -> None:
+    """Show every ``bilingual`` text under ``widget`` in the current language."""
+    pair = getattr(widget, "ui_text", None)
+    if pair is not None:
+        widget.configure(text=config.ui(*pair))
+    for child in widget.winfo_children():
+        respeak(child)
 
 
 def ctk_card(
@@ -437,7 +473,7 @@ def ctk_card(
     *,
     fg_color: str = COLOR_CARD,
     corner_radius: int = 16,
-    border_width: int = 1,
+    border_width: int = 0,
     border_color: str = COLOR_BORDER,
 ):
     """Rounded card matching Today / Adaptive / Sentence surfaces."""

@@ -167,6 +167,8 @@ def write_diagnostics_failure_evidence(*, reason: str) -> str:
 
 
 class StudyMasterApp:
+    _shown_native = ""  # the language the static texts were drawn in
+
     def __init__(self, root: tk.Tk, on_finished=None, prefer_adaptive: bool = False):
         ui_common.reset_window(root)
         self.root = root
@@ -278,6 +280,7 @@ class StudyMasterApp:
         shell = ctk.CTkFrame(self.root, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
         shell.pack(fill=tk.BOTH, expand=True)
         self._shell = shell
+        self._shown_native = config.native_code()
         try:
             tk.Misc.bind(shell, "<Destroy>", self._cancel_pending_jobs, add="+")
         except (tk.TclError, AttributeError):
@@ -350,15 +353,14 @@ class StudyMasterApp:
         self.lang_list = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
         self.lang_list.pack(anchor="w", fill=tk.X, pady=(0, 8))
 
-        self.early_button = ui_foundation.ctk_secondary_button(
-            card,
-            config.ui(
-                "Bài đọc không kết nối được. Kết thúc sớm",
-                "Reading couldn't connect. Finish early",
+        # ``speak`` keeps the pair, so changing the language redraws the text.
+        speak = ui_foundation.bilingual
+        self.early_button = speak(
+            ui_foundation.ctk_secondary_button(
+                card, "", self._skip_reading, height=36, font_size=12
             ),
-            self._skip_reading,
-            height=36,
-            font_size=12,
+            "Bài đọc không kết nối được. Kết thúc sớm",
+            "Reading couldn't connect. Finish early",
         )
 
         # What to study: extra parts and languages in one place.
@@ -366,30 +368,34 @@ class StudyMasterApp:
         activities_card.pack(anchor="w", fill=tk.X, pady=(0, 12))
         activities = ctk.CTkFrame(activities_card, fg_color="transparent", corner_radius=0)
         activities.pack(fill=tk.X, padx=18, pady=16)
-        ui_foundation.ctk_label(
-            activities,
-            config.ui("Bạn muốn học gì?", "What do you want to study?"),
-            size=15,
-            weight="bold",
+        speak(
+            ui_foundation.ctk_label(activities, "", size=15, weight="bold"),
+            "Bạn muốn học gì?",
+            "What do you want to study?",
         ).pack(anchor="w", pady=(0, 8))
         parts = ctk.CTkFrame(activities, fg_color="transparent", corner_radius=0)
         parts.pack(anchor="w", fill=tk.X)
         self.vocab_required = tk.BooleanVar(value=True)
-        ui_foundation.ctk_checkbox(
-            parts,
-            config.ui("Từ vựng (luôn có)", "Vocabulary (always on)"),
-            variable=self.vocab_required,
-            state="disabled",
+        speak(
+            ui_foundation.ctk_checkbox(
+                parts, "", variable=self.vocab_required, state="disabled"
+            ),
+            "Từ vựng (luôn có)",
+            "Vocabulary (always on)",
         ).pack(side=tk.LEFT)
         self.activity_vars = {}
         for activity in config.OPTIONAL_ACTIVITIES:
             variable = tk.BooleanVar(value=config.activity_enabled(activity["id"]))
             self.activity_vars[activity["id"]] = variable
-            ui_foundation.ctk_checkbox(
-                parts,
-                config.ui(activity["vi"], activity["en"]),
-                variable=variable,
-                command=lambda activity_id=activity["id"]: self._on_activity_toggled(activity_id),
+            speak(
+                ui_foundation.ctk_checkbox(
+                    parts,
+                    "",
+                    variable=variable,
+                    command=lambda activity_id=activity["id"]: self._on_activity_toggled(activity_id),
+                ),
+                activity["vi"],
+                activity["en"],
             ).pack(side=tk.LEFT, padx=(20, 0))
 
         # Keep ttk.Combobox for native/add pickers so ScreenGuard popdown tracking
@@ -423,17 +429,14 @@ class StudyMasterApp:
         self.add_box.pack(side=tk.LEFT, padx=(8, 0))
         self.guard.track_combobox(self.add_box)
         self.add_box.bind("<<ComboboxSelected>>", self._on_add_language)
-        ui_foundation.ctk_label(
-            activities,
-            config.ui(
-                "Bấm Bỏ nếu bạn chưa muốn học một tiếng. Từ đã lưu vẫn còn, "
-                "chỉ từ điển phải tải lại khi bạn thêm lại tiếng đó.",
-                "Press Remove to pause a language. Your saved words stay. Only its "
-                "dictionary has to be downloaded again when you add it back.",
+        speak(
+            ui_foundation.ctk_label(
+                activities, "", size=12, muted=True, wraplength=780
             ),
-            size=12,
-            muted=True,
-            wraplength=780,
+            "Bấm Bỏ nếu bạn chưa muốn học một tiếng. Từ đã lưu vẫn còn, "
+            "chỉ từ điển phải tải lại khi bạn thêm lại tiếng đó.",
+            "Press Remove to pause a language. Your saved words stay. Only its "
+            "dictionary has to be downloaded again when you add it back.",
         ).pack(anchor="w", pady=(12, 0))
 
         self._build_language_rows()
@@ -455,27 +458,29 @@ class StudyMasterApp:
             self.sync_row, "", size=12, color=ui_common.COLOR_WARN, wraplength=480
         )
         self.sync_status_label.bind("<Destroy>", self._cancel_sync_refresh, add="+")
-        self.vocab_conflict_button = ui_foundation.ctk_secondary_button(
-            self.sync_row,
-            config.ui("Chọn bản từ vựng muốn giữ", "Choose which words to keep"),
-            self._open_sync_conflicts,
-            height=32,
-            font_size=12,
+        self.vocab_conflict_button = speak(
+            ui_foundation.ctk_secondary_button(
+                self.sync_row, "", self._open_sync_conflicts, height=32, font_size=12
+            ),
+            "Chọn bản từ vựng muốn giữ",
+            "Choose which words to keep",
         )
-        self.prefs_conflict_button = ui_foundation.ctk_secondary_button(
-            self.sync_row,
-            config.ui("Chọn cài đặt muốn giữ", "Choose which settings to keep"),
-            self._open_prefs_conflict,
-            height=32,
-            font_size=12,
+        self.prefs_conflict_button = speak(
+            ui_foundation.ctk_secondary_button(
+                self.sync_row, "", self._open_prefs_conflict, height=32, font_size=12
+            ),
+            "Chọn cài đặt muốn giữ",
+            "Choose which settings to keep",
         )
 
         self.support_row = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
         self.support_row.pack(anchor="w", fill=tk.X, pady=(4, 0))
-        ui_foundation.ctk_text_button(
-            self.support_row,
-            config.ui("Thông tin hỗ trợ", "Support details"),
-            self._open_environment_details,
+        speak(
+            ui_foundation.ctk_text_button(
+                self.support_row, "", self._open_environment_details
+            ),
+            "Thông tin hỗ trợ",
+            "Support details",
         ).pack(side=tk.LEFT)
 
         self.emergency_button = ui_foundation.ctk_danger_button(
@@ -682,6 +687,16 @@ class StudyMasterApp:
             self.native_var.set(config.native_label())
             return
         config.set_native(native)
+        self._follow_native_language()
+
+    def _follow_native_language(self) -> None:
+        """Redraw this page after the learner or another device changed it."""
+        if self._shown_native in ("", config.native_code()):
+            return
+        self._shown_native = config.native_code()
+        self.native_var.set(config.native_label())
+        ui_foundation.respeak(self._shell)
+        self.account_panel.refresh(notify=False)
         self._build_language_rows()
         self._refresh_status()
 
@@ -1020,6 +1035,7 @@ class StudyMasterApp:
                 pass
         if not self._sync_label_alive():
             return
+        self._follow_native_language()
         label = self.sync_status_label
         vocab_conflicts, prefs_conflict = self._open_conflicts()
         # The account card already tells the sync state. This line only asks.
@@ -2429,7 +2445,7 @@ def _stop_before_startup(message: str) -> None:
     try:
         root = tk.Tk()
         root.withdraw()
-        messagebox.showerror(config.APP_NAME, message)
+        messagebox.showerror(brand.NAME, message)
         root.destroy()
     except Exception:
         pass
@@ -2501,7 +2517,7 @@ def main():
     except Exception as error:
         root = tk.Tk()
         root.withdraw()
-        messagebox.showerror(config.APP_NAME, f"Không cài được ứng dụng:\n{error}")
+        messagebox.showerror(brand.NAME, f"Không cài được ứng dụng:\n{error}")
         root.destroy()
         return
     if not stay:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+import brand
 import config
 import ui_common
 import ui_foundation
@@ -157,7 +158,7 @@ class VocabularyLibraryApp:
         self.detail_window = None
 
         self.window.title(
-            f"{config.APP_NAME} — "
+            f"{brand.NAME} — "
             + config.ui("Từ", "Words")
             + f" · {config.language_name(self.language_code)}"
         )
@@ -684,7 +685,7 @@ class WordDetailApp:
         self._bound_language = str(language_code or "").strip().lower()
         self._bound_account = str(bound_account or _session_binding_key())
 
-        self.window.title(f"{config.APP_NAME} — {detail.word}")
+        self.window.title(f"{brand.NAME} — {detail.word}")
         ui_foundation.init_ctk()
         ui_foundation.paint_root(window)
         try:
@@ -1024,7 +1025,7 @@ class WordDetailApp:
         index, entry, err = self._resolve_bound_entry()
         if err or entry is None:
             if err:
-                messagebox.showinfo(config.APP_NAME, err, parent=self.window)
+                messagebox.showinfo(brand.NAME, err, parent=self.window)
             return
         if self.practice_window is not None:
             try:
@@ -1102,7 +1103,7 @@ class WordDetailApp:
         index, entry, err = self._resolve_bound_entry()
         if err or entry is None:
             if err:
-                messagebox.showinfo(config.APP_NAME, err, parent=self.window)
+                messagebox.showinfo(brand.NAME, err, parent=self.window)
             return
         from vocabulary_enrichment import EnrichmentRequest, VocabularyEnrichmentService
         from vocabulary_model import entry_part_of_speech
@@ -1195,7 +1196,7 @@ class WordDetailApp:
             index, current, err = self._resolve_bound_entry()
             if err or current is None:
                 if err:
-                    messagebox.showinfo(config.APP_NAME, err, parent=self.window)
+                    messagebox.showinfo(brand.NAME, err, parent=self.window)
                 return
             updates = apply_enrichment(current, draft, selection)
             if updates:
@@ -1219,7 +1220,7 @@ class WordDetailApp:
         index, entry, err = self._resolve_bound_entry()
         if err or entry is None:
             if err:
-                messagebox.showinfo(config.APP_NAME, err, parent=self.window)
+                messagebox.showinfo(brand.NAME, err, parent=self.window)
             return
         ctk = ui_foundation.init_ctk()
         dialog = tk.Toplevel(self.window)
@@ -1316,7 +1317,7 @@ class WordDetailApp:
         index, entry, err = self._resolve_bound_entry()
         if err or entry is None:
             if err:
-                messagebox.showinfo(config.APP_NAME, err, parent=self.window)
+                messagebox.showinfo(brand.NAME, err, parent=self.window)
             return
         if not messagebox.askyesno(
             config.ui("Xóa từ", "Delete word"),
@@ -1331,7 +1332,7 @@ class WordDetailApp:
         index, entry, err = self._resolve_bound_entry()
         if err or entry is None or index is None:
             if err:
-                messagebox.showinfo(config.APP_NAME, err, parent=self.window)
+                messagebox.showinfo(brand.NAME, err, parent=self.window)
             return
         self.store.delete(index)
         if callable(self.on_changed):

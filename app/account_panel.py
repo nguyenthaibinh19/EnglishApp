@@ -128,8 +128,10 @@ class AccountPanel:
 
         # Settings already prints the section title above an embedded panel.
         if not self.embedded:
-            ui_foundation.ctk_label(
-                inner, config.ui("Tài khoản", "Account"), size=14, weight="bold"
+            ui_foundation.bilingual(
+                ui_foundation.ctk_label(inner, "", size=14, weight="bold"),
+                "Tài khoản",
+                "Account",
             ).pack(anchor="w", pady=(0, 4))
 
         self.status_label = ui_foundation.ctk_label(
@@ -148,7 +150,7 @@ class AccountPanel:
         buttons.pack(anchor="w", fill=tk.X)
         self.login_button = ui_foundation.ctk_primary_button(
             buttons,
-            config.ui("Đăng nhập", "Log in"),
+            "",
             self._login,
             height=34,
             font_size=12,
@@ -156,19 +158,25 @@ class AccountPanel:
         )
         self.logout_button = ui_foundation.ctk_quiet_button(
             buttons,
-            config.ui("Đăng xuất", "Log out"),
+            "",
             self._logout,
             height=34,
             font_size=12,
         )
         self.switch_button = ui_foundation.ctk_secondary_button(
             buttons,
-            config.ui("Đổi tài khoản", "Switch account"),
+            "",
             self._switch,
             height=34,
             font_size=12,
             corner_radius=10,
         )
+        for button, vi, en in (
+            (self.login_button, "Đăng nhập", "Log in"),
+            (self.logout_button, "Đăng xuất", "Log out"),
+            (self.switch_button, "Đổi tài khoản", "Switch account"),
+        ):
+            ui_foundation.bilingual(button, vi, en)
         self.refresh()
 
     def pack(self, **kwargs):

@@ -37,7 +37,7 @@ from vocabulary_model import entry_example
 # Compact study card. Four choices plus the whole-word line need more than the
 # legacy 560×520 quiz, so this preview is 560×640. Minimum is 480×560.
 PREVIEW_WIDTH = 560
-PREVIEW_HEIGHT = 690
+PREVIEW_HEIGHT = 780
 
 
 class AdaptiveVocabularyApp:
@@ -109,7 +109,7 @@ class AdaptiveVocabularyApp:
         # the compact size when unlocked; locked fullscreen stays full-screen.
         if not self.guard.enabled:
             try:
-                self.window.geometry(f"{PREVIEW_WIDTH}x{PREVIEW_HEIGHT}")
+                ui_foundation.size_window(self.window, PREVIEW_WIDTH, PREVIEW_HEIGHT)
                 self.window.minsize(480, 560)
                 self.window.configure(bg=ui_foundation.COLOR_BG)
             except tk.TclError:

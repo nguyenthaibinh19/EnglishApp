@@ -29,18 +29,17 @@ from home_viewmodel import HomeViewModel, build_home_view_model
 class _ShortcutCard(ctk.CTkFrame):
     """Two-line destination. Title and subtitle use different type sizes."""
 
-    def __init__(self, parent, title: str, subtitle: str, command):
+    def __init__(self, parent, title: tuple, subtitle: tuple, command):
         super().__init__(
             parent,
             fg_color=ui_foundation.COLOR_CARD,
             corner_radius=16,
-            border_width=1,
-            border_color=ui_foundation.COLOR_BORDER,
+            border_width=0,
         )
         self._command = command
         self._title = ctk.CTkLabel(
             self,
-            text=title,
+            text="",
             font=ui_foundation.ctk_font(15, "bold"),
             text_color=ui_foundation.COLOR_TEXT,
             fg_color=ui_foundation.COLOR_CARD,
@@ -49,13 +48,15 @@ class _ShortcutCard(ctk.CTkFrame):
         self._title.pack(anchor="w", padx=16, pady=(12, 0))
         self._subtitle = ctk.CTkLabel(
             self,
-            text=subtitle,
+            text="",
             font=ui_foundation.ctk_font(12),
             text_color=ui_foundation.COLOR_MUTED,
             fg_color=ui_foundation.COLOR_CARD,
             anchor="w",
         )
         self._subtitle.pack(anchor="w", padx=16, pady=(0, 12))
+        ui_foundation.bilingual(self._title, *title)
+        ui_foundation.bilingual(self._subtitle, *subtitle)
         for widget in (self, self._title, self._subtitle):
             widget.bind("<Button-1>", self._on_click, add="+")
 
@@ -90,6 +91,8 @@ class _ShortcutCard(ctk.CTkFrame):
 class FreeHome:
     """Manual-launch dashboard: plan preview + start study + quick actions."""
 
+    _shown_native = ""  # the language the static texts were drawn in
+
     def __init__(self, root: tk.Tk):
         ui_common.reset_window(root)
         self.root = root
@@ -103,7 +106,7 @@ class FreeHome:
 
         self.root.title(brand.NAME)
         brand.set_window_icon(root)
-        self.root.geometry("560x690")
+        ui_foundation.size_window(self.root, 560, 690)
         self.root.minsize(500, 600)
         self.root.resizable(True, True)
         ui_foundation.paint_root(root)
@@ -132,17 +135,18 @@ class FreeHome:
         foot.pack(side=tk.BOTTOM, fill=tk.X)
         nav = ctk.CTkFrame(foot, fg_color=ui_foundation.COLOR_CARD, corner_radius=0, height=52)
         nav.pack(side=tk.BOTTOM, fill=tk.X, padx=20, pady=(4, 12))
+        self._shown_native = config.native_code()
         self.today_button = self._nav_button(
-            nav, config.ui("Hôm nay", "Today"), self.refresh, selected=True
+            nav, "", self.refresh, selected=True
         )
         self.words_nav_button = self._nav_button(
-            nav, config.ui("Từ vựng", "Words"), self._open_vocabulary
+            nav, "", self._open_vocabulary
         )
         self.you_button = self._nav_button(
-            nav, config.ui("Tiến độ", "Progress"), self._open_progress
+            nav, "", self._open_progress
         )
         self.settings_button = self._nav_button(
-            nav, config.ui("Cài đặt", "Settings"), self._open_settings
+            nav, "", self._open_settings
         )
         for button in (
             self.today_button,
@@ -171,7 +175,7 @@ class FreeHome:
             self.environment_label.pack(side=tk.LEFT, padx=(10, 0))
         self.change_lang_button = ui_foundation.ctk_secondary_button(
             header,
-            config.ui("Đổi", "Change"),
+            "",
             self._change_language,
             height=28,
             font_size=12,
@@ -192,12 +196,8 @@ class FreeHome:
             fox.pack(side=tk.RIGHT, anchor="s", padx=(12, 20))
         self.greeting_label = ui_foundation.ctk_label(hero, "", size=30, weight="bold")
         self.greeting_label.pack(anchor="w", pady=(6, 0))
-        ui_foundation.ctk_label(
-            hero,
-            config.ui("Mỗi ngày một nhịp, vừa sức bạn.", "One session, at your pace."),
-            size=14,
-            muted=True,
-        ).pack(anchor="w", pady=(0, 12))
+        self.tagline = ui_foundation.ctk_label(hero, "", size=14, muted=True)
+        self.tagline.pack(anchor="w", pady=(0, 12))
 
         self.plan_card = ui_foundation.ctk_card(content, corner_radius=18)
         self.plan_card.pack(fill=tk.X)
@@ -229,18 +229,29 @@ class FreeHome:
         shortcuts.pack(fill=tk.X, pady=(14, 0))
         self.add_word_button = _ShortcutCard(
             shortcuts,
-            config.ui("Thêm từ", "Add word"),
-            config.ui("Ghi lại từ bạn vừa gặp", "Save a word you just met"),
+            ("Thêm từ", "Add word"),
+            ("Ghi lại từ bạn vừa gặp", "Save a word you just met"),
             self._add_words,
         )
         self.mistake_button = _ShortcutCard(
             shortcuts,
-            config.ui("Từ hay sai", "Tricky words"),
-            config.ui("Luyện lại những từ khó", "Practice the hard ones again"),
+            ("Từ hay sai", "Tricky words"),
+            ("Luyện lại những từ khó", "Practice the hard ones again"),
             self._open_mistake_book,
         )
         self.add_word_button.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 7))
         self.mistake_button.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(7, 0))
+
+        # Everything on Home follows a language change without reopening it.
+        for widget, vi, en in (
+            (self.today_button, "Hôm nay", "Today"),
+            (self.words_nav_button, "Từ vựng", "Words"),
+            (self.you_button, "Tiến độ", "Progress"),
+            (self.settings_button, "Cài đặt", "Settings"),
+            (self.change_lang_button, "Đổi", "Change"),
+            (self.tagline, "Mỗi ngày một nhịp, vừa sức bạn.", "One session, at your pace."),
+        ):
+            ui_foundation.bilingual(widget, vi, en)
 
         self.account_chip = ui_foundation.ctk_label(meta, "", size=12, muted=True)
         self.account_chip.pack(side=tk.LEFT)
@@ -361,6 +372,7 @@ class FreeHome:
                 return
         except tk.TclError:
             return
+        self._follow_native_language()
         code = config.active_code()
         try:
             self._plan = plan_for_language(code)
@@ -384,6 +396,38 @@ class FreeHome:
             study_language_count=len(config.study_codes()),
         )
         self._apply_view(self._view)
+
+    def _follow_native_language(self) -> None:
+        """Another device or Settings may have changed the learner's language."""
+        native = config.native_code()
+        if self._shown_native in ("", native):
+            return
+        self._shown_native = native
+        ui_foundation.respeak(self.root)
+        self.account_panel.refresh(notify=False)
+        self._paint_sync_chip(self._current_sync_text()[0])
+        if self._settings_dialog is not None:
+            # Built from many short texts: opening it again is the simple way.
+            self._close_settings()
+            self._open_settings()
+
+    def _reopen_study_windows(self) -> None:
+        """Word lists and progress are drawn in one language; draw them again."""
+        for name, app_name, show in (
+            ("bank_window", "_library_app", self._open_bank),
+            ("mistake_window", "_mistake_app", self._show_mistake_book),
+            ("progress_window", "_progress_app", self._show_progress),
+        ):
+            window = getattr(self, name, None)
+            try:
+                if window is None or not window.winfo_exists():
+                    continue
+                window.destroy()
+            except tk.TclError:
+                continue
+            setattr(self, name, None)
+            app = getattr(self, app_name, None)
+            show(getattr(app, "language_code", None) or config.active_code())
 
     def _apply_view(self, view: HomeViewModel):
         self.greeting_label.configure(text=view.greeting)
@@ -418,6 +462,14 @@ class FreeHome:
 
     def _apply_sync_status(self, label: str, detail: str) -> None:
         """Show the internal sync state in plain words. ``detail`` is for support."""
+        if not self._paint_sync_chip(label):
+            return
+        self._refresh_visible_account_panel()
+        self._sync_settings_controls()
+        if self._owned_callbacks and not self._in_plan_refresh:
+            self.refresh()
+
+    def _paint_sync_chip(self, label: str) -> bool:
         import account_session
 
         kind = ui_foundation.sync_status_kind(label)
@@ -430,11 +482,8 @@ class FreeHome:
                 text_color=fg,
             )
         except tk.TclError:
-            return
-        self._refresh_visible_account_panel()
-        self._sync_settings_controls()
-        if self._owned_callbacks and not self._in_plan_refresh:
-            self.refresh()
+            return False
+        return True
 
     def _refresh_visible_account_panel(self) -> None:
         """Copy the polled account/sync state onto the open Settings panel."""
@@ -800,20 +849,10 @@ class FreeHome:
         def on_native_change(selected_name=None):
             value = selected_name if selected_name is not None else native_var.get()
             config.set_native("en" if value == "English" else "vi")
-            # Rebuild settings so section titles and buttons re-localize.
-            self._settings_dialog = None
-            self._settings_account_panel = None
-            self._reading_var = None
-            self._listening_var = None
-            self._settings_vocab_conflict_btn = None
-            self._settings_prefs_conflict_btn = None
-            self._settings_guest_import_btn = None
-            try:
-                dialog.destroy()
-            except tk.TclError:
-                pass
-            self.refresh()
-            self._open_settings()
+            self.refresh()  # also draws this window again in the new language
+            self._reopen_study_windows()
+            if self._settings_dialog is not None:
+                self._settings_dialog.lift()
 
         native_box = ui_foundation.ctk_option_menu(
             study,
@@ -927,21 +966,11 @@ class FreeHome:
             font_size=12,
         ).pack(anchor="w")
 
-        def close():
-            self._settings_dialog = None
-            self._settings_account_panel = None
-            self._reading_var = None
-            self._listening_var = None
-            self._settings_vocab_conflict_btn = None
-            self._settings_prefs_conflict_btn = None
-            self._settings_guest_import_btn = None
-            dialog.destroy()
-
-        dialog.protocol("WM_DELETE_WINDOW", close)
+        dialog.protocol("WM_DELETE_WINDOW", self._close_settings)
         footer = ctk.CTkFrame(shell, fg_color="transparent", corner_radius=0)
         footer.pack(fill=tk.X, pady=(12, 0))
         ui_foundation.ctk_quiet_button(
-            footer, config.ui("Đóng", "Close"), close, width=96
+            footer, config.ui("Đóng", "Close"), self._close_settings, width=96
         ).pack(side=tk.RIGHT)
         version = str(getattr(config.environment_identity(), "version", "") or "")
         about = ui_foundation.ctk_text_button(
@@ -950,6 +979,21 @@ class FreeHome:
             lambda: self._open_support_info(dialog),
         )
         about.pack(side=tk.LEFT)
+
+    def _close_settings(self) -> None:
+        dialog = self._settings_dialog
+        self._settings_dialog = None
+        self._settings_account_panel = None
+        self._reading_var = None
+        self._listening_var = None
+        self._settings_vocab_conflict_btn = None
+        self._settings_prefs_conflict_btn = None
+        self._settings_guest_import_btn = None
+        try:
+            if dialog is not None:
+                dialog.destroy()
+        except tk.TclError:
+            pass
 
     def _open_support_info(self, parent):
         from support_info import show_support_info

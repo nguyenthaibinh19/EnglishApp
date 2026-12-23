@@ -214,6 +214,9 @@ def apply_theme(root: tk.Misc):
         background=[("active", soft_hover)],
         bordercolor=[("focus", primary)],
     )
+    # ttk changes the chosen value when the wheel passes over a combobox. Inside a
+    # scrolling page that silently changes an answer.
+    root.unbind_class("TCombobox", "<MouseWheel>")
     style.configure("TEntry", fieldbackground=COLOR_CARD, padding=(8, 6))
     style.map("TEntry", bordercolor=[("focus", primary)], lightcolor=[("focus", primary)])
     for bar in ("Vertical.TScrollbar", "Horizontal.TScrollbar"):

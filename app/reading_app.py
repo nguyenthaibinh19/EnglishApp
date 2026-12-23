@@ -28,6 +28,25 @@ from reading_schema import count_questions
 from text_utils import entry_word, normalize, sentence_around, strip_tags, without_article
 from vocab_store import VocabStore
 
+# reading_schema fills these in when a passage leaves them out. The server shares
+# that file, so the learner's own language is applied here, where they are shown.
+_ENGLISH_DEFAULTS = {
+    "Chọn tiêu đề cho từng đoạn": "Choose a heading for each paragraph",
+    "Nối nhân vật với nhận định": "Match each person with a statement",
+    "Nối các vế với nhau": "Match the pairs",
+    "Nối từ với nghĩa": "Match the words with their meanings",
+    "Trắc nghiệm": "Multiple choice",
+    "Câu hỏi": "Questions",
+    "TRUE - đúng với bài đọc": "TRUE - the passage says so",
+    "FALSE - trái với bài đọc": "FALSE - the passage says the opposite",
+    "NOT GIVEN - bài đọc không nhắc tới": "NOT GIVEN - the passage does not say",
+}
+
+
+def _in_own_language(text: str) -> str:
+    return config.ui(text, _ENGLISH_DEFAULTS.get(text, text))
+
+
 _AI_LEMMA_CACHE_MAX = 128
 
 
@@ -61,7 +80,7 @@ class ReadingApp:
         account_generation_reader=None,
     ):
         self.window = window
-        self.window.title(f"{config.APP_NAME} — {config.ui('Đọc', 'Reading')}")
+        self.window.title(f"{brand.NAME} — {config.ui('Đọc', 'Reading')}")
 
         from study_data import open_study_data
 
@@ -109,7 +128,7 @@ class ReadingApp:
             window, fg_color=ui_foundation.COLOR_BG, corner_radius=0
         )
         self.container.pack(fill=tk.BOTH, expand=True, padx=18, pady=16)
-        self._street = street_scene.pack_street(window, content=520, low=1, high=336)
+        self._street = street_scene.pack_street(window, content=520, low=1, high=400, fox=True)
 
         self.loading_view = self._build_loading_view()
         self.test_view = None
@@ -169,7 +188,7 @@ class ReadingApp:
         self.loading_detail.pack(pady=(8, 12))
 
         self.loading_buttons = ctk.CTkFrame(
-            holder, fg_color="transparent", corner_radius=0
+            holder, fg_color="transparent", corner_radius=0, height=1
         )
         self.loading_buttons.pack(pady=(4, 0))
 
@@ -181,11 +200,11 @@ class ReadingApp:
                 other.pack_forget()
         view.pack(fill=tk.BOTH, expand=True)
         if self._street is not None:
-            # Lively while waiting, quiet and low once there is text to read.
+            # Once there is a passage, the text gets most of the height.
             if view is self.loading_view:
-                self._street.fit(520, 1, 336, calm=0)
+                self._street.fit(520, 1, 400)
             else:
-                self._street.fit(740, 1, 120, calm=street_scene.CALM)
+                self._street.fit(694, 1, 260)
 
     # ============================================================
     # Nạp bài đọc
@@ -377,7 +396,9 @@ class ReadingApp:
             passage_frame, font=(brand.FONT_BODY_FAMILY, 13), padx=10, pady=8, spacing2=4, spacing3=8
         )
         self.passage_text.configure(
-            bg=ui_foundation.COLOR_CARD, fg=ui_foundation.COLOR_TEXT
+            bg=ui_foundation.COLOR_CARD,
+            fg=ui_foundation.COLOR_TEXT,
+            height=10,  # the least it needs; it grows with the window
         )
         ui_common.set_text(self.passage_text, self.test["passage"])
         self.passage_text.config(state="normal")
@@ -1674,7 +1695,7 @@ class ReadingApp:
         outer.pack(fill=tk.X, pady=(0, 10), padx=(0, 6))
         frame = ctk.CTkFrame(outer, fg_color="transparent", corner_radius=0)
         frame.pack(fill=tk.X, padx=14, pady=12)
-        ui_foundation.ctk_label(frame, group["title"], size=13, weight="bold").pack(
+        ui_foundation.ctk_label(frame, _in_own_language(group["title"]), size=13, weight="bold").pack(
             anchor="w", pady=(0, 6)
         )
 
@@ -1695,7 +1716,7 @@ class ReadingApp:
             code_lbl.configure(width=28)
             code_lbl.pack(side=tk.LEFT, anchor="n")
             option_text = self._prepare_lookup_text(
-                option_row, option["text"], ui_common.FONT_SMALL, ui_foundation.COLOR_MUTED
+                option_row, _in_own_language(option["text"]), ui_common.FONT_SMALL, ui_foundation.COLOR_MUTED
             )
             option_text.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
@@ -1742,7 +1763,7 @@ class ReadingApp:
         outer.pack(fill=tk.X, pady=(0, 10), padx=(0, 6))
         frame = ctk.CTkFrame(outer, fg_color="transparent", corner_radius=0)
         frame.pack(fill=tk.X, padx=14, pady=12)
-        ui_foundation.ctk_label(frame, group["title"], size=13, weight="bold").pack(
+        ui_foundation.ctk_label(frame, _in_own_language(group["title"]), size=13, weight="bold").pack(
             anchor="w", pady=(0, 6)
         )
 
@@ -1788,7 +1809,7 @@ class ReadingApp:
                     border_color=ui_foundation.COLOR_BORDER,
                     width=48,
                 ).pack(side=tk.LEFT, anchor="n")
-                option_text = self._prepare_lookup_text(option_row, option["text"], ui_common.FONT_BODY)
+                option_text = self._prepare_lookup_text(option_row, _in_own_language(option["text"]), ui_common.FONT_BODY)
                 option_text.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
             explain = self._prepare_lookup_text(

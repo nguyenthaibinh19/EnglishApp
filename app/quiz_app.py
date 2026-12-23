@@ -8,6 +8,7 @@ from tkinter import ttk
 
 import account_client
 import ai_teacher
+import brand
 import config
 import dictionary
 import ui_common
@@ -62,7 +63,7 @@ class VocabQuizApp:
             else config.ui("Từ vựng", "Vocabulary")
         )
         self.window.title(
-            f"{config.APP_NAME} — " + (window_title if window_title else default_title)
+            f"{brand.NAME} — " + (window_title if window_title else default_title)
         )
 
         self.progress = progress or bundle.progress
@@ -102,7 +103,9 @@ class VocabQuizApp:
         )
         if not self.guard.enabled:
             try:
-                window.geometry("740x560" if manage_only else "560x600")
+                ui_foundation.size_window(
+                    window, *((740, 560) if manage_only else (560, 770))
+                )
                 window.minsize(480, 480)
                 window.configure(bg=ui_foundation.COLOR_BG)
             except tk.TclError:

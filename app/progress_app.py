@@ -9,6 +9,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+import brand
 import config
 import ui_common
 import ui_foundation
@@ -46,7 +47,7 @@ class ProgressApp:
         except tk.TclError:
             pass
         window.title(
-            f"{config.APP_NAME} — {config.ui("Tiến độ của bạn", "Your progress")}"
+            f"{brand.NAME} — {config.ui("Tiến độ của bạn", "Your progress")}"
         )
         window.geometry("600x720")
         window.minsize(500, 540)
