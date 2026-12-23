@@ -5,6 +5,7 @@ Khi chạy bằng Python (đang sửa code): dữ liệu và .env nằm cạnh s
 per ADR-025 — never infer environment from the EXE filename alone.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -530,12 +531,20 @@ def save_account(username: str, token: str, user_id: int = None):
     payload = _read_settings()
     payload.pop("openai_api_key", None)
     payload.pop("emergency_password", None)
+    if username.strip().lower() != payload.get("account_username"):
+        same_session = payload.get("account_token") in (None, "", token.strip())
+        if not same_session and user_id != _account_id(payload):
+            _drop_unclaimed_native(payload)
+        if user_id is None:
+            # Never pair a new person's token with the previous person's id.
+            payload.pop("account_user_id", None)
     payload["account_username"] = username.strip().lower()
     payload["account_token"] = token.strip()
     payload["environment"] = app_environment.settings_environment_marker(identity)
     payload["build_channel"] = identity.build_channel
     if user_id is not None:
         payload["account_user_id"] = int(user_id)
+    _bind_pending_native(payload)
     _write_settings(payload)
     _bump_account_auth_epoch()
     reload()
@@ -558,6 +567,8 @@ def account_user_id() -> int:
 def clear_account():
     """Xóa phiên đăng nhập đã hết hạn. Lần mở sau sẽ hỏi đăng nhập lại."""
     payload = _read_settings()
+    if payload.get("account_token"):
+        _drop_unclaimed_native(payload)
     payload.pop("account_token", None)
     payload.pop("account_username", None)
     payload.pop("account_user_id", None)
@@ -660,8 +671,7 @@ def save_language_choices(native: str, codes) -> list:
         chosen = [languages.default_study_code()]
     payload = _read_settings()
     payload["native"] = "en" if str(native).strip().lower() == "en" else "vi"
-    # The first sync would replace this choice with the account's older one.
-    payload["native_chosen_by"] = _account_id(payload)
+    _remember_native(payload)
     payload["study_languages"] = chosen
     if str(payload.get("language") or "").strip().lower() not in chosen:
         payload["language"] = chosen[0]
@@ -674,44 +684,124 @@ def set_native(code: str) -> str:
     chosen = "en" if str(code).strip().lower() == "en" else "vi"
     payload = _read_settings()
     payload["native"] = chosen
-    payload.pop("native_chosen_by", None)
+    _remember_native(payload)
     payload.pop("emergency_password", None)
     _write_settings(payload)
     try:
         from account_prefs import mark_preferences_dirty
 
-        # Without this the next sync brings the previous language back.
-        mark_preferences_dirty()
+        if mark_preferences_dirty(edits={"native": chosen}):
+            clear_pending_native(_account_id(payload), chosen)
     except Exception:
         pass
     return chosen
 
 
+# A language picked explicitly but not yet in an account's store, by owner:
+# "next" (nobody has signed in since), a user id, or "unresolved" (signed in, but
+# the server has not told us the id). A choice never moves from one owner to another.
+_PENDING_KEY = "native_pending"
+_PENDING_NEXT = "next"
+_PENDING_UNRESOLVED = "unresolved"
+
+
 def choose_native_before_login(code: str) -> None:
-    """Keep the language picked on the sign-in window for whoever signs in next."""
+    """Keep the language picked on the sign-in window for the first account that signs in."""
     payload = _read_settings()
     payload["native"] = "en" if str(code).strip().lower() == "en" else "vi"
-    payload["native_chosen_by"] = "next"
+    pending = _pending_natives(payload)
+    pending[_PENDING_NEXT] = payload["native"]
+    _store_pending_natives(payload, pending)
     payload.pop("emergency_password", None)
     _write_settings(payload)
 
 
+def pending_native(user_id: int) -> str:
+    """The language this account still has to receive, or ""."""
+    value = _pending_natives(_read_settings()).get(str(user_id))
+    return value if value in ("vi", "en") else ""
+
+
+def clear_pending_native(user_id: int, code: str) -> None:
+    """Forget a choice that is now in the account's store, unless a newer one replaced it."""
+    payload = _read_settings()
+    pending = _pending_natives(payload)
+    if pending.get(str(user_id)) == code:
+        del pending[str(user_id)]
+        _store_pending_natives(payload, pending)
+        _write_settings(payload)
+
+
+def _pending_natives(payload: dict) -> dict:
+    raw = payload.get(_PENDING_KEY)
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _store_pending_natives(payload: dict, pending: dict) -> None:
+    payload.pop("native_chosen_by", None)  # written by unreleased test builds only
+    if pending:
+        payload[_PENDING_KEY] = pending
+    else:
+        payload.pop(_PENDING_KEY, None)
+
+
+def _remember_native(payload: dict) -> None:
+    """Keep ``payload["native"]`` until the store of the signed-in account has it.
+
+    Otherwise the next sync would bring the account's older language back. A guest's
+    choice stays on this PC, unless it corrects one made on the sign-in window.
+    """
+    pending = _pending_natives(payload)
+    if _account_id(payload):
+        pending[str(_account_id(payload))] = payload["native"]
+    elif payload.get("account_token") or _PENDING_NEXT in pending:
+        pending[_PENDING_NEXT] = payload["native"]
+    _store_pending_natives(payload, pending)
+    if payload.get("account_token"):
+        _bind_pending_native(payload)
+
+
+def _fingerprint(text) -> str:
+    return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()[:16]
+
+
+def _drop_unclaimed_native(payload: dict) -> None:
+    """A choice still unowned while someone is signed in was theirs, not the next person's.
+
+    This happens when v1.6.1, which does not bind it, handled the sign-in.
+    """
+    pending = _pending_natives(payload)
+    if pending.pop(_PENDING_NEXT, None) is not None:
+        _store_pending_natives(payload, pending)
+
+
+def _bind_pending_native(payload: dict) -> None:
+    """Give a pre-login choice to the account in ``payload``, which has just signed in."""
+    pending = _pending_natives(payload)
+    user = _fingerprint(payload.get("account_username"))
+    token = _fingerprint(payload.get("account_token"))
+    waiting = pending.get(_PENDING_UNRESOLVED)
+    same = isinstance(waiting, dict) and (
+        waiting.get("user") == user or waiting.get("token") == token
+    )
+    chosen = pending.pop(_PENDING_NEXT, None)
+    if chosen is None and same:
+        chosen = waiting.get("native")
+    if chosen is not None:
+        if _account_id(payload):
+            pending[str(_account_id(payload))] = chosen
+            if same:
+                del pending[_PENDING_UNRESOLVED]
+        else:
+            pending[_PENDING_UNRESOLVED] = {"native": chosen, "user": user, "token": token}
+    _store_pending_natives(payload, pending)
+
+
 def _account_id(payload: dict) -> int:
     try:
-        return int(payload.get("account_user_id") or 0)
+        return max(0, int(payload.get("account_user_id") or 0))
     except (TypeError, ValueError):
         return 0
-
-
-def take_setup_native() -> str:
-    """The language picked at setup for the signed-in account, once. Else ""."""
-    payload = _read_settings()
-    if "native_chosen_by" not in payload:
-        return ""
-    account = _account_id(payload)
-    owner = payload.pop("native_chosen_by")
-    _write_settings(payload)
-    return native_code() if account and owner in ("next", account) else ""
 
 
 # Phần ngoài từ vựng. Thêm mục vào đây khi có dạng bài mới.
@@ -745,7 +835,7 @@ def set_activity_enabled(activity_id: str, enabled: bool) -> None:
     try:
         from account_prefs import mark_preferences_dirty
 
-        mark_preferences_dirty()
+        mark_preferences_dirty(edits={"activities": {str(activity_id): bool(enabled)}})
     except Exception:
         pass
 
@@ -768,7 +858,7 @@ def set_study_codes(codes) -> list:
     try:
         from account_prefs import mark_preferences_dirty
 
-        mark_preferences_dirty()
+        mark_preferences_dirty(edits={"study_languages": list(chosen)})
     except Exception:
         pass
     return chosen

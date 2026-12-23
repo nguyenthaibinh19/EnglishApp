@@ -49,7 +49,7 @@ class FakeServer:
 
     def put_preferences(self, *, values, expected_revision):
         assert expected_revision == self.revision
-        self.values, self.revision = dict(values), self.revision + 1
+        self.values, self.revision = {**self.values, **values}, self.revision + 1
         return self.get_preferences()
 
 
