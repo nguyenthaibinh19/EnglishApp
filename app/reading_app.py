@@ -368,6 +368,15 @@ class ReadingApp:
         ui_foundation.ctk_label(
             row, config.ui("Bài đọc", "Reading"), size=15, weight="bold"
         ).pack(side=tk.LEFT)
+        self.translation_button = ui_foundation.ctk_quiet_button(
+            row,
+            config.ui("Hiện bản dịch cả bài", "Show full translation"),
+            self._toggle_translation,
+            height=30,
+            font_size=11,
+        )
+        self.translation_button.pack(side=tk.RIGHT)
+        # Last, so a narrow window shortens the hint and not the button.
         ui_foundation.ctk_label(
             row,
             config.ui(
@@ -377,14 +386,6 @@ class ReadingApp:
             size=11,
             muted=True,
         ).pack(side=tk.LEFT, padx=12)
-        self.translation_button = ui_foundation.ctk_quiet_button(
-            row,
-            config.ui("Hiện bản dịch cả bài", "Show full translation"),
-            self._toggle_translation,
-            height=30,
-            font_size=11,
-        )
-        self.translation_button.pack(side=tk.RIGHT)
 
         passage_outer = ui_foundation.ctk_card(left, corner_radius=14)
         passage_outer.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
@@ -509,18 +510,18 @@ class ReadingApp:
     def _fit_lookup_height(self, widget):
         if widget.winfo_width() <= 20:
             return
-        last = widget.dlineinfo("end-1c")
-        first = widget.dlineinfo("1.0")
-        if not last or not first or first[3] <= 0:
-            return
-        lines = max(1, int(round((last[1] - first[1]) / first[3])) + 1)
+        # Counts wrapped lines, also those the box is still too short to show.
+        counted = widget.count("1.0", "end-1c", "update", "displaylines")
+        wraps = counted[0] if isinstance(counted, tuple) else counted
+        lines = int(wraps or 0) + 1
         if int(widget.cget("height")) != lines:
             widget.config(height=lines)
 
     def _scroll_questions(self, event):
-        canvas = getattr(self, "_question_canvas", None)
-        if canvas is not None:
-            canvas.yview_scroll(int(-event.delta / 120), "units")
+        # Over a question the page moves as far as anywhere else on it.
+        scroller = getattr(self, "_question_scroller", None)
+        if scroller is not None:
+            scroller._mouse_wheel_all(event)
         return "break"
 
     def _current_account_generation(self) -> int:
@@ -1680,7 +1681,7 @@ class ReadingApp:
         ).pack(anchor="w", pady=(0, 6))
 
         scroller = ui_foundation.ctk_scrollable(right)
-        self._question_canvas = getattr(scroller, "_parent_canvas", None)
+        self._question_scroller = scroller
         scroller.pack(fill=tk.BOTH, expand=True)
 
         for group in self.test["groups"]:
@@ -1797,9 +1798,13 @@ class ReadingApp:
             for option in question["options"]:
                 option_row = ctk.CTkFrame(block, fg_color="transparent", corner_radius=0)
                 option_row.pack(fill=tk.X, padx=12, pady=1)
+                wording = _in_own_language(option["text"])
+                # "TRUE - the passage says so" already starts with its label.
+                labelled = wording.upper().startswith(option["key"].upper() + " ")
+                key = "" if labelled or wording.upper() == option["key"].upper() else option["key"]
                 ctk.CTkRadioButton(
                     option_row,
-                    text=option["key"],
+                    text=key,
                     variable=var,
                     value=option["key"],
                     font=ui_foundation.ctk_font(size=12, weight="bold"),
@@ -1807,9 +1812,16 @@ class ReadingApp:
                     fg_color=ui_foundation.COLOR_PRIMARY,
                     hover_color=ui_foundation.COLOR_PRIMARY_ACTIVE,
                     border_color=ui_foundation.COLOR_BORDER,
-                    width=48,
-                ).pack(side=tk.LEFT, anchor="n")
-                option_text = self._prepare_lookup_text(option_row, _in_own_language(option["text"]), ui_common.FONT_BODY)
+                    width=48 if key else 28,
+                ).pack(side=tk.LEFT, anchor="n", padx=(0, 6))
+                option_text = self._prepare_lookup_text(option_row, wording, ui_common.FONT_BODY)
+                if option["text"] in _ENGLISH_DEFAULTS:
+                    # The app's own words are not for looking up: a click answers.
+                    option_text.configure(cursor="arrow")
+                    option_text.bind(
+                        "<Button-1>",
+                        lambda _event, var=var, value=option["key"]: var.set(value) or "break",
+                    )
                 option_text.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
             explain = self._prepare_lookup_text(
