@@ -491,6 +491,7 @@ _settings_lock = threading.RLock()
 
 _gc_pause_lock = threading.Lock()
 _gc_pauses = 0
+_gc_was_enabled = True
 
 
 @contextmanager
@@ -500,20 +501,22 @@ def pause_collection():
     Otherwise a collection in the sync worker can destroy a leftover Tk font. Tk then
     waits for the window thread, and that thread may be waiting for the lock: the app
     would freeze for good. Pauses are counted across threads, because collection is
-    switched for the whole process: it resumes when the last pause ends. Start the
-    pause before taking the lock.
+    switched for the whole process: the last pause to end restores the state from
+    before the first one. Start the pause before taking the lock.
     """
-    global _gc_pauses
-    gc.disable()
+    global _gc_pauses, _gc_was_enabled
+    # Create no objects while holding _gc_pause_lock: that could start a collection.
     with _gc_pause_lock:
+        if not _gc_pauses:
+            _gc_was_enabled = gc.isenabled()
+            gc.disable()
         _gc_pauses += 1
-        gc.disable()  # another thread may have ended the last pause just before
     try:
         yield
     finally:
         with _gc_pause_lock:
             _gc_pauses -= 1
-            if not _gc_pauses:
+            if not _gc_pauses and _gc_was_enabled:
                 gc.enable()
 
 
@@ -927,25 +930,54 @@ def add_study_code(code: str) -> list:
     return _change_study_codes(lambda current: current + [code])
 
 
-def remove_study_code(code: str) -> list:
-    """Bỏ một ngôn ngữ khỏi danh sách đang được lưu."""
-    return _change_study_codes(lambda current: [item for item in current if item != code])
+LANGUAGE_REMOVED = "removed"
+LANGUAGE_NOT_SELECTED = "not selected"
+LANGUAGE_IS_LAST = "last"
+
+
+def remove_study_code(code: str) -> str:
+    """Bỏ một ngôn ngữ khỏi danh sách đang được lưu, trừ khi đó là ngôn ngữ cuối cùng.
+
+    Trả về một trong ba kết quả ở trên. Chỉ LANGUAGE_REMOVED là đã bỏ.
+    """
+    code = str(code or "").strip().lower()
+    result = LANGUAGE_REMOVED
+    with edit_settings() as payload:
+        current = _study_codes(payload)
+        if code not in current:
+            result = LANGUAGE_NOT_SELECTED
+        elif len(current) == 1:
+            result = LANGUAGE_IS_LAST
+        else:
+            chosen = _store_study_codes(payload, [item for item in current if item != code])
+    if result == LANGUAGE_REMOVED:
+        _mark_study_codes(chosen)
+    return result
 
 
 def _change_study_codes(change) -> list:
     with edit_settings() as payload:
-        chosen = _supported_codes(change(_study_codes(payload))) or [_active_code(payload)]
-        payload["study_languages"] = chosen
-        if str(payload.get("language") or "").strip().lower() not in chosen:
-            payload["language"] = chosen[0]
-        payload.pop("emergency_password", None)
+        chosen = _store_study_codes(payload, change(_study_codes(payload)))
+    _mark_study_codes(chosen)
+    return chosen
+
+
+def _store_study_codes(payload: dict, codes) -> list:
+    chosen = _supported_codes(codes) or [_active_code(payload)]
+    payload["study_languages"] = chosen
+    if str(payload.get("language") or "").strip().lower() not in chosen:
+        payload["language"] = chosen[0]
+    payload.pop("emergency_password", None)
+    return chosen
+
+
+def _mark_study_codes(chosen: list) -> None:
     try:
         from account_prefs import mark_preferences_dirty
 
         mark_preferences_dirty(edits={"study_languages": list(chosen)})
     except Exception:
         pass
-    return chosen
 
 
 def language_dir(code: str = None) -> str:

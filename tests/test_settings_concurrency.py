@@ -5,10 +5,13 @@ A change that one thread makes must never erase a change from another thread.
 
 from __future__ import annotations
 
+import ast
 import gc
 import json
 import os
 import threading
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -38,6 +41,13 @@ def settings(tmp_path, monkeypatch):
     config.save_language_choices("vi", ["nl", "de"])
     config.clear_pending_native(1, "vi")
     return path
+
+
+@pytest.fixture
+def gc_state():
+    before = gc.isenabled()
+    yield lambda enabled: gc.enable() if enabled else gc.disable()
+    gc.enable() if before else gc.disable()
 
 
 def read(path):
@@ -280,8 +290,10 @@ def test_window_and_worker_do_not_wait_for_each_other_in_garbage_collection(sett
 
 
 @pytest.mark.parametrize("window_first", [False, True])
-def test_one_lock_does_not_end_the_pause_of_the_other(settings, window_first):
+@pytest.mark.parametrize("enabled", [True, False])
+def test_one_lock_does_not_end_the_pause_of_the_other(settings, gc_state, enabled, window_first):
     """The window holds the store lock while the worker holds the settings lock."""
+    gc_state(enabled)
     entered, left = threading.Event(), threading.Event()
     paused = []
 
@@ -303,7 +315,51 @@ def test_one_lock_does_not_end_the_pause_of_the_other(settings, window_first):
     left.set()
     finish()
     assert paused == [True]
-    assert gc.isenabled()
+    assert gc.isenabled() is enabled
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_pause_restores_the_earlier_state(settings, gc_state, enabled):
+    gc_state(enabled)
+    config.study_codes()
+    assert gc.isenabled() is enabled
+    with account_prefs._store_access():
+        with config.edit_settings() as payload:
+            payload["language"] = "de"
+            assert not gc.isenabled()
+        config.study_codes()
+        assert not gc.isenabled()
+    assert gc.isenabled() is enabled
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_pause_restores_the_earlier_state_after_an_error(settings, gc_state, enabled):
+    gc_state(enabled)
+    with pytest.raises(ZeroDivisionError):
+        with account_prefs._store_access():
+            with pytest.raises(ValueError):
+                with config.edit_settings():
+                    raise ValueError
+            assert not gc.isenabled()
+            1 / 0
+    assert gc.isenabled() is enabled
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_many_overlapping_pauses_restore_the_earlier_state(settings, gc_state, enabled):
+    gc_state(enabled)
+    wrong = []
+
+    def work():
+        for _ in range(500):
+            with config.pause_collection():
+                if gc.isenabled():
+                    wrong.append(True)
+
+    for finish in [in_thread(work) for _ in range(4)]:
+        finish()
+    assert not wrong
+    assert gc.isenabled() is enabled
 
 
 def test_many_changes_from_two_threads(settings):
@@ -368,3 +424,244 @@ def test_learner_and_sync_do_not_block_each_other(settings, tmp_path, monkeypatc
         assert read(settings)["activities"]["listening"] is True
     finally:
         store.close()
+
+
+# --- Removing a study language ------------------------------------------------
+
+
+@pytest.fixture
+def study_page(settings, monkeypatch):
+    """The study page without a window. Files and sessions are synthetic."""
+    pytest.importorskip("tkinter")
+    import dictionary
+    import main
+
+    page = object.__new__(main.StudyMasterApp)
+    page.sessions = {"nl": "session nl", "de": "session de"}
+    page.shown, page.deleted, page.messages, page.downloads = [], [], [], []
+    page.guard = SimpleNamespace(show_info=lambda title, text: page.messages.append(title))
+    page._build_language_rows = lambda: page.shown.append(config.study_codes())
+    page._refresh_status = lambda: None
+    page._ensure_dictionary = lambda pairs: page.downloads.extend(pairs) or True
+    monkeypatch.setattr(main, "plan_for_language", lambda code: code)
+    monkeypatch.setattr(main, "build_study_session", lambda plan: f"new session {plan}")
+
+    def delete(code):
+        assert not settings_lock_is_held()
+        page.deleted.append(code)
+
+    monkeypatch.setattr(dictionary, "remove_language", delete)
+    return page
+
+
+def settings_lock_is_held():
+    """Whether another thread would have to wait for the settings."""
+    free = []
+
+    def probe():
+        if config._settings_lock.acquire(blocking=False):
+            config._settings_lock.release()
+            free.append(True)
+
+    in_thread(probe)()
+    return not free
+
+
+def sync_before(monkeypatch, name, languages_from_account):
+    """Let the sync worker finish a change just before ``config.<name>`` starts."""
+    original = getattr(config, name)
+
+    def after_sync(*args):
+        monkeypatch.setattr(config, name, original)
+        in_thread(lambda: remote({"study_languages": languages_from_account}))()
+        return original(*args)
+
+    monkeypatch.setattr(config, name, after_sync)
+
+
+def test_remove_language(study_page, settings):
+    study_page._remove_language("nl")
+    assert read(settings)["study_languages"] == ["de"]
+    assert study_page.deleted == ["nl"]
+    assert study_page.sessions == {"de": "session de"}
+    assert study_page.shown == [["de"]]
+
+
+def test_last_language_is_kept_when_sync_removes_the_other(study_page, settings, monkeypatch):
+    """Tech Lead finding F1."""
+    sync_before(monkeypatch, "remove_study_code", ["nl"])
+    study_page._remove_language("nl")
+    assert read(settings)["study_languages"] == ["nl"]
+    assert study_page.deleted == []
+    assert study_page.sessions == {"nl": "session nl"}
+    assert study_page.shown == [["nl"]]
+    assert len(study_page.messages) == 1
+
+
+def test_language_already_removed_by_sync(study_page, settings, monkeypatch):
+    sync_before(monkeypatch, "remove_study_code", ["de", "es"])
+    study_page._remove_language("nl")
+    assert read(settings)["study_languages"] == ["de", "es"]
+    assert study_page.deleted == []
+    assert study_page.sessions == {"de": "session de", "es": "new session es"}
+    assert study_page.shown == [["de", "es"]]
+    assert study_page.messages == []
+
+
+def test_language_added_again_before_its_files_are_deleted(study_page, settings, monkeypatch):
+    remove = config.remove_study_code
+
+    def then_sync(code):
+        result = remove(code)
+        in_thread(lambda: remote({"study_languages": ["nl", "de"]}))()
+        return result
+
+    monkeypatch.setattr(config, "remove_study_code", then_sync)
+    study_page._remove_language("nl")
+    assert study_page.deleted == []
+    assert set(study_page.sessions) == {"nl", "de"}
+    assert study_page.shown == [["nl", "de"]]
+
+
+def test_language_added_again_while_its_files_are_deleted(study_page, settings, monkeypatch):
+    import dictionary
+
+    def delete(code):
+        study_page.deleted.append(code)
+        in_thread(lambda: remote({"study_languages": ["nl", "de"]}))()
+
+    monkeypatch.setattr(dictionary, "remove_language", delete)
+    study_page._remove_language("nl")
+    assert study_page.downloads == [("nl", "vi")]
+    assert set(study_page.sessions) == {"nl", "de"}
+    assert study_page.shown == [["nl", "de"]]
+
+
+def test_window_and_sync_remove_different_languages_at_once(study_page, settings, monkeypatch):
+    """Whichever commits first, one language stays and only unused files go."""
+    run_overlapping(
+        monkeypatch,
+        lambda: remote({"study_languages": ["nl"]}),
+        lambda: study_page._remove_language("nl"),
+    )
+    assert read(settings)["study_languages"] == ["nl"]
+    assert study_page.deleted == []
+
+
+def test_real_study_page_shows_what_was_saved(settings, tmp_path, monkeypatch):
+    tk = pytest.importorskip("tkinter")
+    import dictionary
+    from main import StudyMasterApp
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("No display for Tk.")
+    monkeypatch.setattr(config, "LOCK_SCREEN", False)
+    monkeypatch.setattr(dictionary, "is_ready", lambda *_args: True)
+    pack = tmp_path / "dicts" / "nl-vi.sqlite"
+    pack.parent.mkdir()
+    pack.write_bytes(b"synthetic")
+    try:
+        page = StudyMasterApp(root)
+        page.guard.show_info = lambda *_args: None
+        assert set(page.row_buttons) == set(page.sessions) == {"nl", "de"}
+        sync_before(monkeypatch, "remove_study_code", ["nl"])
+        page._remove_language("nl")
+        assert set(page.row_buttons) == set(page.sessions) == {"nl"}
+        assert pack.exists()
+        config.add_study_code("de")
+        page._remove_language("nl")
+        assert set(page.row_buttons) == set(page.sessions) == {"de"}
+        assert not pack.exists()
+    finally:
+        root.destroy()
+
+
+def test_removal_result_says_what_happened(settings):
+    assert config.remove_study_code("es") == config.LANGUAGE_NOT_SELECTED
+    assert config.remove_study_code(" NL ") == config.LANGUAGE_REMOVED
+    before = read(settings)
+    assert config.remove_study_code("de") == config.LANGUAGE_IS_LAST
+    assert config.remove_study_code("nl") == config.LANGUAGE_NOT_SELECTED
+    assert read(settings) == before
+    assert config.study_codes() == ["de"]
+
+
+def test_refused_removal_is_not_sent_to_the_account(settings, monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        account_prefs, "mark_preferences_dirty", lambda edits: sent.append(edits)
+    )
+    config.remove_study_code("nl")
+    config.remove_study_code("de")
+    config.remove_study_code("es")
+    assert sent == [{"study_languages": ["de"]}]
+
+
+# --- Only edit_settings() writes the file ---------------------------------------
+
+
+def direct_writes(source, owner=False):
+    """Lines that use config's ``_write_settings``, also under another name.
+
+    ``owner`` marks config.py, where the function itself and edit_settings() may.
+    """
+    tree = ast.parse(source)
+    functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
+    allowed = set()
+    if owner:
+        for function in functions:
+            if function.name == "edit_settings":
+                allowed.update(ast.walk(function))
+    elif any(function.name == "_write_settings" for function in functions):
+        # The module's own function of that name, as in upgrade_v150_v160.py.
+        allowed.update(node for node in ast.walk(tree) if isinstance(node, ast.Name))
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if node not in allowed
+        and (
+            (isinstance(node, ast.Name) and node.id == "_write_settings")
+            or (isinstance(node, ast.Attribute) and node.attr == "_write_settings")
+            or (isinstance(node, ast.Constant) and node.value == "_write_settings")
+            or (
+                isinstance(node, ast.ImportFrom)
+                and any(name.name == "_write_settings" for name in node.names)
+            )
+        )
+    ]
+
+
+def test_app_code_writes_settings_only_through_edit_settings():
+    root = Path(__file__).resolve().parents[1]
+    files = [root / "main.py", *sorted((root / "app").rglob("*.py"))]
+    config_file = root / "app" / "config.py"
+    assert config_file in files
+    found = {
+        str(path.relative_to(root)): lines
+        for path in files
+        if (lines := direct_writes(path.read_text(encoding="utf-8-sig"), path == config_file))
+    }
+    assert found == {}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import config\nconfig._write_settings({})",
+        "import config as c\ndef save():\n    c._write_settings({})",
+        "from config import _write_settings\n_write_settings({})",
+        "from config import _write_settings as save\nsave({})",
+        "import config\nsave = config._write_settings",
+        "import config\ngetattr(config, '_write_settings')({})",
+    ],
+)
+def test_direct_write_is_found(source):
+    assert direct_writes(source)
+
+
+def test_direct_write_in_config_is_found():
+    allowed = "def _write_settings(p): ...\ndef edit_settings():\n    _write_settings({})\n"
+    assert direct_writes(allowed, owner=True) == []
+    assert direct_writes(allowed + "def save():\n    _write_settings({})", owner=True) == [5]
