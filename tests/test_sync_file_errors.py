@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import gc
 import json
 import sqlite3
 import time
@@ -54,6 +55,9 @@ class Server:
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
+    # Tk fonts left by earlier test files must end here. The app's window sees to that
+    # (tk_lifetime), but no window runs here, and in the worker they would block it.
+    gc.collect()
     monkeypatch.setenv("LG_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(config, "ACCOUNT_TOKEN", "")
     config.save_account("alice", TOKEN, user_id=1)
