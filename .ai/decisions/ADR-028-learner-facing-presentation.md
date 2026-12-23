@@ -14,6 +14,8 @@ The app and langstudyguard.com looked like two products. Learners also read inte
 - Raw identity, account id, host, commit, and sync detail live in one place, `support_info.py`, opened from the version text in Settings or "Support details" in StudyMaster.
 - **Amendment to ADR-025:** a normal production build shows only the product name in titles and before login. Staging, development, release candidates, local candidates, and an identity error keep their title, badge, and banner. The absence of a badge therefore means production.
 - Dates shown to learners go through `friendly_time.py`, in local time.
+- `app/street_scene.py` draws the website's canal street (its own `scripts/pixel-town.js`, moved to Python; no image files). It is lively on Home, sign-in, language setup, StudyMaster, reading load, and a finished session. Behind exercises and reading it is faded and still.
+- The street is decoration. It is packed last, so a short window drops the street and never a button. It reads no learner data, stops moving after about half a minute or while hidden, and stays still when Windows animations are off.
 
 ## Consequences
 

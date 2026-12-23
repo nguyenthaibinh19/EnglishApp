@@ -102,7 +102,7 @@ class VocabQuizApp:
         )
         if not self.guard.enabled:
             try:
-                window.geometry("740x560" if manage_only else "560x520")
+                window.geometry("740x560" if manage_only else "560x600")
                 window.minsize(480, 480)
                 window.configure(bg=ui_foundation.COLOR_BG)
             except tk.TclError:

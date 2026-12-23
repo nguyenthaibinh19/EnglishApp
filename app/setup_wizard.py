@@ -8,6 +8,7 @@ from tkinter import ttk
 
 import account_client
 import config
+import street_scene
 import ui_common
 import ui_foundation
 
@@ -71,7 +72,8 @@ def _form(parent, on_success, *, commit_session: bool = True, result_holder: dic
     ui_foundation.paint_root(parent)
     shell = ui_foundation.ctk_shell(parent, padx=22, pady=20)
     card_outer = ui_foundation.ctk_card(shell, corner_radius=16)
-    card_outer.pack(fill=tk.BOTH, expand=True)
+    card_outer.pack(fill=tk.X)
+    street_scene.pack_street(shell.master, content=1000, low=176, high=176)
     card = ctk.CTkFrame(card_outer, fg_color="transparent", corner_radius=0)
     card.pack(fill=tk.BOTH, expand=True, padx=22, pady=20)
 

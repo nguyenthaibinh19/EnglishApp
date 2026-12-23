@@ -213,7 +213,7 @@ class ProgressApp:
         else:
             for item in view.recent_attempts[:8]:
                 block = ctk.CTkFrame(
-                    answers, fg_color=ui_foundation.COLOR_BG, corner_radius=10
+                    answers, fg_color=ui_foundation.COLOR_FIELD, corner_radius=10
                 )
                 block.pack(fill=tk.X, anchor="w", pady=(0, 6))
                 inner = ctk.CTkFrame(block, fg_color="transparent", corner_radius=0)

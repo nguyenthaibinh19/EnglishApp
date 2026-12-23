@@ -19,6 +19,7 @@ import config
 import dictionary
 import lemmatizer
 import reading_source
+import street_scene
 import ui_common
 import ui_foundation
 from ai.base import LemmatizeAuthContext
@@ -108,6 +109,7 @@ class ReadingApp:
             window, fg_color=ui_foundation.COLOR_BG, corner_radius=0
         )
         self.container.pack(fill=tk.BOTH, expand=True, padx=18, pady=16)
+        self._street = street_scene.pack_street(window, content=520, low=1, high=336)
 
         self.loading_view = self._build_loading_view()
         self.test_view = None
@@ -178,6 +180,12 @@ class ReadingApp:
             if other is not None and other is not view:
                 other.pack_forget()
         view.pack(fill=tk.BOTH, expand=True)
+        if self._street is not None:
+            # Lively while waiting, quiet and low once there is text to read.
+            if view is self.loading_view:
+                self._street.fit(520, 1, 336, calm=0)
+            else:
+                self._street.fit(740, 1, 120, calm=street_scene.CALM)
 
     # ============================================================
     # Nạp bài đọc
@@ -322,7 +330,11 @@ class ReadingApp:
         body.grid_columnconfigure(1, weight=2, uniform="reading")
         self._build_passage_panel(body)
         self._build_questions_panel(body)
-        self._build_footer(view)
+        # Packed ahead of the body so a short screen shortens the passage and
+        # never hides Check answers or Emergency exit.
+        foot = ctk.CTkFrame(view, fg_color="transparent", corner_radius=0)
+        foot.pack(side=tk.BOTTOM, fill=tk.X, before=body)
+        self._build_footer(foot)
         return view
 
     # ---------- Bên trái: bài đọc ----------

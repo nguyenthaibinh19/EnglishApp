@@ -897,7 +897,7 @@ class WordDetailApp:
         else:
             for attempt in detail.recent_attempts:
                 block = ctk.CTkFrame(
-                    attempts_card, fg_color=ui_foundation.COLOR_BG, corner_radius=10
+                    attempts_card, fg_color=ui_foundation.COLOR_FIELD, corner_radius=10
                 )
                 block.pack(fill=tk.X, anchor="w", pady=(0, 6))
                 inner = ctk.CTkFrame(block, fg_color="transparent", corner_radius=0)

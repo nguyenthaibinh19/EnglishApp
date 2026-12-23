@@ -37,7 +37,7 @@ from vocabulary_model import entry_example
 # Compact study card. Four choices plus the whole-word line need more than the
 # legacy 560×520 quiz, so this preview is 560×640. Minimum is 480×560.
 PREVIEW_WIDTH = 560
-PREVIEW_HEIGHT = 640
+PREVIEW_HEIGHT = 690
 
 
 class AdaptiveVocabularyApp:

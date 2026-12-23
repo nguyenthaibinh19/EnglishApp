@@ -11,6 +11,7 @@ import tkinter as tk
 import customtkinter as ctk
 
 import config
+import street_scene
 import ui_foundation
 from ctk_keyboard import bind_activation
 
@@ -178,7 +179,7 @@ class StudyCardShell:
             height=8,
             corner_radius=6,
             progress_color=ui_foundation.COLOR_PRIMARY,
-            fg_color=ui_foundation.COLOR_BORDER,
+            fg_color=ui_foundation.COLOR_TRACK,
         )
         self.progress.pack(fill=tk.X, padx=8, pady=(0, 12))
         self.progress.set(0)
@@ -289,6 +290,14 @@ class StudyCardShell:
         bind_activation(self.sentence_button)
         bind_activation(self.hear_button)
         self.exercise.frame.pack(side=tk.TOP, fill=tk.X, padx=18, pady=(14, 8))
+        # Quiet while the learner answers; show_complete brings it to life.
+        self.street = street_scene.pack_street(
+            parent.winfo_toplevel(),
+            content=600,
+            low=72,
+            high=252,
+            calm=street_scene.CALM,
+        )
 
     def pack(self, **kwargs) -> None:
         self.host.pack(**kwargs)
@@ -299,14 +308,14 @@ class StudyCardShell:
     def set_progress(self, completed: int, total: int, label: str | None = None) -> None:
         if int(total) <= 0:
             self.counter.configure(text=label if label else "0/0")
-            self.progress.configure(progress_color=ui_foundation.COLOR_BORDER)
+            self.progress.configure(progress_color=ui_foundation.COLOR_TRACK)
             self.progress.set(0)
             return
         total = max(int(total), 1)
         completed = max(0, min(int(completed), total))
         self.counter.configure(text=label if label else f"{completed}/{total}")
         if completed <= 0:
-            self.progress.configure(progress_color=ui_foundation.COLOR_BORDER)
+            self.progress.configure(progress_color=ui_foundation.COLOR_TRACK)
             self.progress.set(0)
         else:
             self.progress.configure(progress_color=ui_foundation.COLOR_PRIMARY)
@@ -405,7 +414,10 @@ class StudyCardShell:
         self.hear_button.pack_forget()
         self.feedback.pack_forget()
         if celebrate:
-            self.celebration.pack(side=tk.TOP, pady=(36, 8))
+            self.celebration.pack(side=tk.TOP, pady=(28, 8))
+            if self.street is not None:
+                self.street.fit(420, 72, 336, calm=0)
+                self.street.ride()
         else:
             self.celebration.pack_forget()
         self.feedback.pack(side=tk.TOP, fill=tk.X, padx=24, pady=(4, 8))
@@ -786,7 +798,7 @@ class TypingExercise:
                         width=22,
                         height=36,
                         corner_radius=6,
-                        fg_color=ui_foundation.COLOR_BG,
+                        fg_color=ui_foundation.COLOR_FIELD,
                         border_width=1,
                         border_color=ui_foundation.COLOR_BORDER,
                     )

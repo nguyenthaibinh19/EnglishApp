@@ -12,6 +12,7 @@ from typing import Callable, Optional
 
 import brand
 import config
+import street_scene
 import ui_common
 import ui_foundation
 from listening import (
@@ -76,7 +77,7 @@ class ListeningApp:
             pass
         window.title(f"{brand.NAME} — {config.ui('Nghe', 'Listening')}")
         if not locked:
-            window.geometry("600x540")
+            window.geometry("600x640")
             try:
                 window.minsize(500, 440)
             except tk.TclError:
@@ -105,6 +106,9 @@ class ListeningApp:
                 self.root, fg_color="transparent", corner_radius=0
             )
             self.body.pack(fill=tk.BOTH, expand=True)
+            street_scene.pack_street(
+                self.root.master, content=540, low=1, high=192, calm=street_scene.CALM
+            )
         else:
             self.root = ttk.Frame(window, padding=ui_common.PAD_PAGE)
             self.root.pack(fill=tk.BOTH, expand=True)
@@ -434,7 +438,7 @@ class ListeningApp:
                 card, config.ui("Câu hỏi", "Question"), size=11, muted=True
             ).pack(anchor="w", pady=(4, 2))
             q_holder = ctk.CTkFrame(
-                card, fg_color=ui_foundation.COLOR_BG, corner_radius=10
+                card, fg_color=ui_foundation.COLOR_FIELD, corner_radius=10
             )
             q_holder.pack(fill=tk.X, pady=(0, 10))
             self.question_text = prepare_clickable_text(
@@ -445,7 +449,7 @@ class ListeningApp:
                 height=3,
                 width=58,
             )
-            self.question_text.configure(bg=ui_foundation.COLOR_BG)
+            self.question_text.configure(bg=ui_foundation.COLOR_FIELD)
             self.question_text.pack(anchor="w", fill=tk.X, padx=10, pady=8)
 
             self.answer_var = tk.StringVar()
@@ -796,7 +800,7 @@ class ListeningApp:
                 muted=True,
             ).pack(anchor="w")
             t_holder = ctk.CTkFrame(
-                self.transcript_frame, fg_color=ui_foundation.COLOR_BG, corner_radius=10
+                self.transcript_frame, fg_color=ui_foundation.COLOR_FIELD, corner_radius=10
             )
             t_holder.pack(fill=tk.X, pady=(2, 6))
             self.transcript_text = prepare_clickable_text(
@@ -807,7 +811,7 @@ class ListeningApp:
                 height=3,
                 width=58,
             )
-            self.transcript_text.configure(bg=ui_foundation.COLOR_BG)
+            self.transcript_text.configure(bg=ui_foundation.COLOR_FIELD)
             self.transcript_text.pack(anchor="w", fill=tk.X, padx=10, pady=8)
             if self.session.item.meaning:
                 self.meaning_label = ui_foundation.ctk_label(

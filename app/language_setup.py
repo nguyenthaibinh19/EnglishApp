@@ -7,6 +7,7 @@ import brand
 import config
 import dictionary
 import languages
+import street_scene
 import ui_common
 import ui_foundation
 
@@ -27,8 +28,13 @@ def run(root: tk.Tk) -> bool:
     ui_foundation.paint_root(root)
     backdrop = ctk.CTkFrame(root, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
     backdrop.pack(fill=tk.BOTH, expand=True)
+    # The emergency button sits on this bar, clear of the street.
+    ctk.CTkFrame(
+        backdrop, fg_color=ui_foundation.COLOR_CARD, corner_radius=0, height=64
+    ).pack(side=tk.BOTTOM, fill=tk.X)
+    street_scene.pack_street(backdrop, content=640, low=1, high=336)
     page = ctk.CTkFrame(backdrop, fg_color="transparent", corner_radius=0)
-    page.place(relx=0.5, rely=0.48, anchor="center")
+    page.place(relx=0.5, rely=0.38, anchor="center")
 
     native_var = tk.StringVar(value="Tiếng Việt")
 
@@ -240,13 +246,15 @@ def run(root: tk.Tk) -> bool:
             done["ok"] = False
             root.quit()
 
-    text(
+    emergency_button = text(
         ui_foundation.ctk_danger_button(
             backdrop, "", emergency, height=34, font_size=12
         ),
         "Thoát khẩn cấp",
         "Emergency exit",
-    ).place(relx=1.0, rely=1.0, x=-24, y=-24, anchor="se")
+    )
+    emergency_button.configure(bg_color=ui_foundation.COLOR_CARD)
+    emergency_button.place(relx=1.0, rely=1.0, x=-24, y=-15, anchor="se")
 
     root.mainloop()
     backdrop.destroy()

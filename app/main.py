@@ -19,6 +19,7 @@ import install
 import language_setup
 import languages
 import setup_wizard
+import street_scene
 import ui_common
 import ui_foundation
 from daily_study import plan_for_language
@@ -282,8 +283,13 @@ class StudyMasterApp:
         except (tk.TclError, AttributeError):
             pass
 
+        # The emergency button sits on this bar, clear of the street.
+        ctk.CTkFrame(
+            shell, fg_color=ui_foundation.COLOR_CARD, corner_radius=0, height=64
+        ).pack(side=tk.BOTTOM, fill=tk.X)
         scroll = ui_foundation.ctk_scrollable(shell)
-        scroll.pack(fill=tk.BOTH, expand=True, padx=16, pady=(16, 64))
+        scroll.pack(fill=tk.BOTH, expand=True, padx=16, pady=(16, 8))
+        street_scene.pack_street(shell, content=760, low=1, high=336)
 
         card = ctk.CTkFrame(scroll, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
         card.pack(anchor="n", fill=tk.X, expand=True, padx=24, pady=8)
@@ -479,7 +485,8 @@ class StudyMasterApp:
             height=34,
             font_size=12,
         )
-        self.emergency_button.place(relx=1.0, rely=1.0, x=-24, y=-18, anchor="se")
+        self.emergency_button.configure(bg_color=ui_foundation.COLOR_CARD)
+        self.emergency_button.place(relx=1.0, rely=1.0, x=-24, y=-15, anchor="se")
         self._schedule_sync_refresh(1500)
 
     def _code_for_label(self, label: str):

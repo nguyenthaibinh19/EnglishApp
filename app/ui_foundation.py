@@ -21,7 +21,10 @@ COLOR_PRIMARY_ACTIVE = "#1E2F55"
 COLOR_ON_PRIMARY = "#F5F2E8"
 COLOR_SOFT = "#EDF1F7"
 COLOR_SOFT_HOVER = "#DEE5F0"
-COLOR_BG = "#FAF9F6"
+# The sky over the street on every page, and the paper of fields inside a card.
+COLOR_BG = "#E1EBF5"
+COLOR_FIELD = "#FAF9F6"
+COLOR_TRACK = "#C3D0DF"
 COLOR_SAND = "#F4EFE7"
 COLOR_CARD = "#FFFFFF"
 COLOR_BORDER = "#E2DFD7"
@@ -378,7 +381,7 @@ def ctk_font(size: int = 13, weight: str = "normal"):
 
 
 def ctk_shell(parent: tk.Misc, *, padx: int = 20, pady: int = 20):
-    """Outer warm-cream container frame."""
+    """Outer page frame."""
     ctk = init_ctk()
     paint_root(parent)
     outer = ctk.CTkFrame(parent, fg_color=COLOR_BG, corner_radius=0)
@@ -619,7 +622,7 @@ def ctk_entry(
         "corner_radius": 10,
         "border_width": 1,
         "border_color": COLOR_BORDER,
-        "fg_color": COLOR_BG,
+        "fg_color": COLOR_FIELD,
         "text_color": COLOR_TEXT,
         "placeholder_text_color": COLOR_DISABLED,
         "font": ctk_font(size=13),

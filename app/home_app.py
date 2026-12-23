@@ -12,6 +12,7 @@ from tkinter import ttk
 import customtkinter as ctk
 import brand
 import config
+import street_scene
 import ui_common
 import ui_foundation
 from ctk_keyboard import bind_activation
@@ -102,7 +103,7 @@ class FreeHome:
 
         self.root.title(brand.NAME)
         brand.set_window_icon(root)
-        self.root.geometry("560x620")
+        self.root.geometry("560x690")
         self.root.minsize(500, 600)
         self.root.resizable(True, True)
         ui_foundation.paint_root(root)
@@ -126,7 +127,10 @@ class FreeHome:
         shell = ctk.CTkFrame(root, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
         shell.pack(fill=tk.BOTH, expand=True)
 
-        nav = ctk.CTkFrame(shell, fg_color=ui_foundation.COLOR_BG, corner_radius=0, height=52)
+        # A white bar along the foot of the window, under the street.
+        foot = ctk.CTkFrame(shell, fg_color=ui_foundation.COLOR_CARD, corner_radius=0)
+        foot.pack(side=tk.BOTTOM, fill=tk.X)
+        nav = ctk.CTkFrame(foot, fg_color=ui_foundation.COLOR_CARD, corner_radius=0, height=52)
         nav.pack(side=tk.BOTTOM, fill=tk.X, padx=20, pady=(4, 12))
         self.today_button = self._nav_button(
             nav, config.ui("Hôm nay", "Today"), self.refresh, selected=True
@@ -148,11 +152,14 @@ class FreeHome:
         ):
             button.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=3)
 
-        meta = ctk.CTkFrame(shell, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
-        meta.pack(side=tk.BOTTOM, fill=tk.X, padx=24, pady=(0, 4))
+        meta = ctk.CTkFrame(foot, fg_color=ui_foundation.COLOR_CARD, corner_radius=0)
+        meta.pack(side=tk.BOTTOM, fill=tk.X, padx=24, pady=(8, 2))
 
         content = ctk.CTkFrame(shell, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
-        content.pack(fill=tk.BOTH, expand=True, padx=24, pady=(16, 4))
+        content.pack(fill=tk.X, padx=24, pady=(16, 0))
+        self.street = street_scene.add_street(shell)
+        if self.street is not None:
+            self.street.pack(fill=tk.BOTH, expand=True)
 
         header = ctk.CTkFrame(content, fg_color=ui_foundation.COLOR_BG, corner_radius=0)
         header.pack(fill=tk.X)
@@ -274,7 +281,7 @@ class FreeHome:
             width=100,
             height=36,
             corner_radius=18,
-            fg_color=ui_foundation.COLOR_SOFT if selected else ui_foundation.COLOR_BG,
+            fg_color=ui_foundation.COLOR_SOFT if selected else ui_foundation.COLOR_CARD,
             hover_color=ui_foundation.COLOR_SOFT,
             text_color=(
                 ui_foundation.COLOR_PRIMARY if selected else ui_foundation.COLOR_MUTED
