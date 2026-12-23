@@ -1101,18 +1101,21 @@ def _refuse_activation_before_settings(detail: str) -> None:
     OPENAI_API_KEY = ""
 
 
-def reload():
+def reload(*, must_read: bool = False):
     """Đọc API key từ settings.json (bản .exe) hoặc .env (lúc dev).
 
     Mật khẩu thoát khẩn cấp luôn là mật khẩu của dev: trong .env khi sửa code,
     hoặc đóng sẵn trong .exe. Người dùng không được chọn mật khẩu này.
+
+    ``must_read``: raise OSError and change nothing when the file cannot be read now.
+    Otherwise a file that is in use for a moment would look like a sign-out.
     """
     # Otherwise a reload that read the file before a sign-out could put the token back.
     with _settings_access():
-        _reload()
+        _reload(_load_settings() if must_read else None)
 
 
-def _reload():
+def _reload(settings: dict = None):
     global OPENAI_API_KEY, OPENAI_MODEL, OPENAI_REASONING_EFFORT, OPENAI_BASE_URL
     global ACCOUNT_SERVER_URL, ACCOUNT_TOKEN, APP_VERSION, SETTINGS_FILE
     global _DATA_ROOT_ERROR, _LAST_AUTH_IDENTITY
@@ -1239,7 +1242,8 @@ def _reload():
             return
     _DATA_ROOT_ERROR = ""
 
-    settings = _read_settings()
+    if settings is None:
+        settings = _read_settings()
     if (
         is_frozen()
         or getattr(identity, "local_candidate", False)

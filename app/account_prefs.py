@@ -176,7 +176,7 @@ def apply_preferences_to_settings(values: Dict[str, Any], *, from_remote: bool =
                 with config.edit_settings() as payload:
                     payload["native"] = native
                     payload.pop("emergency_password", None)
-                config.reload()
+                config.reload(must_read=True)
         if "reading_level" in values:
             level = str(values["reading_level"] or "").strip().upper()
             if level:
@@ -185,6 +185,8 @@ def apply_preferences_to_settings(values: Dict[str, Any], *, from_remote: bool =
             for activity_id, enabled in values["activities"].items():
                 try:
                     config.set_activity_enabled(str(activity_id), bool(enabled))
+                except OSError:
+                    raise  # not applied: the sync worker has to try again
                 except Exception:
                     continue
     finally:

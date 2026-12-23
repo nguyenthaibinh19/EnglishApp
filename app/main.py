@@ -2314,6 +2314,7 @@ class StudyMasterApp:
             except tk.TclError:
                 pass
             self.on_finished()
+            self.root.after(800, self._offer_waiting_update)
             return
         try:
             self.guard.enabled = False
@@ -2326,10 +2327,28 @@ class StudyMasterApp:
             self.root.attributes("-topmost", False)
         except Exception:
             pass
+        # The lock is off. An emergency exit closes at once, without any question.
+        if not force_destroy and self._offer_waiting_update(self._destroy_root):
+            return
+        self._destroy_root()
+
+    def _destroy_root(self):
         try:
             self.root.destroy()
         except Exception:
             pass
+
+    def _offer_waiting_update(self, on_closed=None) -> bool:
+        """Offer an update that was held back during the locked session."""
+        try:
+            import updater
+
+            if on_closed is not None:
+                self.root.protocol("WM_DELETE_WINDOW", self.root.destroy)
+            return updater.offer_deferred(self.root, on_closed)
+        except Exception:
+            traceback.print_exc()
+            return False
 
     def quit_all(self):
         if getattr(self, "_force_exit", False):

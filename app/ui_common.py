@@ -64,6 +64,8 @@ def reset_window(window: tk.Misc):
             child.destroy()
         except tk.TclError:
             pass
+    # The guard of the old screen, for example language setup, no longer locks anything.
+    window._screen_guard = None
     for sequence in ("<Return>", "<KP_Enter>", "<FocusOut>", "<Alt-F4>", "<Escape>"):
         try:
             window.unbind(sequence)
@@ -256,8 +258,8 @@ class ScreenGuard:
     - ``enforcement_paused()`` / ``pause_enforcement()`` — stop focus/topmost
       fighting for owned popups. Does **not** change fullscreen, state, or
       geometry.
-    - ``release_display()`` — rare heavy path that leaves fullscreen (updater,
-      true external dialogs). Prefer enforcement pause for internal UI.
+    - ``release_display()`` — rare heavy path that leaves fullscreen (true
+      external dialogs). Prefer enforcement pause for internal UI.
 
     Owned popups:
 
@@ -312,7 +314,7 @@ class ScreenGuard:
         self._was_fullscreen = False
         self._fullscreen_released = False
 
-        # Cho updater / hộp thoại bên ngoài tạm ngưng guard của cửa sổ này.
+        # Để updater biết cửa sổ này đang khóa, và hộp thoại bên ngoài tạm ngưng được guard.
         try:
             window._screen_guard = self
         except (tk.TclError, AttributeError):

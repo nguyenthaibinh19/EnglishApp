@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import random
+import sqlite3
 import threading
 import time
+from dataclasses import replace
 from typing import Callable, Optional
 
 from account_local_store import (
     OUTBOX_KIND_PROGRESS,
     OUTBOX_KIND_VOCAB_DELETE,
     OUTBOX_KIND_VOCAB_PUT,
+    STATUS_PENDING,
+    STATUS_SYNCED,
+    STATUS_UNAVAILABLE,
     AccountLocalConflict,
     AccountLocalStore,
     SyncStatusSnapshot,
@@ -23,6 +28,26 @@ from account_sync_client import (
 )
 
 StatusCallback = Callable[[SyncStatusSnapshot], None]
+
+# The file is in use, the disk is full or not readable now. Trying again can help. Any
+# other database error is a fault in the app and must stay visible.
+_SQLITE_FILE_ERRORS = {
+    sqlite3.SQLITE_BUSY,
+    sqlite3.SQLITE_LOCKED,
+    sqlite3.SQLITE_IOERR,
+    sqlite3.SQLITE_CANTOPEN,
+    sqlite3.SQLITE_FULL,
+}
+# From this many failures in a row, the status says that sync does not work.
+_LASTING_FILE_FAILURES = 3
+
+
+def is_file_error(error: Exception) -> bool:
+    """True for a file or disk problem that can pass by itself."""
+    if isinstance(error, sqlite3.Error):
+        code = getattr(error, "sqlite_errorcode", None)
+        return code is not None and (code & 0xFF) in _SQLITE_FILE_ERRORS
+    return isinstance(error, OSError)
 
 
 class AccountSyncEngine:
@@ -47,6 +72,8 @@ class AccountSyncEngine:
         self._lock = threading.Lock()
         self._backoff = 1.0
         self._last_status: Optional[SyncStatusSnapshot] = None
+        self._file_failures = 0
+        self._file_retry_seconds = 1.0
         # New engine/session: allow one Sync capability probe. A prior session may
         # have persisted unavailable=1; that must not permanently block a future
         # authorized Sync pilot after login/account switch/engine restart.
@@ -78,7 +105,16 @@ class AccountSyncEngine:
         self._wake.set()
 
     def status(self) -> SyncStatusSnapshot:
-        return self.store.status()
+        snapshot = self.store.status()
+        failures = self._file_failures
+        if not failures or snapshot.status not in {STATUS_SYNCED, STATUS_PENDING}:
+            return snapshot
+        # The store may look caught up although the last cycle did not finish.
+        return replace(
+            snapshot,
+            status=STATUS_PENDING if failures < _LASTING_FILE_FAILURES else STATUS_UNAVAILABLE,
+            detail="A file on this PC could not be used; trying again",
+        )
 
     def sync_once(self) -> SyncStatusSnapshot:
         """Run one full push/pull cycle (tests and local demo)."""
@@ -111,7 +147,11 @@ class AccountSyncEngine:
                 self.store.mark_conflict("auth", str(error))
             elif error.status is None or error.status >= 500:
                 self.store.set_offline(True)
-        snapshot = self.store.status()
+        self._file_failures = 0
+        return self._report_status()
+
+    def _report_status(self) -> SyncStatusSnapshot:
+        snapshot = self.status()
         self._last_status = snapshot
         if self.on_status is not None:
             self.on_status(snapshot)
@@ -119,24 +159,47 @@ class AccountSyncEngine:
 
     def _run(self) -> None:
         while not self._stop.is_set():
-            if self.store.server_sync_unavailable():
-                # Session-scoped suspend after Sync 404: do not call sync_once.
-                # notify()/local edits may wake this wait early, but they must not
-                # re-issue Sync HTTP while unavailable. A fresh AccountSyncEngine
-                # (new login/session) clears the flag and probes once again.
-                snapshot = self.store.status()
-                self._last_status = snapshot
-                if self.on_status is not None:
-                    self.on_status(snapshot)
-                self._wake.wait(timeout=max(self.poll_seconds * 5.0, 300.0))
-                self._wake.clear()
+            try:
+                wait = self._run_cycle()
+            except Exception as error:
+                if not is_file_error(error):
+                    raise
+                if self._stop.is_set():
+                    return
+                # Nothing is lost: pending changes and conflicts stay in the store, and
+                # the next cycle reads the settings again before it changes them.
+                self._wait_after_file_error(error)
                 continue
-            self.sync_once()
-            wait = self.poll_seconds
-            if self.store.status().offline:
-                wait = min(self.poll_seconds, self._backoff + random.uniform(0, 0.5))
             self._wake.wait(timeout=wait)
             self._wake.clear()
+
+    def _run_cycle(self) -> float:
+        """One round of the worker. Returns how long to wait before the next."""
+        if self.store.server_sync_unavailable():
+            # Session-scoped suspend after Sync 404: do not call sync_once.
+            # notify()/local edits may wake this wait early, but they must not
+            # re-issue Sync HTTP while unavailable. A fresh AccountSyncEngine
+            # (new login/session) clears the flag and probes once again.
+            self._report_status()
+            return max(self.poll_seconds * 5.0, 300.0)
+        self.sync_once()
+        if self.store.status().offline:
+            return min(self.poll_seconds, self._backoff + random.uniform(0, 0.5))
+        return self.poll_seconds
+
+    def _wait_after_file_error(self, error: Exception) -> None:
+        self._file_failures += 1
+        if self._file_failures == 1:
+            # The type only: the message can hold a path with the person's name.
+            print(f"[AccountSync] {type(error).__name__}; trying again", flush=True)
+        try:
+            self._report_status()
+        except Exception as status_error:
+            if not is_file_error(status_error):
+                raise
+        # Only stop() ends this wait early. notify() must not turn it into a busy loop.
+        delay = self._file_retry_seconds * 2.0 ** min(self._file_failures - 1, 6)
+        self._stop.wait(timeout=min(delay, 60.0) * random.uniform(1.0, 1.25))
 
     def _push_vocabulary(self) -> None:
         # Snapshot then handle rows superseded while the HTTP call ran.
