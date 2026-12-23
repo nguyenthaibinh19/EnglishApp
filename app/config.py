@@ -489,22 +489,38 @@ def _settings_path() -> str:
 _settings_lock = threading.RLock()
 
 
+_gc_pause_lock = threading.Lock()
+_gc_pauses = 0
+
+
 @contextmanager
-def _settings_access():
-    """Hold the lock with garbage collection paused.
+def pause_collection():
+    """Pause garbage collection while a lock is held that the window thread also takes.
 
     Otherwise a collection in the sync worker can destroy a leftover Tk font. Tk then
-    waits for the window thread, and that thread may be waiting for this lock: the app
-    would freeze for good.
+    waits for the window thread, and that thread may be waiting for the lock: the app
+    would freeze for good. Pauses are counted across threads, because collection is
+    switched for the whole process: it resumes when the last pause ends. Start the
+    pause before taking the lock.
     """
-    with _settings_lock:
-        collecting = gc.isenabled()
-        gc.disable()
-        try:
-            yield
-        finally:
-            if collecting:
+    global _gc_pauses
+    gc.disable()
+    with _gc_pause_lock:
+        _gc_pauses += 1
+        gc.disable()  # another thread may have ended the last pause just before
+    try:
+        yield
+    finally:
+        with _gc_pause_lock:
+            _gc_pauses -= 1
+            if not _gc_pauses:
                 gc.enable()
+
+
+@contextmanager
+def _settings_access():
+    with pause_collection(), _settings_lock:
+        yield
 
 
 @contextmanager

@@ -19,7 +19,6 @@ from guest use on this PC is sent.
 
 from __future__ import annotations
 
-import gc
 import threading
 from contextlib import contextmanager
 from typing import Any, Dict, Optional
@@ -38,20 +37,8 @@ _store_lock = threading.RLock()
 
 @contextmanager
 def _store_access():
-    """Hold the lock with garbage collection paused.
-
-    Otherwise a collection in the sync worker can destroy a leftover Tk font. Tk then
-    waits for the window thread, and that thread may be waiting for this lock: the app
-    would freeze for good.
-    """
-    with _store_lock:
-        collecting = gc.isenabled()
-        gc.disable()
-        try:
-            yield
-        finally:
-            if collecting:
-                gc.enable()
+    with config.pause_collection(), _store_lock:
+        yield
 
 
 def remote_apply_active() -> bool:

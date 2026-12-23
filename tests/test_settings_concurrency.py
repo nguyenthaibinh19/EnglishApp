@@ -279,6 +279,33 @@ def test_window_and_worker_do_not_wait_for_each_other_in_garbage_collection(sett
     assert gc.isenabled()
 
 
+@pytest.mark.parametrize("window_first", [False, True])
+def test_one_lock_does_not_end_the_pause_of_the_other(settings, window_first):
+    """The window holds the store lock while the worker holds the settings lock."""
+    entered, left = threading.Event(), threading.Event()
+    paused = []
+
+    def worker():
+        with config.edit_settings():
+            entered.set()
+            assert left.wait(WAIT)
+            paused.append(not gc.isenabled())
+
+    if window_first:
+        with account_prefs._store_access():
+            finish = in_thread(worker)
+            assert entered.wait(WAIT)
+    else:
+        finish = in_thread(worker)
+        assert entered.wait(WAIT)
+        with account_prefs._store_access():
+            pass
+    left.set()
+    finish()
+    assert paused == [True]
+    assert gc.isenabled()
+
+
 def test_many_changes_from_two_threads(settings):
     """The Windows stress run: no write error, no lost change, no half-read file."""
 
