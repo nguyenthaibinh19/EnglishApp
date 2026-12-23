@@ -127,6 +127,36 @@ def updates_allowed() -> bool:
     return True
 
 
+# An update that was found or accepted while a session was locked. It waits here until
+# the session ends; closing the app forgets it, and the next start looks again.
+_deferred = None
+
+
+def session_locked(window: tk.Misc) -> bool:
+    """True while the locked study page is on this window, also behind a child window."""
+    guard = getattr(window, "_screen_guard", None)
+    return guard is not None and guard.locks_the_user()
+
+
+def _defer(found) -> None:
+    global _deferred
+    _deferred = found
+
+
+def offer_deferred(window: tk.Misc, on_closed=None) -> bool:
+    """Offer an update that waited for a locked session. Call after the session ended.
+
+    Returns False when nothing waits. Otherwise ``on_closed`` runs when the learner
+    declines or the update fails; after a successful one the app closes by itself.
+    """
+    if _deferred is None or not updates_allowed() or session_locked(window):
+        return False
+    found = _deferred
+    _defer(None)
+    _offer(window, *found, on_closed=on_closed)
+    return True
+
+
 def prompt_if_needed(window: tk.Misc):
     """Hỏi cập nhật nếu GitHub có bản mới hơn bản đang chạy."""
     if not updates_allowed():
@@ -166,20 +196,12 @@ def _set_topmost(window, enabled: bool):
         pass
 
 
-def _active_guard(window: tk.Misc):
-    guard = getattr(window, "_screen_guard", None)
-    if guard is not None and getattr(guard, "enabled", False):
-        return guard
-    return None
-
-
-def _offer(window, tag: str, url: str, expected_size: int = 0, kind: str = "exe"):
-    guard = _active_guard(window)
-    if guard is not None:
-        # Update consent is a rare external dialog — heavy display release is OK.
-        guard.release_display()
-    else:
-        _set_topmost(window, False)
+def _offer(window, tag: str, url: str, expected_size: int = 0, kind: str = "exe", on_closed=None):
+    found = (tag, url, expected_size, kind)
+    if session_locked(window):
+        _defer(found)
+        return
+    _set_topmost(window, False)
 
     agreed = False
     try:
@@ -199,16 +221,17 @@ def _offer(window, tag: str, url: str, expected_size: int = 0, kind: str = "exe"
     except tk.TclError:
         agreed = False
 
-    if not agreed:
-        if guard is not None:
-            guard.restore_display(refocus=False)
-        else:
-            _set_topmost(window, True)
+    if session_locked(window):
+        # A session was locked while the question was open.
+        if agreed:
+            _defer(found)
         return
-    # Giữ release_display trong lúc tải; app sẽ thoát sau khi cài xong.
-    _download_and_restart(
-        window, url, restore_topmost=(guard is None), expected_size=expected_size, kind=kind
-    )
+    if not agreed:
+        _set_topmost(window, True)
+        if on_closed is not None:
+            on_closed()
+        return
+    _download_and_restart(window, found, on_closed)
 
 
 def _assert_exe(path: str) -> None:
@@ -336,9 +359,8 @@ def _download_release(url: str, expected_size: int = 0, kind: str = "exe") -> st
     return final_path
 
 
-def _download_and_restart(
-    window, url: str, restore_topmost: bool, expected_size: int = 0, kind: str = "exe"
-):
+def _download_and_restart(window, found: tuple, on_closed=None):
+    _tag, url, expected_size, kind = found
     dialog = tk.Toplevel(window)
     dialog.title(brand.NAME)
     dialog.resizable(False, False)
@@ -355,15 +377,36 @@ def _download_and_restart(
     bar.pack(fill=tk.X, pady=(8, 0))
     bar.start(12)
     dialog.update_idletasks()
+    cancelled = []
+
+    def cancel():
+        cancelled.append(True)
+        dialog.destroy()
+        if on_closed is not None:
+            on_closed()
+
+    dialog.protocol("WM_DELETE_WINDOW", cancel)
+
+    def interrupted() -> bool:
+        """True when the result must not be used now: cancelled, or a session was locked."""
+        if cancelled:
+            return True
+        # Opening the study page clears the window, so the dialog can be gone already.
+        cleared = not dialog.winfo_exists()
+        if not cleared:
+            dialog.destroy()
+        if not cleared and not session_locked(window):
+            return False
+        _defer(found)  # installing closes the app, so ask again after the session
+        offer_deferred(window, on_closed)
+        return True
 
     def work():
         return _download_release(url, expected_size, kind)
 
     def ok(path):
-        try:
-            dialog.destroy()
-        except tk.TclError:
-            pass
+        if interrupted():
+            return
         try:
             _swap_and_restart(path)
         except OSError as error:
@@ -372,25 +415,25 @@ def _download_and_restart(
                 config.ui(f"Không cài được bản mới:\n{error}", f"Couldn't install the update:\n{error}"),
                 parent=window,
             )
-            if restore_topmost:
-                _set_topmost(window, True)
+            _set_topmost(window, True)
+            if on_closed is not None:
+                on_closed()
             return
         window.destroy()
 
     def failed(error):
-        try:
-            dialog.destroy()
-        except tk.TclError:
-            pass
+        if interrupted():
+            return
         messagebox.showerror(
             brand.NAME,
             config.ui(f"Không tải được bản mới:\n{error}", f"Couldn't download the update:\n{error}"),
             parent=window,
         )
-        if restore_topmost:
-            _set_topmost(window, True)
+        _set_topmost(window, True)
+        if on_closed is not None:
+            on_closed()
 
-    ui_common.run_async(dialog, work, ok, failed)
+    ui_common.run_async(window, work, ok, failed)
 
 
 def _swap_and_restart(downloaded: str):

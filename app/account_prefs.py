@@ -9,6 +9,8 @@ Optimistic concurrency:
     a persistent conflict; local unsynced values are preserved.
   - Sync never auto-PUTs against a newly fetched tip just to bypass the conflict.
   - Explicit ``resolve_preferences_conflict(keep=local|server)`` is required.
+  - A fetched revision becomes the base only after settings.json holds its values.
+    Otherwise an edit made from the old settings would replace the newer account values.
 
 Only edited values are uploaded; the server merges them into the account's document.
 ``_prefs_edits`` remembers which ones. When it is missing or does not belong to the
@@ -131,7 +133,16 @@ def _pending_edits(prefs: Dict[str, Any]) -> Dict[str, Any]:
     return _merged(record["edits"], _changes(record["values"], values))
 
 
-def _record_edits(store, edits: Dict[str, Any]) -> None:
+def _overtaken(edits: Dict[str, Any]) -> bool:
+    """A sync replaced the study languages after the learner saved this list.
+
+    The list was made from the older one, so it may lack what the sync brought.
+    """
+    codes = edits.get("study_languages")
+    return codes is not None and config.study_codes() != codes
+
+
+def _record_edits(store, edits: Dict[str, Any], *, overtaken: bool = False) -> None:
     """Add local edits, keeping earlier ones and the revision they were made on."""
     with _store_access():
         prefs = store.get_preferences()
@@ -139,6 +150,8 @@ def _record_edits(store, edits: Dict[str, Any]) -> None:
             base = _base_revision(prefs)
         else:
             base = int(prefs.get("_prefs_server_revision") or 0)
+            if overtaken:
+                base -= 1  # not made on this revision: the next sync reports a conflict
         values = _merged(_account_pref_subset(prefs), edits)
         record = {
             "base": base,
@@ -161,11 +174,24 @@ def persist_account_preferences(store, edits: Optional[Dict[str, Any]] = None) -
     _record_edits(store, collect_local_account_preferences() if edits is None else edits)
 
 
+def _not_in_settings(values: Dict[str, Any]) -> Dict[str, Any]:
+    """The part of ``values`` that settings.json does not hold yet. Raises OSError."""
+    saved = config._load_settings()
+    if isinstance(values.get("study_languages"), list):
+        codes = config._supported_codes(values["study_languages"])
+        values = {**values, "study_languages": codes}
+    # The reading level is not in the file. It always has to be set.
+    saved.pop("reading_level", None)
+    return _changes(saved, values)
+
+
 def apply_preferences_to_settings(values: Dict[str, Any], *, from_remote: bool = False) -> None:
     """Apply a preferences document onto local settings (account-scoped keys only)."""
     if not isinstance(values, dict):
         return
     if from_remote:
+        # Without a needless write, a file error cannot undo an upload that is done.
+        values = _not_in_settings(values)
         _remote_apply.active = True
     try:
         if "study_languages" in values and isinstance(values["study_languages"], list):
@@ -176,7 +202,7 @@ def apply_preferences_to_settings(values: Dict[str, Any], *, from_remote: bool =
                 with config.edit_settings() as payload:
                     payload["native"] = native
                     payload.pop("emergency_password", None)
-                config.reload()
+                config.reload(must_read=True)
         if "reading_level" in values:
             level = str(values["reading_level"] or "").strip().upper()
             if level:
@@ -185,6 +211,8 @@ def apply_preferences_to_settings(values: Dict[str, Any], *, from_remote: bool =
             for activity_id, enabled in values["activities"].items():
                 try:
                     config.set_activity_enabled(str(activity_id), bool(enabled))
+                except OSError:
+                    raise  # not applied: the sync worker has to try again
                 except Exception:
                     continue
     finally:
@@ -207,7 +235,10 @@ def _clear_conflict_meta(store) -> None:
 
 
 def _adopt(store, values: Dict[str, Any], revision: int) -> None:
-    """Store an accepted document as the clean local state."""
+    """Store an accepted document as the clean local state.
+
+    Call ``apply_preferences_to_settings`` first: it raises when it cannot save them.
+    """
     local = store.get_preferences()
     for key, value in _account_pref_subset(values).items():
         if key not in local or not _values_equal(local[key], value):
@@ -245,9 +276,9 @@ def _prepare_upload(store, remote_values: Dict[str, Any], remote_revision: int) 
             _adopt(store, {}, 0)
             _record_edits(store, _neutral_defaults())
         else:
-            _adopt(store, remote_values, remote_revision)
             shown = _merged(remote_values, {"native": picked} if picked else {})
             apply_preferences_to_settings(shown, from_remote=True)
+            _adopt(store, remote_values, remote_revision)
         if picked == remote_values.get("native"):
             config.clear_pending_native(store.user_id, picked)
             picked = ""
@@ -269,8 +300,8 @@ def _prepare_upload(store, remote_values: Dict[str, Any], remote_revision: int) 
     edits = _pending_edits(local)
     if not _changes(remote_values, edits):
         # The account already has these values, for example after a lost reply.
-        _adopt(store, remote_values, remote_revision)
         apply_preferences_to_settings(remote_values, from_remote=True)
+        _adopt(store, remote_values, remote_revision)
         return {}
     if remote_revision != _base_revision(local):
         # Remote tip moved since this device's edit base → persistent conflict.
@@ -293,10 +324,10 @@ def _finish_upload(
     with _store_access():
         # The learner may have changed something while the upload was running.
         newer = _changes(edits, _pending_edits(store.get_preferences()))
+        apply_preferences_to_settings(_merged(accepted, newer), from_remote=True)
         _adopt(store, accepted, revision)
         if newer:
             _record_edits(store, newer)
-        apply_preferences_to_settings(_merged(accepted, newer), from_remote=True)
 
 
 def _record_put_conflict(store, error, remote_values: Dict[str, Any], remote_revision: int) -> None:
@@ -350,8 +381,8 @@ def resolve_preferences_conflict(store, client, *, keep: str) -> None:
     remote_values, remote_revision = _fetch(client)
     if keep == "server":
         with _store_access():
-            _adopt(store, remote_values, remote_revision)
             apply_preferences_to_settings(remote_values, from_remote=True)
+            _adopt(store, remote_values, remote_revision)
         return
 
     # keep == local: user explicitly authorizes overwriting the current remote tip
@@ -393,7 +424,11 @@ def mark_preferences_dirty(
         # the first sync puts it on top of the account's own document.
         saved = False
     else:
-        persist_account_preferences(store, edits)
+        if edits is None:
+            persist_account_preferences(store)
+        else:
+            with _store_access():
+                _record_edits(store, edits, overtaken=_overtaken(edits))
         saved = True
     try:
         from account_sync_engine import notify_local_change
