@@ -100,6 +100,7 @@ def test_yes_copies_study_data_and_nothing_else(places, monkeypatch):
     assert not config.screen_lock_on() and emergency_credential.status() == "missing"
     assert not (target / store_coexist.STAGING).exists()
     assert store_coexist.start() is True and len(asked) == 1  # never offered again
+    assert "answer history" not in asked[0]  # it was copied
 
 
 def test_no_starts_fresh_and_cancel_asks_again(places, monkeypatch):
@@ -140,8 +141,17 @@ def test_history_that_an_account_has_stays_behind(places, monkeypatch):
     asked = answers(monkeypatch, True)
     assert store_coexist.start() is True
     assert "not in your account yet" in asked[0]
+    assert "answer history stays" in asked[0]
     assert "languages/nl/vocab.json" in files(target)
     assert "languages/nl/attempts.jsonl" not in files(target)
+
+
+def test_no_word_about_history_that_does_not_exist(places, monkeypatch):
+    source, _target = places
+    (source / "languages" / "nl" / "attempts.jsonl").unlink()
+    account(source, sent=True)
+    asked = answers(monkeypatch, True)
+    assert store_coexist.start() is True and "answer history" not in asked[0]
 
 
 def test_unreadable_account_data_counts_as_unsent_and_sent(places):
