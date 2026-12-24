@@ -7,6 +7,7 @@ import tkinter as tk
 from tkinter import ttk
 
 import account_client
+import ai_notice
 import ai_teacher
 import brand
 import config
@@ -450,6 +451,7 @@ class VocabQuizApp:
         self.practice_meaning_label.configure(text=self._learner_meaning(entry))
         self.practice_input.delete("1.0", "end")
         ui_common.set_text(self.practice_result, "")
+        self._ai_row.pack_forget()
         self.practice_status.configure(text="", text_color=ui_foundation.COLOR_MUTED)
         self.grade_button.configure(state="normal")
         self.back_button.configure(
@@ -532,7 +534,12 @@ class VocabQuizApp:
             wrap="word",
             state="disabled",
         )
-        self.practice_result.pack(fill=tk.BOTH, expand=True, pady=(0, 12))
+        self.practice_result.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
+        self._ai_feedback = ""
+        self._ai_row = ai_notice.add_row(
+            view, ai_notice.SENTENCE, lambda: self._ai_feedback, pady=(0, 8)
+        )
+        self._ai_row.pack_forget()  # until there is feedback
 
         buttons = ctk.CTkFrame(view, fg_color="transparent", corner_radius=0)
         buttons.pack(fill=tk.X)
@@ -569,6 +576,7 @@ class VocabQuizApp:
         meaning = self._learner_meaning(entry)
 
         self.grade_button.configure(state="disabled")
+        self._ai_row.pack_forget()
         self.practice_status.configure(
             text=config.ui("AI đang chấm câu của bạn…", "The AI is checking your sentence…"),
             text_color=ui_foundation.COLOR_MUTED,
@@ -603,7 +611,9 @@ class VocabQuizApp:
                 f"\nCâu mẫu khác:\n{result['suggested_sentence']}",
                 f"\nAnother example:\n{result['suggested_sentence']}",
             ))
-        ui_common.set_text(self.practice_result, "\n".join(lines).strip())
+        self._ai_feedback = "\n".join(lines).strip()
+        ui_common.set_text(self.practice_result, self._ai_feedback)
+        self._ai_row.pack(anchor="w", pady=(0, 8), after=self.practice_result)
 
         if ok and self.practice_mode == "forced":
             self.practice_status.configure(

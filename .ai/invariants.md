@@ -252,6 +252,10 @@ Current production, 2026-11-24: `STUDY_SYNC_ENABLED` is exactly `1`, the seven S
 - The Store app only reads the files of the direct app and copies only the list in `app/store_coexist.py`. An account token, device id, outbox, emergency code or consent must never be on that list (`tests/test_store_coexist.py`).
 - The hash, Startup state, and remaining `--lock` / Emergency Exit gaps are in [current_state.md](current_state.md). Do not treat a configured shortcut as a tested lock session.
 
+## AI text
+
+- Every place that shows text from an AI says so and has "Report AI content" (`ai_notice.add_row` or `report_button`, [ADR-032](decisions/ADR-032-ai-disclosure-and-reports.md)). A report never contains an account name, a device id or study history, and the app never sends one by itself (`tests/test_ai_notice.py`).
+
 ## Test isolation
 
 - Tests must not modify real user AppData.

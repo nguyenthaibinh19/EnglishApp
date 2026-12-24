@@ -7,12 +7,14 @@ nên phần đọc luôn bám sát phần từ vựng.
 from collections import OrderedDict
 from dataclasses import dataclass
 import inspect
+import json
 import re
 import threading
 import tkinter as tk
 from tkinter import ttk
 
 import account_client
+import ai_notice
 import ai_teacher
 import brand
 import config
@@ -362,12 +364,25 @@ class ReadingApp:
         body.grid_columnconfigure(1, weight=2, uniform="reading")
         self._build_passage_panel(body)
         self._build_questions_panel(body)
+        if self.test.get("source") == "ai":
+            ai_notice.add_row(
+                view, ai_notice.READING, self._ai_text, side=tk.BOTTOM, before=body
+            )
         # Packed ahead of the body so a short screen shortens the passage and
         # never hides Check answers or Emergency exit.
         foot = ctk.CTkFrame(view, fg_color="transparent", corner_radius=0)
         foot.pack(side=tk.BOTTOM, fill=tk.X, before=body)
         self._build_footer(foot)
         return view
+
+    def _ai_text(self) -> str:
+        """The whole exercise as the AI wrote it, for a report."""
+        shown = {
+            key: self.test[key]
+            for key in ("title", "passage", "translation_vi", "glossary", "groups")
+            if self.test.get(key)
+        }
+        return json.dumps(shown, ensure_ascii=False, indent=1)
 
     # ---------- Bên trái: bài đọc ----------
 
@@ -1022,8 +1037,14 @@ class ReadingApp:
                 else:
                     widget.tag_add("picked", start, end)
 
-            def _show_lemma_hint(text: str) -> None:
+            ai_report = ai_notice.report_button(
+                body, ai_notice.WORD, lambda: lemma_hint_label.cget("text")
+            )
+
+            def _show_lemma_hint(text: str) -> None:  # only for AI suggestions
                 lemma_hint_label.configure(text=text)
+                if text and not ai_report.winfo_manager():
+                    ai_report.pack(anchor="w", before=word_row)
                 if text and not lemma_hint_label.winfo_manager():
                     lemma_hint_label.pack(anchor="w", pady=(2, 4), before=word_row)
 
