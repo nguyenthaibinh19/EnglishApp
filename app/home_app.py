@@ -9,6 +9,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+import ai_notice
 import customtkinter as ctk
 import brand
 import config
@@ -1113,6 +1114,11 @@ class FreeHome:
             height=34,
             font_size=12,
         ).pack(anchor="w")
+
+        # --- AI and privacy ---
+        ai_notice.add_settings(
+            section(config.ui("AI và quyền riêng tư", "AI and privacy"))
+        )
 
         dialog.protocol("WM_DELETE_WINDOW", self._close_settings)
         footer = ctk.CTkFrame(shell, fg_color="transparent", corner_radius=0)
