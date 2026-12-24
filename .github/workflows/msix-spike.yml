@@ -19,4 +19,4 @@ jobs:
         run: |
           python -m pip install -q -r requirements.txt -r packaging/msix/requirements-store.txt comtypes
           python packaging/msix/build_msix.py --version 1.8.0 --test-identity 2>&1 | Select-Object -Last 25
-          python spike/msix/final.py
+          python spike/msix/history.py
