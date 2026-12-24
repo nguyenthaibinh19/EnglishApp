@@ -44,7 +44,7 @@ The current release includes:
 - Listening practice that uses compatible Windows voices already installed on the PC. A missing voice makes listening unavailable for that language only. The product does not claim that all seven languages have a voice on every computer, and it does not fall back to another language or to an online voice.
 - Local-first storage. Study remains possible without a network.
 - Account synchronization: an offline outbox, explicit conflict handling, and idempotent progress events. Guest data stays on the PC.
-- Optional screen lock. It stays off until the learner confirms an emergency code on that computer. The code is protected with Windows DPAPI and is not shipped in the download.
+- Optional screen lock. The learner can turn it on or off in Settings (not in v1.7.0 yet). It stays off until the learner confirms an emergency code on that computer. The code is protected with Windows DPAPI and is not shipped in the download.
 - One running copy at a time: opening the app again brings the open window forward.
 - A Windows install and update flow. The app can place itself in the user profile and offer a newer GitHub Release.
 
@@ -173,7 +173,7 @@ On first launch the app copies itself under `%LOCALAPPDATA%\langstudyguard\` and
 
 When you update from v1.6.1, a "Failed to load Python DLL" message may appear once. Close it and open the app again.
 
-Create a free account at [langstudyguard.com](https://langstudyguard.com) and use it to sign in. The first run also asks the learner to choose or generate an emergency code on that PC. Screen lock remains off until that code is confirmed. The code stays on the device.
+Create a free account at [langstudyguard.com](https://langstudyguard.com) and use it to sign in. The first run also asks the learner to choose or generate an emergency code on that PC. (After v1.7.0 it first asks whether to lock the screen at all, and a learner who does not want the lock needs no code.) Screen lock remains off until that code is confirmed. The code stays on the device.
 
 ### Develop from source
 

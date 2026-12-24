@@ -552,8 +552,66 @@ def edit_settings():
     """
     with _settings_access():
         payload = _load_settings()
+        if not payload:
+            _note_damaged_file()
         yield payload
         _write_settings(payload)
+
+
+class SettingsUnreadable(OSError):
+    """settings.json is there, but what the learner chose cannot be read from it."""
+
+
+class ChoiceInvalid(SettingsUnreadable):
+    """The file is fine, but this one choice is damaged or was lost. It can be made again."""
+
+
+def settings_document() -> dict:
+    """The saved settings, for choices where a guess would do harm.
+
+    ``{}`` when there is no file yet. Raises SettingsUnreadable when the file cannot be
+    opened or is damaged, where ``_read_settings`` answers with an empty document.
+    """
+    try:
+        with _settings_access(), open(_settings_path(), "r", encoding="utf-8") as handle:
+            data = json.loads(handle.read())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as error:
+        raise SettingsUnreadable("settings.json cannot be read") from error
+    if not isinstance(data, dict):
+        raise SettingsUnreadable("settings.json is damaged")
+    return data
+
+
+@contextmanager
+def edit_readable_settings():
+    """``edit_settings`` that leaves a damaged file alone and raises SettingsUnreadable."""
+    with _settings_access():
+        settings_document()
+        with edit_settings() as payload:
+            yield payload
+
+
+def _rebuilt_mark() -> str:
+    return _settings_path() + ".rebuilt"
+
+
+def _note_damaged_file() -> None:
+    """An ordinary change replaces a damaged file. Leave an empty file that says so.
+
+    Without it, a choice lost with the damaged file would look like one never made.
+    """
+    try:
+        settings_document()
+    except SettingsUnreadable:
+        with open(_rebuilt_mark(), "w", encoding="utf-8"):
+            pass
+
+
+def choices_were_lost() -> bool:
+    """A damaged settings.json was replaced once, so an absent choice may have been made."""
+    return os.path.exists(_rebuilt_mark())
 
 
 def _read_settings() -> dict:
@@ -934,6 +992,45 @@ def set_activity_enabled(activity_id: str, enabled: bool) -> None:
         mark_preferences_dirty(edits={"activities": {str(activity_id): bool(enabled)}})
     except Exception:
         pass
+
+
+def screen_lock_choice() -> bool | None:
+    """The learner's choice for this PC, or None when nobody has chosen yet. Never synced.
+
+    Raises SettingsUnreadable when the choice cannot be read.
+    """
+    payload = settings_document()
+    if "screen_lock" not in payload:
+        if choices_were_lost():
+            raise ChoiceInvalid("screen_lock was lost with a damaged file")
+        return None
+    value = payload["screen_lock"]
+    if not isinstance(value, bool):
+        raise ChoiceInvalid("screen_lock is not true or false")
+    return value
+
+
+def screen_lock_on() -> bool:
+    """Older versions always locked, so no choice means on. An unreadable one never locks."""
+    try:
+        return screen_lock_choice() is not False
+    except SettingsUnreadable:
+        return False
+
+
+def screen_lock_declined() -> bool:
+    """The learner is known to have turned the lock off."""
+    try:
+        return screen_lock_choice() is False
+    except SettingsUnreadable:
+        return False
+
+
+def set_screen_lock(enabled: bool) -> None:
+    """Raises OSError when the choice was not saved. A damaged file is left as it is."""
+    with edit_readable_settings() as payload:
+        payload["screen_lock"] = bool(enabled)
+        payload.pop("emergency_password", None)
 
 
 def set_study_codes(codes) -> list:

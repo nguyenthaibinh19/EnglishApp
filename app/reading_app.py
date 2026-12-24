@@ -295,13 +295,26 @@ class ReadingApp:
                 self.on_request_switch,
                 height=34,
             ).pack(side=tk.LEFT, padx=5)
-        self._emergency_btn = ui_foundation.ctk_danger_button(
-            self.loading_buttons,
-            config.ui("Thoát khẩn cấp", "Emergency exit"),
-            self._emergency_exit,
-            height=34,
-        )
-        self._emergency_btn.pack(side=tk.LEFT, padx=5)
+        self._add_exit_button(self.loading_buttons, height=34, side=tk.LEFT, padx=5)
+
+    def _add_exit_button(self, parent, *, height: int, **pack):
+        """Emergency exit belongs to the screen lock. Without it the learner just leaves."""
+        self._emergency_btn = None
+        if self.guard.locks_the_user():
+            button = self._emergency_btn = ui_foundation.ctk_danger_button(
+                parent,
+                config.ui("Thoát khẩn cấp", "Emergency exit"),
+                self._emergency_exit,
+                height=height,
+            )
+        else:
+            button = ui_foundation.ctk_quiet_button(
+                parent,
+                config.ui("Để lúc khác", "Leave for now"),
+                self._leave_unlocked,
+                height=height,
+            )
+        button.pack(**pack)
 
     # ============================================================
     # Khung làm bài
@@ -1880,13 +1893,7 @@ class ReadingApp:
                 height=36,
             ).pack(side=tk.LEFT, padx=(8, 0))
 
-        self._emergency_btn = ui_foundation.ctk_danger_button(
-            footer,
-            config.ui("Thoát khẩn cấp", "Emergency exit"),
-            self._emergency_exit,
-            height=36,
-        )
-        self._emergency_btn.pack(side=tk.RIGHT)
+        self._add_exit_button(footer, height=36, side=tk.RIGHT)
 
         need = f"{config.READING_PASS_RATIO * 100:.0f}%"
         self.feedback_label = ui_foundation.ctk_label(

@@ -19,7 +19,9 @@ def run(root: tk.Tk) -> bool:
     root.title(ui_foundation.window_title(identity))
     brand.set_window_icon(root)
     ui_common.apply_theme(root)
-    guard = ui_common.ScreenGuard(root, on_close_attempt=lambda: None)
+    guard = ui_common.ScreenGuard(
+        root, on_close_attempt=lambda: None, on_unlocked_close=root.quit
+    )
 
     done = {"ok": False}
     chosen = []
@@ -277,17 +279,18 @@ def run(root: tk.Tk) -> bool:
             done["ok"] = False
             root.quit()
 
-    emergency_button = text(
-        ui_foundation.ctk_danger_button(
-            backdrop, "", emergency, height=34, font_size=12
-        ),
-        "Thoát khẩn cấp",
-        "Emergency exit",
-    )
-    emergency_button.configure(
-        text="Thoát khẩn cấp / Emergency exit", bg_color=ui_foundation.COLOR_CARD
-    )
-    emergency_button.place(relx=1.0, rely=1.0, x=-24, y=-15, anchor="se")
+    if guard.locks_the_user():
+        emergency_button = text(
+            ui_foundation.ctk_danger_button(
+                backdrop, "", emergency, height=34, font_size=12
+            ),
+            "Thoát khẩn cấp",
+            "Emergency exit",
+        )
+        emergency_button.configure(
+            text="Thoát khẩn cấp / Emergency exit", bg_color=ui_foundation.COLOR_CARD
+        )
+        emergency_button.place(relx=1.0, rely=1.0, x=-24, y=-15, anchor="se")
 
     if config.native_chosen():
         # Already asked on the sign-in window. "Change your language" goes back.

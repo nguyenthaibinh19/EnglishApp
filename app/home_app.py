@@ -769,6 +769,9 @@ class FreeHome:
         open_voice_settings(parent)
 
     def _open_settings(self):
+        import emergency_credential
+        import emergency_enroll
+
         existing = getattr(self, "_settings_dialog", None)
         if existing is not None:
             try:
@@ -949,10 +952,71 @@ class FreeHome:
             corner_radius=10,
         ).pack(anchor="w")
 
-        # --- Emergency (visually separate) ---
-        emergency = section(config.ui("Khóa màn hình khi học", "Screen lock while studying"))
+        # --- Screen lock (visually separate) ---
+        lock = section(config.ui("Khóa màn hình khi học", "Screen lock while studying"))
+        # Without a usable code the app never locks, so the box shows that too.
+        lock_var = tk.BooleanVar(
+            value=config.screen_lock_on() and emergency_credential.lock_allowed()
+        )
+        lock_note = ui_foundation.ctk_label(
+            lock, "", size=11, muted=True, wraplength=420
+        )
+        # The code only matters while the lock is on.
+        code_part = ctk.CTkFrame(lock, fg_color="transparent", corner_radius=0)
+
+        def show_lock_state():
+            if lock_var.get():
+                lock_note.configure(
+                    text=config.ui(
+                        "Khi học, màn hình khóa cho đến khi bạn học xong.",
+                        "While you study, the screen stays locked until you finish.",
+                    )
+                )
+                code_part.pack(fill=tk.X, pady=(12, 0))
+                return
+            code_part.pack_forget()
+            try:
+                config.screen_lock_choice()
+            except config.SettingsUnreadable:
+                lock_note.configure(
+                    text=config.ui(
+                        "App chưa đọc được lựa chọn của bạn nên tạm thời không khóa màn hình.",
+                        "The app cannot read your choice, so it does not lock the screen for now.",
+                    )
+                )
+            else:
+                lock_note.configure(
+                    text=config.ui(
+                        "App mở như cửa sổ bình thường. Bạn học hoặc đóng lúc nào cũng được.",
+                        "The app opens as a normal window. Study or close it whenever you like.",
+                    )
+                )
+
+        def on_lock_toggle():
+            wanted = lock_var.get()
+            try:
+                if wanted:
+                    turned_on = emergency_enroll.turn_on(dialog)
+                    if not dialog.winfo_exists():
+                        return  # a later start closed the app during the code question
+                    lock_var.set(turned_on)
+                else:
+                    config.set_screen_lock(False)
+            except OSError:
+                lock_var.set(not wanted)
+                emergency_enroll.show_not_saved(dialog)
+            show_lock_state()
+
+        ui_foundation.ctk_checkbox(
+            lock,
+            config.ui("Bật khóa màn hình", "Turn on the screen lock"),
+            variable=lock_var,
+            command=on_lock_toggle,
+        ).pack(anchor="w")
+        lock_note.pack(anchor="w", pady=(6, 0))
+        show_lock_state()
         ui_foundation.ctk_label(
-            emergency,
+            code_part,
             config.ui(
                 "Mã này giúp bạn thoát ra ngay khi màn hình đang khóa để học. "
                 "Hãy ghi lại ở nơi dễ tìm.",
@@ -964,7 +1028,7 @@ class FreeHome:
             wraplength=420,
         ).pack(anchor="w", pady=(0, 10))
         ui_foundation.ctk_secondary_button(
-            emergency,
+            code_part,
             config.ui("Mã thoát khẩn cấp", "Emergency code"),
             lambda: self._emergency_code(dialog),
             height=34,
