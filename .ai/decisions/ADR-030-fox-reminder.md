@@ -1,0 +1,20 @@
+# ADR-030 The fox brings words to the screen, apart from studying
+
+Status: **Proposed.** The Owner asked for it on 2026-12-24, saw a preview, and approved the look and the rules with the fox on its bicycle. Amends the last line of [ADR-029](ADR-029-optional-screen-lock.md).
+
+## Decision
+
+- Now and then the fox cycles along the top of the screen with a word and its meaning. About one visit in three shows the meaning and asks for the word instead. It stops for 5 seconds, or 20 seconds when it asks, and rides off. A wrong answer shows the word; it is not asked again.
+- It is not study. It writes no attempt, progress, review date or outbox event. Every word of the active language that has a meaning has the same chance, except the last five shown.
+- It never takes the keyboard. Only a click in the answer box does, and the keyboard then goes back to the window the learner came from.
+- It stays away in a full-screen app, during study (locked or not), while a window of this app has the keyboard, after 5 minutes without input, and for the rest of a day the learner gives it off. A visit that does not fit is dropped, not saved up.
+- Settings: on or off, and about every 60, 30 or 15 minutes. On and 30 by default. `fox_reminder` in `settings.json` belongs to this PC and is never synced.
+- **While the fox is on, closing Home hides the window and the app keeps running** behind an icon in the notification area. The icon opens the app, calls the fox, gives it the day off, or quits. With the fox off, or when Windows refuses the icon, closing ends the app as before.
+- A finished locked session also ends hidden behind Home. Emergency exit, the updater and a later start that needs the data still end the process; never route them through `fox_companion.close_window`.
+- During a locked session the icon has no menu, so it is not a way out.
+
+## Consequences
+
+- The process can run for days. Home is refreshed when it is shown again. The update check still runs only at the start of the app.
+- `ui_common.reset_window` leaves a hidden window hidden. Code that needs it visible must show it.
+- The window uses Tk's `-transparentcolor`: no soft edges, so the drawing is pixel art. No new dependency; the icon uses `ctypes` (`app/tray_icon.py`). Its window procedure must never call Tk.

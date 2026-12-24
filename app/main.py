@@ -21,6 +21,7 @@ from tkinter import messagebox, ttk
 import brand
 import config
 import dictionary
+import fox_companion
 import install
 import language_setup
 import languages
@@ -2346,9 +2347,21 @@ class StudyMasterApp:
         except Exception:
             pass
         # The lock is off. An emergency exit closes at once, without any question.
-        if not force_destroy and self._offer_waiting_update(self._destroy_root):
+        if force_destroy:
+            self._destroy_root()
+        elif not self._offer_waiting_update(self._leave_root):
+            self._leave_root()
+
+    def _leave_root(self):
+        """The study is done. The app ends, or waits behind Home for the fox."""
+        if not fox_companion.stays_after_close(self.root):
+            self._destroy_root()
             return
-        self._destroy_root()
+        from home_app import FreeHome
+
+        self.root.withdraw()
+        FreeHome(self.root)
+        fox_companion.close_window(self.root)
 
     def _destroy_root(self):
         try:
@@ -2620,11 +2633,13 @@ def _bring_forward(root: tk.Tk) -> bool:
     if updater.session_locked(root):
         root._screen_guard.force_focus()
         return True
+    fox_companion.show_hidden(root)
     if root.state() == "iconic":
         root.deiconify()
     children = [child for child in root.winfo_children() if isinstance(child, tk.Toplevel)]
     for window in [root, *children]:
-        if window.winfo_viewable():
+        # The fox has no frame and never takes the keyboard.
+        if window.winfo_viewable() and not window.overrideredirect():
             window.lift()
             window.focus_force()
     return True
@@ -2672,6 +2687,7 @@ def _lock_for_new_start(root: tk.Tk, *, allow_lock: bool) -> bool:
         return _bring_forward(root)  # that start would not have been locked either
     try:
         if home is not None and root.grab_current() is None and not _native_dialog_open(root):
+            fox_companion.show_hidden(root)
             home.start_locked_study()
             if updater.session_locked(root):
                 return True
@@ -2756,6 +2772,7 @@ def _run_window(root: tk.Tk, *, guest_trial: bool, allow_lock: bool):
         StudyMasterApp(root)
     else:
         FreeHome(root)
+    fox_companion.start(root, lambda: _close_window_for_new_start(root))
     if config.is_frozen():
         import updater
 

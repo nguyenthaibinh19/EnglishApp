@@ -154,6 +154,7 @@ Distinguish **historical v1.5.0** vs **released v1.6.0 / canonical `main`**. Cod
 
 - Home Dashboard, Progress Dashboard, Vocabulary Library, Mistake Book, quiz/reading/listening adapters consume domain models / view-models.
 - Must not independently reimplement SRS / Mistake / DailyStudy rules.
+- `fox_reminder` picks the word and the time, `fox_window` draws the visit, `fox_companion` keeps both going and decides what closing Home does ([ADR-030](decisions/ADR-030-fox-reminder.md)).
 - ScreenGuard owns lock/fullscreen enforcement.
 - Activity launch is transactional (`ui_common.launch_toplevel_app`): constructor failure destroys the partial Toplevel and must not leave a blank orphan or hidden root.
 - StudyMaster keeps the parent root mapped during child activities; parent uses `pause_enforcement` (not fullscreen release) while a child ScreenGuard is active. Avoid withdraw/deiconify.

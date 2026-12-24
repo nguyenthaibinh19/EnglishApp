@@ -200,6 +200,7 @@ Near answers and hint-assisted exact answers are **non-mastered**. Do not casual
 - ScreenGuard / Tkinter owns **lock enforcement**.
 - Do not move lock/security behavior into the session-domain model.
 - The learner can turn the lock off ([ADR-029](decisions/ADR-029-optional-screen-lock.md)). Decide "locked or not" with `ScreenGuard.locks_the_user()`, never from `--lock` or `LOCK_SCREEN` alone. Show Emergency exit only while it is true, and always while it is true. Do not offer the setting inside a locked session (`tests/test_screen_lock_setting.py`).
+- The fox reminder never writes learning data, never takes the keyboard without a click, and is no way out of a locked session. The app hides on close only while its notification icon exists ([ADR-030](decisions/ADR-030-fox-reminder.md), `tests/test_fox_reminder.py`).
 - Activity Toplevel construction failures must not leave orphan blank windows or a withdrawn/unusable parent root.
 - Optional activity Tk adapters must not equate “unresolved” with “required”.
 - Returning to non-lock Home must restore a normal (non-zoomed) window state.

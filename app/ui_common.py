@@ -55,8 +55,9 @@ def reset_window(window: tk.Misc):
     except tk.TclError:
         pass
     try:
-        # Heavy release_display() may leave state("zoomed").
-        window.state("normal")
+        # Heavy release_display() may leave state("zoomed"). A hidden window stays hidden.
+        if window.state() != "withdrawn":
+            window.state("normal")
     except tk.TclError:
         pass
     for child in list(window.winfo_children()):

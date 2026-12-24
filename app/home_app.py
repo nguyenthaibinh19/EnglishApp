@@ -12,6 +12,8 @@ from tkinter import ttk
 import customtkinter as ctk
 import brand
 import config
+import fox_companion
+import fox_reminder
 import street_scene
 import ui_common
 import ui_foundation
@@ -112,7 +114,9 @@ class FreeHome:
         self.root.resizable(True, True)
         ui_foundation.paint_root(root)
         ui_common.apply_theme(root)
-        self.root.protocol("WM_DELETE_WINDOW", self.root.destroy)
+        self.root.protocol(
+            "WM_DELETE_WINDOW", lambda: fox_companion.close_window(self.root)
+        )
         self._settings_dialog = None
         self._settings_account_panel = None
         self._reading_var = None
@@ -950,6 +954,54 @@ class FreeHome:
             height=34,
             font_size=12,
             corner_radius=10,
+        ).pack(anchor="w")
+
+        # --- Fox ---
+        fox = section(config.ui("Cáo nhắc từ", "Fox reminders"))
+        fox_now = fox_reminder.read_settings()
+        fox_var = tk.BooleanVar(value=fox_now.enabled)
+        rhythms = {
+            config.ui("Ít, khoảng 60 phút một lần", "Few, about every 60 minutes"): fox_reminder.FEW,
+            config.ui("Vừa, khoảng 30 phút một lần", "Medium, about every 30 minutes"): fox_reminder.MEDIUM,
+            config.ui("Nhiều, khoảng 15 phút một lần", "Many, about every 15 minutes"): fox_reminder.MANY,
+        }
+        rhythm_var = tk.StringVar(
+            value=next(name for name, value in rhythms.items() if value == fox_now.minutes)
+        )
+
+        def on_fox_toggle():
+            fox_reminder.set_enabled(bool(fox_var.get()))
+            fox_companion.settings_changed(self.root)
+
+        def on_rhythm_change(name=None):
+            fox_reminder.set_minutes(rhythms[name or rhythm_var.get()])
+            fox_companion.settings_changed(self.root)
+
+        ui_foundation.ctk_checkbox(
+            fox,
+            config.ui("Cho cáo mang từ ra màn hình", "Let the fox bring words to the screen"),
+            variable=fox_var,
+            command=on_fox_toggle,
+        ).pack(anchor="w")
+        ui_foundation.ctk_label(
+            fox,
+            config.ui(
+                "Thỉnh thoảng cáo đạp xe ngang phía trên màn hình với một từ trong sổ của bạn. "
+                "Khi bật, đóng cửa sổ thì app vẫn chạy ở biểu tượng cáo góc màn hình.",
+                "Now and then the fox cycles along the top of the screen with a word from your "
+                "list. While this is on, closing the window leaves the app running behind the "
+                "fox icon in the corner of the screen.",
+            ),
+            size=11,
+            muted=True,
+            wraplength=420,
+        ).pack(anchor="w", pady=(6, 10))
+        ui_foundation.ctk_option_menu(
+            fox,
+            variable=rhythm_var,
+            values=tuple(rhythms),
+            command=on_rhythm_change,
+            width=260,
         ).pack(anchor="w")
 
         # --- Screen lock (visually separate) ---

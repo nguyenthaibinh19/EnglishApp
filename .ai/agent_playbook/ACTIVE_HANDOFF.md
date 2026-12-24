@@ -19,7 +19,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 2. Active task and scope
 
-- **In review, not merged: optional screen lock** (Owner request 2026-12-24, branch `claude/project-thread-bzdmkh`). Rules and open defaults: [ADR-029](../decisions/ADR-029-optional-screen-lock.md). Tested on Linux with synthetic data only. **Not tested:** Windows, and a real start with Windows. The fox reminder is separate and waits for the Owner's approval of its design.
+- **In review, not merged: optional screen lock** (Owner request 2026-12-24, branch `claude/project-thread-bzdmkh`). Rules and open defaults: [ADR-029](../decisions/ADR-029-optional-screen-lock.md). Tested on Linux with synthetic data only. **Not tested:** Windows, and a real start with Windows. The fox reminder builds on it in branch `claude/project-thread-abto6d`; the Owner approved its design ([ADR-030](../decisions/ADR-030-fox-reminder.md)).
 - **Desktop v1.7.0: RELEASED 2026-12-24.** PR [#62](https://github.com/nguyenthaibinh19/EnglishApp/pull/62), source `09a6fb6b986e7561ce56237051872b5bccf4e437`, merge and tag `e72affb1680484d116d103107ebba63ce00c674d`. [Release](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.7.0), [record: hashes, validation, limits](../plans/DESKTOP-v1.7.0-RELEASE.md). No desktop task is active.
 - **Desktop release stabilization: CLOSED by the Tech Lead, released in v1.7.0** (assignment 2026-12-23). B2 freeze (#59), B4 no update during a locked session and B3 sync worker survives file errors (#60), B1 one running copy per data folder (#61). F1 to F4 are closed. The server, the database, the website and `APP_VERSION` are unchanged.
   - Rules for later changes: [invariants.md](../invariants.md).

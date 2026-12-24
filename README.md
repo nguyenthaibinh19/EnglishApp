@@ -45,6 +45,7 @@ The current release includes:
 - Local-first storage. Study remains possible without a network.
 - Account synchronization: an offline outbox, explicit conflict handling, and idempotent progress events. Guest data stays on the PC.
 - Optional screen lock. The learner can turn it on or off in Settings (not in v1.7.0 yet). It stays off until the learner confirms an emergency code on that computer. The code is protected with Windows DPAPI and is not shipped in the download.
+- Fox reminders (not in v1.7.0 yet). Now and then a fox cycles along the top of the screen with a word from the learner's list. While this is on, closing the window leaves the app running behind an icon in the notification area.
 - One running copy at a time: opening the app again brings the open window forward.
 - A Windows install and update flow. The app can place itself in the user profile and offer a newer GitHub Release.
 
