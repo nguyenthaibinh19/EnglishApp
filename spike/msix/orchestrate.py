@@ -130,7 +130,8 @@ def lay_out(version):
     for name, size in (("StoreLogo", 50), ("Square150", 150), ("Square44", 44)):
         icon.resize((size, size)).save(os.path.join(folder, "Images", name + ".png"))
     text = open(os.path.join(ROOT, "spike", "msix", "AppxManifest.xml"), encoding="utf-8").read()
-    open(os.path.join(folder, "AppxManifest.xml"), "w", encoding="utf-8").write(text.replace("@VERSION@", version))
+    open(os.path.join(folder, "AppxManifest.xml"), "w", encoding="utf-8").write(text.replace("@VERSION@", version).replace(
+        "@PUBLISHER@", "CN=LangStudyGuard Spike" + (", OID.2.25.311729368913984317654407730594956997722=1" if KIND == "installed" else "")))
     return folder
 
 
@@ -192,6 +193,8 @@ def _():
     if KIND == "installed":
         r["install"] = install("1.8.0.0")
         r["found"] = ps("Get-AppxPackage LangStudyGuard.Spike | Select PackageFullName,SignatureKind,InstallLocation | ConvertTo-Json -Compress")
+    else:
+        r["register"] = install("1.8.0.0")
     return r
 
 

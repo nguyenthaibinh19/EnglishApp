@@ -48,7 +48,7 @@ def files():
     os.replace(os.path.join(folder, "settings.json.tmp"), os.path.join(folder, "settings.json"))
     say["settings_seen_inside"] = open(os.path.join(folder, "settings.json")).read()
     new_dir = os.path.join(direct_roaming, "lsg-newdir")
-    os.makedirs(new_dir); open(os.path.join(new_dir, "a.txt"), "w").write("package")
+    os.makedirs(new_dir, exist_ok=True); open(os.path.join(new_dir, "a.txt"), "w").write("package")
     open(os.path.join(os.environ["LOCALAPPDATA"], "lsg-local.txt"), "w").write("package")
     link = os.path.join(direct_roaming, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "lsg-test.url")
     open(link, "w").write("package")
