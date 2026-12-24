@@ -6,6 +6,18 @@ This decision is the `app/install.py` behavior and `tests/test_install.py` commi
 
 Baseline before the patch: `09556f909b0ce6d8dcc27816800ef6bcd308f1ab`.
 
+## Amendment for v1.8.0 (Owner, 2026-12-24; design accepted by the Tech Lead the same day, correction F1 awaits acceptance)
+
+The Owner deleted the installed executable in a test account. The app could then not be installed again, because `langstudyguard.lnk` was still in Startup. The Owner also found that a learner has no easy way to find the installed app.
+
+- Only the installed executable decides whether the app is installed. A leftover `langstudyguard.lnk` does not stop a first install and is left byte-for-byte unchanged. This replaces the second condition of "First install runs only when" below.
+- A first install adds `LangStudyGuard.lnk` to the Start Menu, so Windows search finds the app, and asks once whether to put the same shortcut on the desktop. "No" and closing the question make nothing.
+- The installed executable adds the Start Menu shortcut once, so a learner who updates gets it too. `start-menu-shortcut.done` in the install folder records that. A shortcut the learner deletes is not made again.
+- These shortcuts open the app without `--lock`. An existing file with that name is never replaced. A shortcut that cannot be made never stops the install or the start.
+- If the first launch fails, the executable and the shortcuts made by that attempt are removed, but only while they are still the same files with the same content (`owned_file.py`: Windows file ID and SHA-256, checked and deleted through one handle that keeps others out). A file that was replaced, edited or is in use stays, and the error message names it. A path alone never proves whose file it is (F1).
+- An incomplete copy is deleted through the handle that made it. The Startup shortcut is written elsewhere first and appears in one step, so a failed registration has nothing to remove.
+- Updating by opening a newer downloaded file stays out of v1.8.0.
+
 ## Context
 
 The frozen Windows app copies itself to `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe` on first install and creates one user Startup shortcut whose arguments are `--lock`.

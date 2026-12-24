@@ -171,10 +171,6 @@ def test_startup_registration_waits_for_acknowledgement(tmp_path, monkeypatch):
     monkeypatch.setattr(install.config, "environment_identity", lambda: _production_identity())
     monkeypatch.setattr(install, "is_release_candidate_smoke", lambda: False)
 
-    def allow_run(args, check=False, creationflags=0):
-        return install.subprocess.CompletedProcess(args, 0)
-
-    monkeypatch.setattr(install.subprocess, "run", allow_run)
     link = (
         tmp_path
         / "Roaming"
@@ -193,6 +189,7 @@ def test_startup_registration_waits_for_acknowledgement(tmp_path, monkeypatch):
     assert emergency_credential.acknowledge_current(secret) is True
     assert install.register_startup_after_enrollment() is True
     assert link.is_file()
+    assert "--lock".encode("utf-16-le") in link.read_bytes()
     link.write_bytes(b"existing-shortcut")
     assert install.register_startup_after_enrollment() is False
     assert link.read_bytes() == b"existing-shortcut"
