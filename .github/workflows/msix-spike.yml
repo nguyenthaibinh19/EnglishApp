@@ -38,6 +38,6 @@ jobs:
           $t = 'tests/test_reading_lemmatization.py'
           foreach ($before in '', 'tests/test_ai_notice.py', 'tests/test_store_consent.py', 'tests/test_store_coexist.py', 'tests/test_screen_lock_setting.py', 'tests/test_listening_app_async.py', 'tests/test_listening_ui_regression.py', 'tests/test_single_instance.py', 'tests/test_update_during_lock.py', 'tests/test_friendly_copy.py') {
             Write-Host "== before: $before"
-            python -m pytest -q -p no:cacheprovider --tb=no @(@($before, $t) | Where-Object { $_ }) 2>&1 | Select-Object -Last 4
+            python -m pytest -s -q -p no:cacheprovider --tb=no -rf @(@($before, $t) | Where-Object { $_ }) 2>&1 | Select-Object -Last 4; Write-Host "exit $LASTEXITCODE"
           }
           exit 0
