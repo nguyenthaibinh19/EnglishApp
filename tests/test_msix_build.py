@@ -36,6 +36,16 @@ def test_manifest_holds_the_identity_and_one_capability():
     assert len(package.find(NS + "Applications")) == 1
 
 
+def test_start_with_windows_is_off_after_installation():
+    import store_startup
+
+    text = (ROOT / "packaging" / "msix" / "AppxManifest.xml").read_text(encoding="utf-8")
+    tasks = ET.fromstring(text.encode()).findall(
+        ".//{http://schemas.microsoft.com/appx/manifest/uap/windows10/5}StartupTask"
+    )
+    assert [(t.get("TaskId"), t.get("Enabled")) for t in tasks] == [(store_startup.TASK_ID, "false")]
+
+
 def test_no_store_package_without_the_partner_center_identity(tmp_path):
     path = tmp_path / "identity.json"
     path.write_text(json.dumps({"name": "A.App", "publisher": "", "publisher_display_name": "B"}))

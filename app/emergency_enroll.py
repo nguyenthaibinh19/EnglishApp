@@ -11,6 +11,7 @@ from tkinter import messagebox
 
 import brand
 import config
+import distribution
 import emergency_credential
 import install
 import ui_foundation
@@ -20,12 +21,15 @@ def offer_at_start(parent: tk.Misc) -> None:
     """Ask a new learner whether the app may lock the screen, then set up what they chose.
 
     A PC that already has a code keeps the lock without a question, unless its choice was
-    lost. Closing the question, or not finishing the code, decides nothing: the next start
+    lost. The Store app always asks, because it never locks without a clear yes. Closing the question, or not finishing the code, decides nothing: the next start
     asks again. While the settings cannot be read, nothing is asked or changed.
     """
     try:
         saved = config.screen_lock_choice()
-        ask = saved is None and emergency_credential.status() in ("missing", "unacknowledged")
+        ask = saved is None and (
+            distribution.is_store()
+            or emergency_credential.status() in ("missing", "unacknowledged")
+        )
     except config.ChoiceInvalid:
         saved, ask = None, True
     except config.SettingsUnreadable:
@@ -275,9 +279,58 @@ def _replace_with_choice(parent: tk.Misc) -> bool:
     return False
 
 
+def exit_without_code_note() -> str:
+    """Only the Store app has this way out."""
+    if not distribution.is_store():
+        return ""
+    return " " + config.ui(
+        "Bạn luôn có thể thoát, kể cả khi không nhớ mã.",
+        "You can always leave, even without the code.",
+    )
+
+
 def _choose_lock(parent: tk.Misc) -> str:
     """Return on, off, or an empty string when the question was closed."""
-    title = config.ui("Khóa màn hình để học?", "Lock the screen to study?")
+    if distribution.is_store():
+        intro = config.ui(
+            "Bạn đổi lại lúc nào cũng được trong Cài đặt.",
+            "You can change this at any time in Settings.",
+        )
+    else:
+        intro = config.ui(
+            "Cả hai cách, app đều tự mở cùng Windows để nhắc bạn học. "
+            "Bạn đổi lại lúc nào cũng được trong Cài đặt.",
+            "Either way, the app opens with Windows to remind you to study. "
+            "You can change this at any time in Settings.",
+        )
+    return choose(
+        parent,
+        config.ui("Khóa màn hình để học?", "Lock the screen to study?"),
+        intro,
+        (
+            (
+                "on",
+                config.ui("Khóa màn hình", "Lock the screen"),
+                config.ui(
+                    "Bạn học xong thì màn hình mới mở. Có mã để thoát khi cần gấp.",
+                    "The screen opens after you finish. A code lets you out in an emergency.",
+                )
+                + exit_without_code_note(),
+            ),
+            (
+                "off",
+                config.ui("Không khóa", "Do not lock"),
+                config.ui(
+                    "App mở như cửa sổ bình thường. Bạn học hoặc đóng lúc nào cũng được.",
+                    "The app opens as a normal window. Study or close it whenever you like.",
+                ),
+            ),
+        ),
+    )
+
+
+def choose(parent: tk.Misc, title: str, intro: str, options) -> str:
+    """Equal buttons, one for each ``(value, label, detail)``. Empty when closed."""
     dialog = tk.Toplevel(parent)
     dialog.title(title)
     dialog.resizable(False, False)
@@ -287,12 +340,7 @@ def _choose_lock(parent: tk.Misc) -> str:
     ui_foundation.ctk_label(frame, title, size=18, weight="bold").pack(anchor="w")
     ui_foundation.ctk_label(
         frame,
-        config.ui(
-            "Cả hai cách, app đều tự mở cùng Windows để nhắc bạn học. "
-            "Bạn đổi lại lúc nào cũng được trong Cài đặt.",
-            "Either way, the app opens with Windows to remind you to study. "
-            "You can change this at any time in Settings.",
-        ),
+        intro,
         size=13,
         muted=True,
         wraplength=380,
@@ -302,28 +350,14 @@ def _choose_lock(parent: tk.Misc) -> str:
         result["value"] = value
         dialog.destroy()
 
-    for value, vi, en, detail_vi, detail_en in (
-        (
-            "on",
-            "Khóa màn hình",
-            "Lock the screen",
-            "Bạn học xong thì màn hình mới mở. Có mã để thoát khi cần gấp.",
-            "The screen opens after you finish. A code lets you out in an emergency.",
-        ),
-        (
-            "off",
-            "Không khóa",
-            "Do not lock",
-            "App mở như cửa sổ bình thường. Bạn học hoặc đóng lúc nào cũng được.",
-            "The app opens as a normal window. Study or close it whenever you like.",
-        ),
-    ):
+    for value, label, detail in options:
         ui_foundation.ctk_secondary_button(
-            frame, config.ui(vi, en), lambda value=value: pick(value), height=42
-        ).pack(fill=tk.X)
-        ui_foundation.ctk_label(
-            frame, config.ui(detail_vi, detail_en), size=12, muted=True, wraplength=380
-        ).pack(anchor="w", pady=(4, 14))
+            frame, label, lambda value=value: pick(value), height=42
+        ).pack(fill=tk.X, pady=(0, 4))
+        if detail:
+            ui_foundation.ctk_label(
+                frame, detail, size=12, muted=True, wraplength=380
+            ).pack(anchor="w", pady=(0, 14))
     dialog.protocol("WM_DELETE_WINDOW", lambda: pick(""))
     dialog.grab_set()
     parent.wait_window(dialog)
