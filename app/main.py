@@ -6,8 +6,27 @@ Khi đang khóa màn hình, xong hết các phần đang bật mới đóng đư
 
 if __name__ == "__main__":
     # Before config: importing it can already change data. See single_instance.
-    import single_instance
+    import distribution
 
+    try:
+        distribution.enter()
+        import single_instance
+
+        if distribution.direct_app_running():
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(
+                None,
+                "LangStudyGuard from the website is running. Close it first, then open this app.",
+                "LangStudyGuard",
+                0x40,
+            )
+            raise SystemExit(20)
+    except distribution.DistributionMismatch as problem:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, str(problem), "LangStudyGuard", 0x10)
+        raise SystemExit(21)
     single_instance.claim()
 
 import json

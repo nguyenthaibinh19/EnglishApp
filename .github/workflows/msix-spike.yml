@@ -1,33 +1,45 @@
 # EXPERIMENT ONLY (v1.8.0 MSIX feasibility). Never merge into a release branch.
-# Runs on a throwaway GitHub-hosted Windows machine. Publishes no package.
+# Throwaway GitHub-hosted Windows machine, synthetic data, no secrets, no package published.
 name: msix-spike
 on:
   push:
     branches: ["claude/project-thread-eh1r79"]
-    paths: ["spike/msix/**", ".github/workflows/msix-spike.yml"]
+    paths: ["spike/msix/**", "app/**", ".github/workflows/msix-spike.yml"]
 permissions:
   contents: read
 jobs:
-  look:
+  spike:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-2022]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 50
+    env:
+      PYTHONUTF8: "1"
     steps:
-      - name: What this machine offers
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: Build
         shell: pwsh
         run: |
-          [Environment]::OSVersion.Version; (Get-ComputerInfo).OsName
-          "session=$((Get-Process -Id $PID).SessionId) user=$env:USERNAME interactive=$([Environment]::UserInteractive)"
-          "elevated=" + ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')
-          "devmode:"; Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -EA SilentlyContinue | fl *Dev*,*Trusted*
-          "uac:"; Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' | fl EnableLUA,ConsentPromptBehaviorAdmin
-          "explorer:"; Get-Process explorer -EA SilentlyContinue | ft Id,SessionId
-          "sdk:"; Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe' -EA SilentlyContinue | % FullName
-          "wack:"; Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\App Certification Kit\appcert.exe' -EA SilentlyContinue | % FullName
-          Get-Command Invoke-CommandInDesktopPackage,Add-AppxPackage -EA SilentlyContinue | ft Name,Version
-          Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Screen]::AllScreens | ft DeviceName,Bounds,Primary
-          Get-Volume | ft DriveLetter,FileSystem,SizeRemaining
-          exit 0
+          $ErrorActionPreference = 'Stop'
+          python -m pip install -q -r requirements.txt pyinstaller==6.22.3 pillow comtypes winrt-runtime winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.Storage winrt-Windows.Storage.Streams winrt-Windows.ApplicationModel winrt-Windows.ApplicationModel.Activation winrt-Windows.Media.SpeechSynthesis
+          if ($LASTEXITCODE) { exit 1 }
+          python tools/write_build_manifest.py --channel production --distribution store --version 1.8.0 --output build_manifest.json
+          '{"account_server_url": "http://127.0.0.1:9"}' | Set-Content bundled_secrets.json -Encoding ascii
+          python -m PyInstaller spike/msix/store.spec --noconfirm --log-level WARN
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory -Force C:\lsgspike | Out-Null
+          Invoke-WebRequest https://github.com/nguyenthaibinh19/EnglishApp/releases/download/v1.7.0/langstudyguard.exe -OutFile C:\lsgspike\langstudyguard.exe
+      - name: Drive
+        shell: pwsh
+        run: python spike/msix/orchestrate.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.os }}
+          path: results/
+          retention-days: 7

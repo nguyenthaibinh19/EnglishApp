@@ -100,7 +100,10 @@ def _pick_asset(release: dict) -> tuple:
 def updates_allowed() -> bool:
     """RC smoke / local candidate must never trigger the production auto-updater."""
     import app_environment
+    import distribution
 
+    if distribution.is_store():
+        return False
     identity = config.environment_identity()
     if getattr(identity, "rc_smoke", False):
         return False

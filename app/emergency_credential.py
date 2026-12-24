@@ -192,7 +192,14 @@ def lock_allowed() -> bool:
 def screen_lock_enabled(argv=None) -> bool:
     """Lock at the start: ``--lock``, not turned off in Settings, and a usable credential."""
     args = list(sys.argv if argv is None else argv)
-    return "--lock" in args and config.screen_lock_on() and lock_allowed()
+    at_sign_in = "--lock" in args
+    import distribution
+
+    if not at_sign_in and argv is None and distribution.is_store():
+        import store_startup
+
+        at_sign_in = store_startup.started_by_windows()
+    return at_sign_in and config.screen_lock_on() and lock_allowed()
 
 
 def normalize_chosen_code(secret: str) -> str:

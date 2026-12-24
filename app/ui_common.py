@@ -679,6 +679,20 @@ class ScreenGuard:
             self.disarm_lost_credential()
             return True
         with self.enforcement_paused():
+            import distribution
+
+            if distribution.is_store() and messagebox.askyesno(
+                config.ui("Thoát khẩn cấp", "Emergency exit"),
+                config.ui(
+                    "Kết thúc buổi học ngay, không cần mã? Buổi học này sẽ không được "
+                    "tính là xong.\n\nChọn Không nếu bạn muốn nhập mã.",
+                    "End this session now, without a code? It will not count as finished."
+                    "\n\nChoose No to enter your code instead.",
+                ),
+                parent=self.window,
+                default=messagebox.NO,
+            ):
+                return True
             return confirm_developer_exit(self.window)
 
 

@@ -48,6 +48,10 @@ def register_startup(exe_path: str):
     Staging/dev use a separate .lnk name and never touch the production
     ``langstudyguard.lnk`` (ADR-025).
     """
+    import distribution
+
+    if distribution.is_store():
+        return  # StartupTask only, after its own question
     identity = config.environment_identity()
     # Non-production builds must not auto-register into Windows Startup.
     if identity.runtime_environment != "production":
@@ -264,6 +268,12 @@ def prepare() -> bool:
     run in place only — do not overwrite an existing install or register Startup.
     """
     if not config.is_frozen():
+        return True
+
+    import distribution
+
+    if distribution.is_store():  # Windows installed it and Windows updates it
+        seed_vocab()
         return True
 
     if is_release_candidate_smoke():

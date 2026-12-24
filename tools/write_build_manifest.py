@@ -42,10 +42,12 @@ def main() -> int:
         help="Path to write build_manifest.json",
     )
     parser.add_argument("--version", default=config.APP_VERSION)
+    parser.add_argument("--distribution", choices=("direct", "store"), default="direct")
     args = parser.parse_args()
 
     payload = {
         "channel": args.channel,
+        "distribution": args.distribution,
         "version": str(args.version).strip() or config.APP_VERSION,
         "commit_sha": _git_sha(),
         "built_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
