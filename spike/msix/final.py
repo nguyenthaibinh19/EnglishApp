@@ -102,9 +102,9 @@ def _():
 def _():
     settings(account_token="synthetic-not-real", account_username="synthetic", fox_reminder={"enabled": False})
     pid = launch(); shot("2-lock-question"); r = {"startup_before": startup()}
-    key(TAB); key(ENTER); time.sleep(1.5); shot("2-code-source"); key(TAB); key(ENTER); time.sleep(1.5)
-    text(CODE); key(TAB); text(CODE); shot("2-code"); key(TAB); key(ENTER); time.sleep(3); shot("2-startup-question")
-    key(TAB); key(ENTER); time.sleep(8); shot("2-home")
+    click(272, 148); shot("2-code-source"); click(218, 159)
+    click(218, 184); text(CODE); click(218, 267); text(CODE); shot("2-code"); click(351, 361); time.sleep(3); shot("2-startup-question")
+    click(100, 65); key(TAB); key(ENTER); time.sleep(8); shot("2-home")
     r.update(settings=settings(), startup_after=startup(), alive=alive(pid)); kill(); return r
 
 
@@ -113,21 +113,22 @@ def _():
     if settings().get("screen_lock") is not True: return {"skipped": "no lock choice"}
     pid = launch("--lock", 14); shot("3-locked"); w, h = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
     r = {"screen": [w, h], "alive": alive(pid)}
-    for spot in json.loads(os.environ.get("EXIT_CLICKS") or "[]"):
-        click(*spot); shot("3-click-%d-%d" % tuple(spot))
-    r["alive_after"] = alive(pid); kill(); return r
+    click(942, 736); shot("3-exit"); key(TAB, 3); shot("3-exit-tab"); key(ENTER); time.sleep(1); shot("3-sure")
+    key(ord("Y")); time.sleep(4); shot("3-after"); r["alive_after"] = alive(pid); kill(); return r
 
 
 @step("4 settings")
 def _():
-    pid = launch(); shot("4-home")
-    for i, spot in enumerate(json.loads(os.environ.get("SETTINGS_CLICKS") or "[]")):
-        if spot == "wheel":
-            for _ in range(12): u.mouse_event(0x800, 0, 0, ctypes.c_ulong(-120 & 0xFFFFFFFF), 0); time.sleep(0.05)
+    def look(name):
+        launch(); click(508, 707); time.sleep(2); u.SetCursorPos(300, 400)
+        for i in range(4):
+            shot(f"4-{name}-{i}")
+            for _ in range(6): u.mouse_event(0x800, 0, 0, ctypes.c_ulong(-120 & 0xFFFFFFFF), 0); time.sleep(0.1)
             time.sleep(1)
-        else: click(*spot)
-        shot(f"4-step-{i}")
-    r = {"startup": startup()}; kill(); return r
+        kill()
+    look("yes"); r = {"startup": startup()}
+    ps(rf"Set-ItemProperty 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\{family}\LangStudyGuardStartup' State 1")
+    look("off-in-windows"); r["startup_after"] = startup(); return r
 
 
 @step("5 the direct app is open")
