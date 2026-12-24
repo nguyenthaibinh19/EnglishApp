@@ -481,6 +481,8 @@ def _swap_and_restart(downloaded: str):
             "Unblock-File -LiteralPath $destination -ErrorAction SilentlyContinue\n"
             "# Chờ Defender / antivirus nhả file trước khi mở.\n"
             "Start-Sleep -Seconds 2\n"
+            "# Without this the new exe looks for the old one's deleted temp folder.\n"
+            "$env:PYINSTALLER_RESET_ENVIRONMENT = '1'\n"
             "$started = $false\n"
             "foreach ($delay in 0, 1500, 3000) {\n"
             "  if ($delay -gt 0) { Start-Sleep -Milliseconds $delay }\n"

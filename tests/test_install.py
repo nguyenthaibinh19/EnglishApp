@@ -464,6 +464,9 @@ def test_updater_still_replaces_installed_executable_directly(tmp_path, monkeypa
     script = (script_dir / "langstudyguard-update.ps1").read_text(encoding="utf-8")
     assert "Copy-Item -LiteralPath $source -Destination $destination -Force" in script
     assert "install.prepare" not in script
+    # The restarted exe must not inherit this process's PyInstaller state.
+    reset = script.index("$env:PYINSTALLER_RESET_ENVIRONMENT = '1'")
+    assert reset < script.index("Start-Process -FilePath $destination")
     assert calls
     assert calls[0][0] == "powershell"
     assert calls[0][-2] == str(downloaded)
