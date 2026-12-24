@@ -6,7 +6,7 @@ Product name: LanguageGuard. Repository: `nguyenthaibinh19/EnglishApp`.
 
 ## What is released
 
-Windows desktop **v1.7.0** is the public release since 2026-12-24: [LangStudyGuard v1.7.0](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.7.0), built from `09a6fb6b986e7561ce56237051872b5bccf4e437`. Hashes, validation and limits: [release record](../.ai/plans/DESKTOP-v1.7.0-RELEASE.md). **v1.8.0** is a release candidate and is not published: [release notes](RELEASE-NOTES-v1.8.0.md).
+Windows desktop **v1.8.0** is the public release since 2026-12-24: [LangStudyGuard v1.8.0](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.8.0), built from `0c5518b9238c956543aade03d941a7a64126f47d`. Hashes, validation and limits: [release record](../.ai/plans/DESKTOP-v1.8.0-RELEASE.md). The release before it is [v1.7.0](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.7.0) ([record](../.ai/plans/DESKTOP-v1.7.0-RELEASE.md)).
 
 The rest of this section describes the earlier **v1.5.0** release: [v1.5.0 — Account Cloud Sync Update](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.5.0), built from `154bf03c6856667cf1322cfe4e6f31996e05e09f`.
 
@@ -30,7 +30,7 @@ App-side consumer checks for contract **C-APP-AI-001 v0.2.0** are in the public 
 
 | Workstream | Repository | Public status |
 |---|---|---|
-| Desktop and account API | `EnglishApp` (public) | v1.7.0 released. API deployed. |
+| Desktop and account API | `EnglishApp` (public) | v1.8.0 released. API deployed. |
 | Website | private Astro repository | Product and download site, live at `langstudyguard.com`. |
 | Local AI | private runtime repository | Contract v0.2.0 accepted. `LocalAIProvider` is not authorized in the desktop app. |
 

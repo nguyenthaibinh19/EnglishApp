@@ -1,6 +1,6 @@
 # LangStudyGuard v1.8.0
 
-> Release candidate. This version is not published. The SHA-256 values of the tested files are added to the GitHub Release text.
+> Published on 2026-12-24: [GitHub Release v1.8.0](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.8.0). The release page also has the installation steps and SHA-256 values.
 
 ## New
 

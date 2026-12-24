@@ -6,7 +6,7 @@ This decision is the `app/install.py` behavior and `tests/test_install.py` commi
 
 Baseline before the patch: `09556f909b0ce6d8dcc27816800ef6bcd308f1ab`.
 
-## Amendment for v1.8.0 (Owner, 2026-12-24; design accepted by the Tech Lead the same day, correction F1 awaits acceptance)
+## Amendment for v1.8.0 (Owner, 2026-12-24; accepted by the Tech Lead the same day, with correction F1; released in v1.8.0)
 
 The Owner deleted the installed executable in a test account. The app could then not be installed again, because `langstudyguard.lnk` was still in Startup. The Owner also found that a learner has no easy way to find the installed app.
 

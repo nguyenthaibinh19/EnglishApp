@@ -2,13 +2,13 @@
 
 LangStudyGuard is a Windows desktop product for daily language study. Learning data stays on the computer first. An optional account can synchronize that data across devices, and optional AI features add sentence feedback and generated reading. The public source repository is [EnglishApp](https://github.com/nguyenthaibinh19/EnglishApp).
 
-The current public release, v1.7.0, is a local-first study application with account sync, in a free public beta. It is not a finished consumer platform, and several parts of the ecosystem are still in development.
+The current public release, v1.8.0, is a local-first study application with account sync, in a free public beta. It is not a finished consumer platform, and several parts of the ecosystem are still in development.
 
-[![Release v1.7.0](https://img.shields.io/badge/release-v1.7.0-34765B)](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.7.0)
+[![Release v1.8.0](https://img.shields.io/badge/release-v1.8.0-34765B)](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.8.0)
 [![Windows desktop](https://img.shields.io/badge/desktop-Windows%20%7C%20Python%20%7C%20Tkinter%20%7C%20SQLite-29433A)](docs/PROJECT_OVERVIEW.md)
 [![v1.5.0 test checkpoint](https://img.shields.io/badge/v1.5.0%20checkpoint-978%20passed%20%C2%B7%2024%20skipped-34765B)](docs/PROJECT_OVERVIEW.md)
 
-The test badge is the older v1.5.0 checkpoint. Results for v1.7.0 are in its [release record](.ai/plans/DESKTOP-v1.7.0-RELEASE.md). This repository does not publish a continuously updated CI status.
+The test badge is the older v1.5.0 checkpoint. Results for v1.8.0 are in its [release record](.ai/plans/DESKTOP-v1.8.0-RELEASE.md). This repository does not publish a continuously updated CI status.
 
 - [GitHub Releases](https://github.com/nguyenthaibinh19/EnglishApp/releases)
 - [Installation](#9-getting-started)
@@ -44,8 +44,8 @@ The current release includes:
 - Listening practice that uses compatible Windows voices already installed on the PC. A missing voice makes listening unavailable for that language only. The product does not claim that all seven languages have a voice on every computer, and it does not fall back to another language or to an online voice.
 - Local-first storage. Study remains possible without a network.
 - Account synchronization: an offline outbox, explicit conflict handling, and idempotent progress events. Guest data stays on the PC.
-- Optional screen lock. The learner can turn it on or off in Settings (from v1.8.0, not released yet; v1.7.0 always locks once a code is set). It stays off until the learner confirms an emergency code on that computer. The code is protected with Windows DPAPI and is not shipped in the download.
-- Fox reminders (from v1.8.0, not released yet). If the learner agrees, now and then a fox cycles along the top of the screen with a word from the learner's list. While this is on, closing the window leaves the app running behind an icon in the notification area.
+- Optional screen lock. The learner can turn it on or off in Settings. It stays off until the learner confirms an emergency code on that computer. The code is protected with Windows DPAPI and is not shipped in the download.
+- Fox reminders. If the learner agrees, now and then a fox cycles along the top of the screen with a word from the learner's list. While this is on, closing the window leaves the app running behind an icon in the notification area.
 - One running copy at a time: opening the app again brings the open window forward.
 - A Windows install and update flow. The app can place itself in the user profile and offer a newer GitHub Release.
 
@@ -151,7 +151,8 @@ Public workflow notes: [AI agent workflow](.ai/agent_playbook/AI_AGENT_WORKFLOW.
 
 These are recorded outcomes of release work. They are not a live dashboard.
 
-- Windows v1.7.0 is published: [LangStudyGuard v1.7.0](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.7.0). Its production EXE passed a clean installation, an upgrade from v1.6.1 with data preserved, a rollback, live sign-in and sync, screen lock and emergency exit on Windows 11. See the [release record](.ai/plans/DESKTOP-v1.7.0-RELEASE.md).
+- Windows v1.8.0 is published: [LangStudyGuard v1.8.0](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.8.0). Its production EXE passed an upgrade from v1.7.0 with data preserved, a rollback, a clean installation, live sign-in and sync, the fox, the optional screen lock and emergency exit on Windows 11. See the [release record](.ai/plans/DESKTOP-v1.8.0-RELEASE.md).
+- Windows v1.7.0 was published: [LangStudyGuard v1.7.0](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.7.0). Its production EXE passed a clean installation, an upgrade from v1.6.1 with data preserved, a rollback, live sign-in and sync, screen lock and emergency exit on Windows 11. See the [release record](.ai/plans/DESKTOP-v1.7.0-RELEASE.md).
 - Windows v1.5.0 was published: [v1.5.0 — Account Cloud Sync Update](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.5.0).
 - An installed v1.4.0 application updated itself to v1.5.0 through the existing updater.
 - The sync design supports offline queues and explicit conflicts.
@@ -164,17 +165,17 @@ Google Drive off-box backup is not operational. This page does not report privat
 
 ### Install the release
 
-1. Open the [v1.7.0 release](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.7.0).
+1. Open the [v1.8.0 release](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.8.0).
 2. Download `langstudyguard.zip` from that release.
 3. Extract it and start `langstudyguard.exe`.
 
 The executable is unsigned. Windows may say the publisher is unknown. Download the zip only from this repository's GitHub Releases. This project does not ask you to disable Windows security checks.
 
-On first launch the app copies itself under `%LOCALAPPDATA%\langstudyguard\` and can add a Startup entry. From v1.8.0 it also adds itself to the Start Menu and asks whether to add a desktop icon. A later release is offered inside the app. Accepting it replaces the installed program and leaves the local study data in place. Starting a downloaded file does not replace an installed copy.
+On first launch the app copies itself under `%LOCALAPPDATA%\langstudyguard\` and can add a Startup entry. It also adds itself to the Start Menu and asks whether to add a desktop icon. A later release is offered inside the app. Accepting it replaces the installed program and leaves the local study data in place. Starting a downloaded file does not replace an installed copy.
 
 When you update from v1.6.1, a "Failed to load Python DLL" message may appear once. Close it and open the app again.
 
-Create a free account at [langstudyguard.com](https://langstudyguard.com) and use it to sign in. The first run also asks the learner to choose or generate an emergency code on that PC. (From v1.8.0 it first asks whether to lock the screen at all, and a learner who does not want the lock needs no code.) Screen lock remains off until that code is confirmed. The code stays on the device.
+Create a free account at [langstudyguard.com](https://langstudyguard.com) and use it to sign in. The first run also asks whether the app may lock the screen. A learner who wants the lock chooses or generates an emergency code on that PC; without the lock no code is needed. Screen lock remains off until that code is confirmed. The code stays on the device.
 
 ### Develop from source
 
