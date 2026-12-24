@@ -1,0 +1,10 @@
+# Only for building the Store package. The direct EXE does not contain the winrt packages.
+pyinstaller==6.22.3
+pillow>=11
+# Windows Runtime access: data folder and startup consent. MIT.
+winrt-runtime==4.2.1
+winrt-Windows.ApplicationModel==4!10.0.28000.3231
+winrt-Windows.ApplicationModel.Activation==4!10.0.28000.3231
+winrt-Windows.Foundation==4!10.0.28000.3231
+winrt-Windows.Foundation.Collections==4!10.0.28000.3231
+winrt-Windows.Storage==4!10.0.28000.3231

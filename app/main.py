@@ -6,6 +6,9 @@ Khi đang khóa màn hình, xong hết các phần đang bật mới đóng đư
 
 if __name__ == "__main__":
     # Before config: importing it can already change data. See single_instance.
+    import distribution
+
+    distribution.enter_or_stop()
     import single_instance
 
     single_instance.claim()

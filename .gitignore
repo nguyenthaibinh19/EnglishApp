@@ -11,6 +11,7 @@ build_manifest.json
 dist-staging/
 build-staging/
 dist-rc/
+dist-store/
 build-rc/
 languages/
 settings.json
