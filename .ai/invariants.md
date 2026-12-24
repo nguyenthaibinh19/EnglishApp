@@ -249,6 +249,7 @@ Current production, 2026-11-24: `STUDY_SYNC_ENABLED` is exactly `1`, the seven S
 - A successful process spawn is not proof the application finished initializing.
 - The Microsoft Store app ([ADR-031](decisions/ADR-031-microsoft-store-distribution.md)) never installs or updates itself, never writes a Startup shortcut, and never uses `%APPDATA%\langstudyguard` as its data folder. `app/distribution.py` runs before `single_instance` and `config`, and stops the app when the build and Windows disagree (`tests/test_distribution.py`).
 - In the Store app the screen lock, starting with Windows and the fox are off until the learner turns on each one, and a locked page can always be left without the code after one question (`tests/test_store_consent.py`).
+- The Store app only reads the files of the direct app and copies only the list in `app/store_coexist.py`. An account token, device id, outbox, emergency code or consent must never be on that list (`tests/test_store_coexist.py`).
 - The hash, Startup state, and remaining `--lock` / Emergency Exit gaps are in [current_state.md](current_state.md). Do not treat a configured shortcut as a tested lock session.
 
 ## Test isolation
