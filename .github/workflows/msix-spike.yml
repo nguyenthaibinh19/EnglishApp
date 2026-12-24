@@ -1,0 +1,33 @@
+# EXPERIMENT ONLY (v1.8.0 MSIX feasibility). Never merge into a release branch.
+# Runs on a throwaway GitHub-hosted Windows machine. Publishes no package.
+name: msix-spike
+on:
+  push:
+    branches: ["claude/project-thread-eh1r79"]
+    paths: ["spike/msix/**", ".github/workflows/msix-spike.yml"]
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: What this machine offers
+        shell: pwsh
+        run: |
+          [Environment]::OSVersion.Version; (Get-ComputerInfo).OsName
+          "session=$((Get-Process -Id $PID).SessionId) user=$env:USERNAME interactive=$([Environment]::UserInteractive)"
+          "elevated=" + ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')
+          "devmode:"; Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -EA SilentlyContinue | fl *Dev*,*Trusted*
+          "uac:"; Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' | fl EnableLUA,ConsentPromptBehaviorAdmin
+          "explorer:"; Get-Process explorer -EA SilentlyContinue | ft Id,SessionId
+          "sdk:"; Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe' -EA SilentlyContinue | % FullName
+          "wack:"; Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\App Certification Kit\appcert.exe' -EA SilentlyContinue | % FullName
+          Get-Command Invoke-CommandInDesktopPackage,Add-AppxPackage -EA SilentlyContinue | ft Name,Version
+          Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Screen]::AllScreens | ft DeviceName,Bounds,Primary
+          Get-Volume | ft DriveLetter,FileSystem,SizeRemaining
+          exit 0
