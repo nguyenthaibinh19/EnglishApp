@@ -225,7 +225,7 @@ def register_startup_after_enrollment() -> bool:
     """
     import emergency_credential
 
-    if config.screen_lock_on() and not emergency_credential.lock_allowed():
+    if not config.screen_lock_declined() and not emergency_credential.lock_allowed():
         return False
     if not config.is_frozen() or is_release_candidate_smoke():
         return False

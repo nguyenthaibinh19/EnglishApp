@@ -2623,6 +2623,10 @@ def _resolve_blocked_start(instance) -> bool:
         and screen_lock_activation_allowed()
         and emergency_credential.screen_lock_enabled()
     )
+    if lock and instance.problem == single_instance.OTHER_SESSION:
+        instance.ask_to_close()
+        if instance.owner:
+            return True
     return start_blocked_app.resolve(instance, lock=lock)
 
 

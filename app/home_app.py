@@ -1027,6 +1027,17 @@ class FreeHome:
                     )
                 )
                 code_part.pack(fill=tk.X, pady=(12, 0))
+                return
+            code_part.pack_forget()
+            try:
+                config.screen_lock_choice()
+            except config.SettingsUnreadable:
+                lock_note.configure(
+                    text=config.ui(
+                        "App chưa đọc được lựa chọn của bạn nên tạm thời không khóa màn hình.",
+                        "The app cannot read your choice, so it does not lock the screen for now.",
+                    )
+                )
             else:
                 lock_note.configure(
                     text=config.ui(
@@ -1034,16 +1045,20 @@ class FreeHome:
                         "The app opens as a normal window. Study or close it whenever you like.",
                     )
                 )
-                code_part.pack_forget()
 
         def on_lock_toggle():
-            if lock_var.get():
-                turned_on = emergency_enroll.turn_on(dialog)
-                if not dialog.winfo_exists():
-                    return  # a later start closed the app during the code question
-                lock_var.set(turned_on)
-            else:
-                config.set_screen_lock(False)
+            wanted = lock_var.get()
+            try:
+                if wanted:
+                    turned_on = emergency_enroll.turn_on(dialog)
+                    if not dialog.winfo_exists():
+                        return  # a later start closed the app during the code question
+                    lock_var.set(turned_on)
+                else:
+                    config.set_screen_lock(False)
+            except OSError:
+                lock_var.set(not wanted)
+                emergency_enroll.show_not_saved(dialog)
             show_lock_state()
 
         ui_foundation.ctk_checkbox(

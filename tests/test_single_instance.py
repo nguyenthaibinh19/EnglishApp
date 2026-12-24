@@ -566,9 +566,13 @@ def test_access_denied_never_opens_the_data(windows):
     ],
 )
 def test_app_open_in_another_windows_session(windows, argv, answers, asked, problem):
+    """``claim`` asks nothing there. A start that really locks asks afterwards (ADR-029)."""
     app = running_app(windows, session=1, answers=answers)
     second = Instance(windows.process(session=2), "app")
     assert second.claim(["main.py", *argv]) is True
+    assert app.asked == [] and second.problem == OTHER_SESSION and not second.owner
+    if argv:
+        second.ask_to_close()
     assert app.asked == asked and second.problem == problem
     assert second.owner is (not problem)
     app.stop.set()
@@ -996,7 +1000,7 @@ START = 60
 
 
 class App:
-    def __init__(self, folder, number, *arguments, data=None):
+    def __init__(self, folder, number, *arguments, data=None, session=None):
         self.state_file = folder / f"state{number}.json"
         self.command_file = folder / f"command{number}"
         environment = {
@@ -1005,6 +1009,8 @@ class App:
             "LG_APP_ENVIRONMENT": "development",
             "LOCK_SCREEN": "1",
         }
+        if session is not None:
+            environment["LG_TEST_SESSION"] = str(session)
         self.output = open(folder / f"output{number}.txt", "w+", encoding="utf-8")
         self.process = subprocess.Popen(
             [
@@ -1145,6 +1151,35 @@ def test_real_lock_start_locks_the_open_app(start):
         first.wait(owner=True, locked=True)
     first.tell("emergency")
     first.ends()
+
+
+@windows_only
+def test_real_lock_start_with_the_lock_turned_off(start):
+    """Same session: the open page comes forward. Another session: nothing is closed."""
+    config.set_screen_lock(False)
+    first = start()
+    first.wait(owner=True, home=True)
+    start("--lock").ends()
+    first.wait(owner=True, home=True, locked=False)
+    other = start("--lock", session=99)
+    other.wait(owner=False, problem=OTHER_SESSION, locked=False)
+    other.process.kill()
+    time.sleep(1)
+    first.wait(owner=True, home=True, locked=False, requests=[LOCK])
+    first.tell("quit")
+    first.ends()
+
+
+@windows_only
+@covers_the_screen
+def test_real_lock_start_from_another_session_takes_over(start):
+    first = start()
+    first.wait(owner=True, home=True)
+    second = start("--lock", session=99)
+    first.ends()
+    second.wait(owner=True, locked=True)
+    second.tell("emergency")
+    second.ends()
 
 
 @windows_only

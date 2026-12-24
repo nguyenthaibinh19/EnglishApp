@@ -19,24 +19,49 @@ import ui_foundation
 def offer_at_start(parent: tk.Misc) -> None:
     """Ask a new learner whether the app may lock the screen, then set up what they chose.
 
-    A PC that already has a code keeps the lock without a question. Closing the question,
-    or not finishing the code, decides nothing: the next start asks again.
+    A PC that already has a code keeps the lock without a question, unless its choice was
+    lost. Closing the question, or not finishing the code, decides nothing: the next start
+    asks again. While the settings cannot be read, nothing is asked or changed.
     """
-    if not config.screen_lock_on():
+    try:
+        saved = config.screen_lock_choice()
+        ask = saved is None and emergency_credential.status() in ("missing", "unacknowledged")
+    except config.ChoiceInvalid:
+        saved, ask = None, True
+    except config.SettingsUnreadable:
         return
-    no_code = emergency_credential.status() in ("missing", "unacknowledged")
-    if no_code and config.screen_lock_choice() is None:
-        choice = _choose_lock(parent)
+    if saved is False:
+        return
+    if not ask:
+        offer(parent)
+        return
+    choice = _choose_lock(parent)
+    try:
         if choice == "off":
             config.set_screen_lock(False)
             _register_startup(parent)
-        if choice != "on":
-            return
-    offer(parent)
+        elif choice == "on":
+            turn_on(parent)
+    except OSError:
+        show_not_saved(parent)
+
+
+def show_not_saved(parent: tk.Misc) -> None:
+    _error(
+        parent,
+        config.ui(
+            "App chưa lưu được lựa chọn khóa màn hình. Hãy thử lại sau.",
+            "The app could not save your screen lock choice. Please try again later.",
+        ),
+    )
 
 
 def turn_on(parent: tk.Misc) -> bool:
-    """Turn the lock on from Settings. Without a usable code it stays as it was."""
+    """Turn the lock on. Without a usable code it stays as it was.
+
+    Raises OSError when the choice cannot be saved.
+    """
+    config.settings_document()  # before the learner makes a code for nothing
     if not offer(parent):
         return False
     config.set_screen_lock(True)
