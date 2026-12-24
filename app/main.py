@@ -2585,6 +2585,11 @@ def main():
             return
         config.reload()  # the copy that just closed may have changed the settings
 
+    if distribution.is_store():
+        import store_coexist
+
+        if not store_coexist.start():
+            return
     try:
         stay = install.prepare()
     except Exception as error:
