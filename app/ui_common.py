@@ -729,7 +729,9 @@ def prompt_password(parent: tk.Misc, title: str, prompt: str, *, without_code: s
             result["value"] = WITHOUT_CODE
             dialog.destroy()
 
-        ui_foundation.ctk_text_button(body, without_code, leave_without).pack(pady=(10, 0))
+        ui_foundation.ctk_secondary_button(
+            body, without_code, leave_without, height=38
+        ).pack(fill=tk.X, pady=(12, 0))
 
     dialog.bind("<Return>", submit)
     dialog.bind("<KP_Enter>", submit)
