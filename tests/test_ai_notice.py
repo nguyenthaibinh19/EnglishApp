@@ -54,6 +54,7 @@ def body_of(link):
 def test_report_holds_the_text_and_nothing_personal(root):
     config.save_account("anna@example.org", "secret-token", user_id=512377)
     report = ai_notice.report_text("reading", "offensive", " my note ", "Bad text")
+    config.clear_account()  # the token also lives outside the settings file
     for part in ("reading", "offensive", "my note", "Bad text", "nl"):
         assert part in report
     for part in ("anna", "secret-token", "512377", os.path.basename(config.data_dir())):
