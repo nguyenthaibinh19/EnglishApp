@@ -6,21 +6,23 @@ Product name: LanguageGuard. Repository: `nguyenthaibinh19/EnglishApp`.
 
 ## What is released
 
-Windows desktop **v1.5.0** is the public release: [v1.5.0 — Account Cloud Sync Update](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.5.0), built from `154bf03c6856667cf1322cfe4e6f31996e05e09f`.
+Windows desktop **v1.7.0** is the public release since 2026-12-24: [LangStudyGuard v1.7.0](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.7.0), built from `09a6fb6b986e7561ce56237051872b5bccf4e437`. Hashes, validation and limits: [release record](../.ai/plans/DESKTOP-v1.7.0-RELEASE.md).
 
-The release checkpoint suite was **978 passed, 24 skipped, 0 failed**. That number is a checkpoint, not a live CI badge. This repository has no GitHub Actions release pipeline.
+The rest of this section describes the earlier **v1.5.0** release: [v1.5.0 — Account Cloud Sync Update](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.5.0), built from `154bf03c6856667cf1322cfe4e6f31996e05e09f`.
+
+The v1.5.0 checkpoint suite was **978 passed, 24 skipped, 0 failed**. That number is a checkpoint, not a live CI badge. This repository has no GitHub Actions release pipeline.
 
 The installed v1.4.0 client updated to that build through the in-app updater. The executable is unsigned.
 
-`https://langstudyguard.com` is the deployed account and sync API. It is not a deployed marketing website.
+`https://langstudyguard.com` is the deployed account and sync API. It also serves the public website.
 
 Production Cloud Sync was on for a controlled pilot as of 2026-11-24. That observation was not rechecked on 2026-11-27. Google Drive off-box backup is not configured and is not operational. During the v1.5.0 backend work, a scheduled on-server sync backup was recorded and a manual restore check of a backup was verified. The November 25 timer elapse is a historical observation, not a current status.
 
-## What is implemented but not released
+## Released after v1.5.0
 
-Phase 19.2B CustomTkinter home and study presentation is merged to `main` (PR #31, `5f8f3c0ad175a82ad61866e23eac64af1bfe47ed`) and is not in the v1.5.0 download. The README screenshots of that layout are development previews.
+Phase 19.2B CustomTkinter home and study presentation is merged to `main` (PR #31, `5f8f3c0ad175a82ad61866e23eac64af1bfe47ed`) and was first released in v1.6.0. The README screenshots are older development previews.
 
-Phase 19.3 local multilingual speech is merged to `main` (PR #32, `7aedf7a423d2ef244ce37b5d3f348c7f75ed0241`) and is not in the v1.5.0 download. Source uses System.Speech when that catalog can speak the language, and Windows.Media.SpeechSynthesis for the same language otherwise. There is no cloud speech fallback. The public release still uses the earlier Windows-voice listening path.
+Phase 19.3 local multilingual speech is merged to `main` (PR #32, `7aedf7a423d2ef244ce37b5d3f348c7f75ed0241`) and was first released in v1.6.0. Source uses System.Speech when that catalog can speak the language, and Windows.Media.SpeechSynthesis for the same language otherwise. There is no cloud speech fallback.
 
 App-side consumer checks for contract **C-APP-AI-001 v0.2.0** are in the public repository. They do not switch the running app to a local model.
 
@@ -28,8 +30,8 @@ App-side consumer checks for contract **C-APP-AI-001 v0.2.0** are in the public 
 
 | Workstream | Repository | Public status |
 |---|---|---|
-| Desktop and account API | `EnglishApp` (public) | v1.5.0 released. API deployed. |
-| Website | private Astro repository | Product and download portal. Production deployment is not authorized. |
+| Desktop and account API | `EnglishApp` (public) | v1.7.0 released. API deployed. |
+| Website | private Astro repository | Product and download site, live at `langstudyguard.com`. |
 | Local AI | private runtime repository | Contract v0.2.0 accepted. `LocalAIProvider` is not authorized in the desktop app. |
 
 Do not treat a private commit, a design note, or a lab backup as a released feature.

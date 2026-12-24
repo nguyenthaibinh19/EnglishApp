@@ -484,6 +484,10 @@ entries:
   tier: WARM
   status: HISTORICAL
   strategy: maintained_reference
+- path: plans/DESKTOP-v1.7.0-RELEASE.md
+  tier: WARM
+  status: ACTIVE
+  strategy: maintained_reference
 - path: plans/PHASE-18D.3-final-v1.5.0-release.md
   tier: WARM
   status: HISTORICAL

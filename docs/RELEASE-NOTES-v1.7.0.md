@@ -1,6 +1,6 @@
 # LangStudyGuard v1.7.0
 
-> Draft. This version is not published. The SHA-256 of the tested files is added to the GitHub Release text.
+> Published on 2026-12-24: [GitHub Release v1.7.0](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.7.0). The release page also has the installation steps and SHA-256 values.
 
 ## New
 
@@ -19,7 +19,7 @@
 
 ## Good to know
 
-- Updating from v1.6.1 or earlier can end with the message "Failed to load Python DLL". The update is installed and your data is safe: choose OK and open the app again.
+- Updating from v1.6.1 or earlier can end with the message "Failed to load Python DLL". Close the message and open the app again yourself. In our upgrade test, vocabulary and progress were preserved.
 - The app is not signed, so Windows SmartScreen can show a warning.
 - Word meanings that are already saved are not translated when you change your own language.
 - Memory use can grow while the app stays open for a long time. Closing and opening it frees the memory.
