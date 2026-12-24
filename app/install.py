@@ -154,7 +154,7 @@ def _wants_desktop_shortcut() -> bool:
     import tkinter as tk
     from tkinter import messagebox
 
-    vi = "Bạn có muốn đặt biểu tượng LangStudyGuard ngoài màn hình Desktop không?"
+    vi = "Bạn có muốn đặt biểu tượng app ngoài Desktop không?"
     en = "Would you like a LangStudyGuard icon on your desktop?"
     # The app asks for the learner's language only after it is installed.
     text = config.ui(vi, en) if config.native_chosen() else f"{vi}\n\n{en}"
