@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable, Optional
 
+import ai_notice
 import config
 import ui_common
 import ui_foundation
@@ -88,10 +89,16 @@ class EnrichmentReviewDialog:
             muted=True,
         ).pack(anchor="w", pady=(4, 12))
 
+        items = self.state.visible_items()
+        ai_notice.add_row(
+            shell,
+            ai_notice.WORD,
+            lambda: "\n".join(f"{item.label}: {item.suggested}" for item in items),
+            pady=(0, 8),
+        )
         scroll = ui_foundation.ctk_scrollable(shell)
         scroll.pack(fill=tk.BOTH, expand=True)
 
-        items = self.state.visible_items()
         if not items:
             ui_foundation.ctk_label(
                 scroll,

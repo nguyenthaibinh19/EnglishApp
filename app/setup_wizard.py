@@ -7,6 +7,7 @@ import tkinter as tk
 from tkinter import ttk
 
 import account_client
+import ai_notice
 import config
 import street_scene
 import ui_common
@@ -187,10 +188,15 @@ def _form(
             wraplength=390,
         ).pack(pady=(14, 0))
 
+    ui_foundation.ctk_text_button(
+        card,
+        config.ui("Chính sách quyền riêng tư", "Privacy Policy"),
+        ai_notice.open_privacy_policy,
+    ).pack(pady=(8, 0))
     if on_other_language is not None:
         ui_foundation.ctk_text_button(
             card, config.ui("English", "Tiếng Việt"), on_other_language
-        ).pack(pady=(8, 0))
+        ).pack(pady=(4, 0))
 
     def submit(_event=None):
         username = user_var.get().strip()

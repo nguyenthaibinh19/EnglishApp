@@ -103,7 +103,7 @@ def updates_allowed() -> bool:
     import distribution
 
     if distribution.is_store():
-        return False
+        return False  # the Store installs every update
     identity = config.environment_identity()
     if getattr(identity, "rc_smoke", False):
         return False

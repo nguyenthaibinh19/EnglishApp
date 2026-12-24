@@ -1011,13 +1011,15 @@ def screen_lock_choice() -> bool | None:
 
 
 def screen_lock_on() -> bool:
-    """Older versions always locked, so no choice means on. An unreadable one never locks."""
-    try:
-        import distribution
+    """Older versions always locked, so no choice means on. An unreadable one never locks.
 
-        if distribution.is_store():
-            return screen_lock_choice() is True  # the Store app locks only after a yes
-        return screen_lock_choice() is not False
+    The Store app has no older version: there only a clear yes locks (ADR-031).
+    """
+    import distribution
+
+    try:
+        choice = screen_lock_choice()
+        return choice is True if distribution.is_store() else choice is not False
     except SettingsUnreadable:
         return False
 

@@ -7,6 +7,7 @@ from tkinter import messagebox
 
 import app_environment
 import config
+import distribution
 
 
 def support_info_text() -> str:
@@ -32,6 +33,7 @@ def support_info_text() -> str:
     lines = [
         f"Application version: {details['application_version']}",
         f"Build channel: {details['build_channel']}",
+        f"Installed from: {'Microsoft Store' if distribution.is_store() else 'direct download'}",
         f"Git commit SHA: {details['git_commit_sha']}",
         f"Runtime environment: {details['runtime_environment']}",
         f"Backend host: {details['backend_host']}",

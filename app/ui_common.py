@@ -679,25 +679,16 @@ class ScreenGuard:
             self.disarm_lost_credential()
             return True
         with self.enforcement_paused():
-            import distribution
-
-            if distribution.is_store() and messagebox.askyesno(
-                config.ui("Thoát khẩn cấp", "Emergency exit"),
-                config.ui(
-                    "Kết thúc buổi học ngay, không cần mã? Buổi học này sẽ không được "
-                    "tính là xong.\n\nChọn Không nếu bạn muốn nhập mã.",
-                    "End this session now, without a code? It will not count as finished."
-                    "\n\nChoose No to enter your code instead.",
-                ),
-                parent=self.window,
-                default=messagebox.NO,
-            ):
-                return True
             return confirm_developer_exit(self.window)
 
 
-def prompt_password(parent: tk.Misc, title: str, prompt: str):
+WITHOUT_CODE = object()
+
+
+def prompt_password(parent: tk.Misc, title: str, prompt: str, *, without_code: str = ""):
     """Hộp thoại mật khẩu. Trả về chuỗi đã nhập, hoặc None nếu hủy.
+
+    ``without_code`` is the text of a further button, which returns ``WITHOUT_CODE``.
 
     Owned popup only — callers under ScreenGuard should wrap with
     ``enforcement_paused()`` (already done by ``confirm_emergency_exit``).
@@ -732,6 +723,14 @@ def prompt_password(parent: tk.Misc, title: str, prompt: str):
         cancel,
     )
 
+    if without_code:
+
+        def leave_without():
+            result["value"] = WITHOUT_CODE
+            dialog.destroy()
+
+        ui_foundation.ctk_text_button(body, without_code, leave_without).pack(pady=(10, 0))
+
     dialog.bind("<Return>", submit)
     dialog.bind("<KP_Enter>", submit)
     dialog.bind("<Escape>", cancel)
@@ -750,10 +749,34 @@ def prompt_password(parent: tk.Misc, title: str, prompt: str):
     return result["value"]
 
 
+def _confirm_exit_without_code(parent: tk.Misc) -> bool:
+    try:
+        return messagebox.askyesno(
+            config.ui("Thoát không cần mã", "Leave without the code"),
+            config.ui(
+                "Đóng app và mở khóa màn hình ngay bây giờ?\n\n"
+                "Buổi học này sẽ không được tính là xong.",
+                "Close the app and unlock the screen now?\n\n"
+                "This session will not count as finished.",
+            ),
+            default="no",
+            parent=parent,
+        )
+    except tk.TclError:
+        return False
+
+
 def confirm_developer_exit(parent: tk.Misc) -> bool:
-    """Thoát khi nhập đúng mã khẩn cấp cục bộ. Không cần mạng."""
+    """Thoát khi nhập đúng mã khẩn cấp cục bộ. Không cần mạng.
+
+    The Store app also lets the learner out without the code, after a clear question.
+    """
+    import distribution
     import emergency_credential
 
+    store = distribution.is_store()
+    if store and not emergency_credential.lock_allowed():
+        return _confirm_exit_without_code(parent)
     if not emergency_credential.lock_allowed():
         try:
             messagebox.showerror(
@@ -777,9 +800,12 @@ def confirm_developer_exit(parent: tk.Misc) -> bool:
             "Enter your emergency code to close the app. "
             "This session will not count as finished.",
         ),
+        without_code=config.ui("Thoát không cần mã", "Leave without the code") if store else "",
     )
     if entered is None:
         return False
+    if entered is WITHOUT_CODE:
+        return _confirm_exit_without_code(parent)
     if not emergency_credential.validate_offline(entered):
         try:
             messagebox.showerror(

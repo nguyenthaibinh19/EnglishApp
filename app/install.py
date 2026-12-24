@@ -15,6 +15,7 @@ import sys
 
 import brand
 import config
+import distribution
 import single_instance
 
 
@@ -48,10 +49,9 @@ def register_startup(exe_path: str):
     Staging/dev use a separate .lnk name and never touch the production
     ``langstudyguard.lnk`` (ADR-025).
     """
-    import distribution
-
     if distribution.is_store():
-        return  # StartupTask only, after its own question
+        # A shortcut made by a package is real and would stay after an uninstall.
+        raise OSError("The Store app does not use the Startup folder.")
     identity = config.environment_identity()
     # Non-production builds must not auto-register into Windows Startup.
     if identity.runtime_environment != "production":
@@ -231,7 +231,7 @@ def register_startup_after_enrollment() -> bool:
 
     if not config.screen_lock_declined() and not emergency_credential.lock_allowed():
         return False
-    if not config.is_frozen() or is_release_candidate_smoke():
+    if not config.is_frozen() or is_release_candidate_smoke() or distribution.is_store():
         return False
     identity = config.environment_identity()
     if identity.runtime_environment != "production":
@@ -270,10 +270,8 @@ def prepare() -> bool:
     if not config.is_frozen():
         return True
 
-    import distribution
-
-    if distribution.is_store():  # Windows installed it and Windows updates it
-        seed_vocab()
+    if distribution.is_store():
+        seed_vocab()  # Windows installs the Store app and updates it
         return True
 
     if is_release_candidate_smoke():

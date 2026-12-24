@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable, Optional
 
+import ai_notice
 import brand
 import config
 import street_scene
@@ -22,7 +23,11 @@ from listening import (
     ListeningItem,
     ListeningSession,
 )
-from listening_source import NoListeningAvailable, build_listening_item
+from listening_source import (
+    NoListeningAvailable,
+    build_listening_item,
+    bundled_listening_item,
+)
 from listening_windows_tts import NORMAL_RATE, SLOW_RATE
 from speech_player import finish_playback, reserve_playback
 from word_lookup_overlay import (
@@ -378,6 +383,19 @@ class ListeningApp:
             if self._alive():
                 self._build_unavailable(extra=str(error))
 
+    def _written_by_ai(self) -> bool:
+        """Everything except the samples that come with the app."""
+        return self.session.item != bundled_listening_item(
+            self.language_code, native_code=config.native_code()
+        )
+
+    def _ai_text(self) -> str:
+        item = self.session.item
+        shown = [item.question]
+        if self.session.answered:  # the text stays hidden until then
+            shown += [item.text, item.meaning]
+        return "\n".join(part for part in shown if part)
+
     def _render_exercise_widgets(self):
         self._clear_body()
         assert self.session is not None
@@ -469,6 +487,8 @@ class ListeningApp:
             self.transcript_label = None
             self.transcript_text = None
             self.meaning_label = None
+            if self._written_by_ai():
+                ai_notice.add_row(card, ai_notice.LISTENING, self._ai_text, pady=(4, 0))
 
             actions = ctk.CTkFrame(self.body, fg_color="transparent", corner_radius=0)
             actions.pack(fill=tk.X, pady=(12, 0))
