@@ -16,6 +16,7 @@ import tempfile
 import uuid
 
 import brand
+import owned_file
 
 _FILE_NAME = brand.NAME + ".lnk"
 # In the install folder. The learner may delete the Start Menu shortcut; then it stays away.
@@ -100,10 +101,10 @@ def _save_link(path: str, target: str) -> None:
             ole32.CoUninitialize()
 
 
-def create(link: str, target: str) -> bool:
-    """Make ``link`` when that name is free. False: something was there and is unchanged."""
+def create(link: str, target: str) -> owned_file.OwnedFile | None:
+    """Make ``link`` when that name is free. None: something was there and is unchanged."""
     if os.path.lexists(link):
-        return False
+        return None
     with tempfile.TemporaryDirectory() as folder:
         draft = os.path.join(folder, _FILE_NAME)
         _save_link(draft, target)
@@ -111,16 +112,9 @@ def create(link: str, target: str) -> bool:
             content = file.read()
     os.makedirs(os.path.dirname(link), exist_ok=True)
     try:
-        file = open(link, "xb")
+        return owned_file.create(link, lambda file: file.write(content))
     except FileExistsError:
-        return False
-    try:
-        with file:
-            file.write(content)
-    except OSError:
-        os.remove(link)  # ours, and incomplete
-        raise
-    return True
+        return None
 
 
 def add_to_start_menu_once(exe: str) -> None:

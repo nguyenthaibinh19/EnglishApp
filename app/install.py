@@ -19,10 +19,12 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 
 import app_shortcuts
 import brand
 import config
+import owned_file
 import single_instance
 
 _LOGGER = logging.getLogger(__name__)
@@ -80,8 +82,29 @@ def register_startup(exe_path: str):
                 "A Startup shortcut already exists, so it was not changed.",
             )
         )
+    # Windows writes a draft elsewhere. The finished shortcut then appears in one step, so
+    # a failure leaves nothing in the Startup folder that would have to be removed.
+    with tempfile.TemporaryDirectory() as folder:
+        draft = os.path.join(folder, _startup_link_name())
+        script = (
+            "$shell = New-Object -ComObject WScript.Shell; "
+            f"$sc = $shell.CreateShortcut({_ps_quote(draft)}); "
+            f"$sc.TargetPath = {_ps_quote(exe_path)}; "
+            f"$sc.Arguments = '--lock'; "
+            f"$sc.WorkingDirectory = {_ps_quote(os.path.dirname(exe_path))}; "
+            "$sc.Description = 'langstudyguard'; "
+            "$sc.WindowStyle = 1; "
+            "$sc.Save()"
+        )
+        subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        with open(draft, "rb") as file:
+            content = file.read()
     try:
-        descriptor = os.open(link, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+        owned_file.create(link, lambda file: file.write(content))
     except FileExistsError:
         raise OSError(
             config.ui(
@@ -89,30 +112,6 @@ def register_startup(exe_path: str):
                 "A Startup shortcut already exists, so it was not changed.",
             )
         ) from None
-    os.close(descriptor)
-    script = (
-        "$shell = New-Object -ComObject WScript.Shell; "
-        f"$sc = $shell.CreateShortcut({_ps_quote(link)}); "
-        f"$sc.TargetPath = {_ps_quote(exe_path)}; "
-        f"$sc.Arguments = '--lock'; "
-        f"$sc.WorkingDirectory = {_ps_quote(os.path.dirname(exe_path))}; "
-        "$sc.Description = 'langstudyguard'; "
-        "$sc.WindowStyle = 1; "
-        "$sc.Save()"
-    )
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    try:
-        subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-            check=True,
-            creationflags=flags,
-        )
-    except Exception:
-        try:
-            os.remove(link)
-        except OSError:
-            pass
-        raise
 
 
 def _startup_link_path() -> str:
@@ -166,68 +165,50 @@ def _wants_desktop_shortcut() -> bool:
         root.destroy()
 
 
-def _add_shortcuts(exe: str) -> list[str]:
+def _add_shortcuts(exe: str) -> list[owned_file.OwnedFile]:
     """After a new install. Returns the files it made. A failure never stops the install."""
     made = []
     try:
         link = app_shortcuts.start_menu_link()
-        if app_shortcuts.create(link, exe):
-            made.append(link)
+        if shortcut := app_shortcuts.create(link, exe):
+            made.append(shortcut)
     except OSError:
         _LOGGER.exception("The Start Menu shortcut was not made")
     try:
         link = app_shortcuts.desktop_link()
         if not os.path.lexists(link) and _wants_desktop_shortcut():
-            if app_shortcuts.create(link, exe):
-                made.append(link)
+            if shortcut := app_shortcuts.create(link, exe):
+                made.append(shortcut)
     except Exception:  # noqa: BLE001 - also a question that could not be shown
         _LOGGER.exception("The desktop shortcut was not made")
     return made
 
 
-def _copy_new_install(source: str, dest: str) -> None:
+def _copy_new_install(source: str, dest: str) -> owned_file.OwnedFile:
     """Tạo đúng một file mới. File đã có sẵn không bị xóa hay ghi đè."""
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    descriptor = None
-    created = False
-    committed = False
-    try:
-        descriptor = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
-        created = True
-        with os.fdopen(descriptor, "wb") as target:
-            descriptor = None
-            with open(source, "rb") as incoming:
-                shutil.copyfileobj(incoming, target)
-            target.flush()
-            os.fsync(target.fileno())
-        source_size = os.path.getsize(source)
-        if source_size <= 0 or os.path.getsize(dest) != source_size:
+
+    def copy(target) -> None:
+        with open(source, "rb") as incoming:
+            shutil.copyfileobj(incoming, target)
+            source_size = os.fstat(incoming.fileno()).st_size
+        if source_size <= 0 or target.tell() != source_size:
             raise OSError(
                 config.ui(
                     "Cài đặt chưa xong. Hãy thử lại.",
                     "Installation did not finish. Please try again.",
                 )
             )
-        committed = True
-    except FileExistsError:
-        raise
-    finally:
-        if descriptor is not None:
-            os.close(descriptor)
-        if created and not committed:
-            try:
-                os.remove(dest)
-            except OSError:
-                pass
+
+    return owned_file.create(dest, copy)
 
 
-def _discard_incomplete_install(dest: str, shortcuts: list[str]) -> None:
-    """Remove only what this attempt made."""
-    for path in (dest, *shortcuts):
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+def _discard_incomplete_install(made: list[owned_file.OwnedFile]) -> list[str]:
+    """Remove only what this attempt made. Returns the paths that were left alone."""
+    left = [file.path for file in made if not owned_file.remove(file)]
+    if left:
+        _LOGGER.warning("Rollback left %d file(s) that changed or are in use", len(left))
+    return left
 
 
 def register_startup_after_enrollment() -> bool:
@@ -340,23 +321,28 @@ def prepare() -> bool:
     if not _startup_dir():
         raise OSError("Không tìm thấy thư mục APPDATA.")
     try:
-        _copy_new_install(current, dest)
+        installed = _copy_new_install(current, dest)
     except FileExistsError:
         _notify_existing_installation()
         return False
 
-    shortcuts = _add_shortcuts(dest)
+    made = [installed, *_add_shortcuts(dest)]
 
     # No data is written after this: the installed copy becomes the owner of the data.
     single_instance.release()
     try:
         subprocess.Popen([dest], cwd=os.path.dirname(dest), close_fds=True)
     except OSError as error:
-        _discard_incomplete_install(dest, shortcuts)
-        raise OSError(
-            config.ui(
-                "Chưa cài xong vì ứng dụng không mở được.",
-                "Installation did not finish because the application could not be started.",
+        left = _discard_incomplete_install(made)
+        text = config.ui(
+            "Chưa cài xong vì ứng dụng không mở được.",
+            "Installation did not finish because the application could not be started.",
+        )
+        if left:
+            text += "\n\n" + config.ui(
+                "Các file sau đã bị thay đổi hoặc đang được dùng nên được giữ nguyên:",
+                "These files were changed or are in use, so they were left in place:",
             )
-        ) from error
+            text += "\n" + "\n".join(left)
+        raise OSError(text) from error
     return False

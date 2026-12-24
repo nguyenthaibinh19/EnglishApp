@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 
 import app_shortcuts
 import install
+import owned_file
 import updater
 
 
@@ -361,12 +363,12 @@ def test_real_shortcut_points_to_the_app_without_the_lock(tmp_path):
     _write(exe, b"exe")
     link = tmp_path / "Programs" / "LangStudyGuard.lnk"
 
-    assert app_shortcuts.create(str(link), str(exe)) is True
+    assert app_shortcuts.create(str(link), str(exe)) is not None
 
     content = link.read_bytes()
     assert "Nguyễn Thái\\langstudyguard.exe".encode("utf-16-le") in content
     assert "--lock".encode("utf-16-le") not in content
-    assert app_shortcuts.create(str(link), str(tmp_path / "other.exe")) is False
+    assert app_shortcuts.create(str(link), str(tmp_path / "other.exe")) is None
     assert link.read_bytes() == content
 
 
@@ -575,3 +577,255 @@ def test_updater_still_replaces_installed_executable_directly(tmp_path, monkeypa
     assert calls[0][-2] == str(downloaded)
     assert calls[0][-1] == str(destination)
     assert not destination.exists()
+
+
+# Rollback of a failed first install (Tech Lead review of PR 65, F1).
+
+
+def _fail_launch(monkeypatch, during_question=lambda: None, wants_desktop=True):
+    """Something happens while the desktop question is open. Then the app cannot start."""
+
+    def ask() -> bool:
+        during_question()
+        return wants_desktop
+
+    def popen(*_args, **_kwargs):
+        raise OSError("synthetic launch failure")
+
+    monkeypatch.setattr(install, "_wants_desktop_shortcut", ask)
+    monkeypatch.setattr(install.subprocess, "Popen", popen)
+
+
+def _first_install(monkeypatch, tmp_path: Path) -> Path:
+    installed = tmp_path / "Local" / "langstudyguard" / "langstudyguard.exe"
+    external = tmp_path / "first.exe"
+    _write(external, b"first")
+    _bind(monkeypatch, tmp_path, frozen=True, executable=external, installed=installed)
+    return installed
+
+
+def _replace(path: Path, payload: bytes) -> None:
+    other = path.with_name("other.tmp")
+    other.write_bytes(payload)
+    other.replace(path)
+
+
+def test_rollback_keeps_a_replaced_start_menu_shortcut(tmp_path, monkeypatch):
+    installed = _first_install(monkeypatch, tmp_path)
+    menu = _start_menu(tmp_path)
+    _fail_launch(monkeypatch, lambda: _replace(menu, b"someone else's"))
+
+    with pytest.raises(OSError) as error:
+        install.prepare()
+
+    assert menu.read_bytes() == b"someone else's"
+    assert str(menu) in str(error.value)
+    assert not installed.exists()
+    assert not _desktop(tmp_path).exists()
+
+
+def test_rollback_keeps_a_replacement_with_the_same_content(tmp_path, monkeypatch):
+    _first_install(monkeypatch, tmp_path)
+    menu = _start_menu(tmp_path)
+    _fail_launch(monkeypatch, lambda: _replace(menu, menu.read_bytes()))
+
+    with pytest.raises(OSError):
+        install.prepare()
+
+    assert menu.exists()
+
+
+def test_rollback_keeps_a_modified_start_menu_shortcut(tmp_path, monkeypatch):
+    installed = _first_install(monkeypatch, tmp_path)
+    menu = _start_menu(tmp_path)
+
+    def edit() -> None:  # same file, same length and same time
+        before = menu.stat()
+        with open(menu, "r+b") as file:
+            file.write(b"LINK")
+        os.utime(menu, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    _fail_launch(monkeypatch, edit)
+
+    with pytest.raises(OSError) as error:
+        install.prepare()
+
+    assert menu.read_bytes().startswith(b"LINK")
+    assert str(menu) in str(error.value)
+    assert not installed.exists()
+
+
+def test_rollback_keeps_a_replaced_desktop_shortcut(tmp_path, monkeypatch):
+    installed = _first_install(monkeypatch, tmp_path)
+    desktop = _desktop(tmp_path)
+    _fail_launch(monkeypatch)
+
+    def popen(*_args, **_kwargs):
+        _replace(desktop, b"someone else's")
+        raise OSError("synthetic launch failure")
+
+    monkeypatch.setattr(install.subprocess, "Popen", popen)
+
+    with pytest.raises(OSError) as error:
+        install.prepare()
+
+    assert desktop.read_bytes() == b"someone else's"
+    assert str(desktop) in str(error.value)
+    assert not installed.exists()
+    assert not _start_menu(tmp_path).exists()
+
+
+def test_rollback_keeps_a_replaced_installed_executable(tmp_path, monkeypatch):
+    installed = _first_install(monkeypatch, tmp_path)
+    _fail_launch(monkeypatch, lambda: _replace(installed, b"another version"))
+
+    with pytest.raises(OSError) as error:
+        install.prepare()
+
+    assert installed.read_bytes() == b"another version"
+    assert str(installed) in str(error.value)
+    assert not _start_menu(tmp_path).exists()
+    assert not _desktop(tmp_path).exists()
+
+
+def test_rollback_removes_every_unchanged_file_it_made(tmp_path, monkeypatch):
+    installed = _first_install(monkeypatch, tmp_path)
+    _fail_launch(monkeypatch)
+
+    with pytest.raises(OSError) as error:
+        install.prepare()
+
+    assert not installed.exists()
+    assert not _start_menu(tmp_path).exists()
+    assert not _desktop(tmp_path).exists()
+    assert str(tmp_path) not in str(error.value)
+
+
+def test_rollback_leaves_files_that_were_there_before(tmp_path, monkeypatch):
+    installed = _first_install(monkeypatch, tmp_path)
+    startup = _startup_folder(tmp_path) / "langstudyguard.lnk"
+    neighbour = installed.with_name("notes.txt")
+    for path in (_start_menu(tmp_path), _desktop(tmp_path), startup, neighbour):
+        _write(path, b"the learner's own")
+    _fail_launch(monkeypatch)
+
+    with pytest.raises(OSError) as error:
+        install.prepare()
+
+    assert not installed.exists()
+    for path in (_start_menu(tmp_path), _desktop(tmp_path), startup, neighbour):
+        assert path.read_bytes() == b"the learner's own"
+        assert str(path) not in str(error.value)
+
+
+def test_failed_startup_registration_keeps_a_file_that_replaced_the_shortcut(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData"))
+    monkeypatch.setattr(install.config, "environment_identity", _production_identity)
+    link = _startup_folder(tmp_path) / "langstudyguard.lnk"
+
+    def powershell(*_args, **_kwargs):
+        _write(link.with_name("other.tmp"), b"someone else's")
+        link.with_name("other.tmp").replace(link)
+        raise install.subprocess.CalledProcessError(1, "powershell")
+
+    monkeypatch.setattr(install.subprocess, "run", powershell)
+
+    with pytest.raises(install.subprocess.CalledProcessError):
+        install.register_startup(str(tmp_path / "langstudyguard.exe"))
+
+    assert link.read_bytes() == b"someone else's"
+
+
+def test_nobody_can_replace_a_file_between_the_check_and_the_removal(tmp_path, monkeypatch):
+    path = tmp_path / "ours.lnk"
+    owned = owned_file.create(str(path), lambda file: file.write(b"ours"))
+    delete = owned_file._delete
+    refused = []
+
+    def attack(file) -> None:  # the check has passed; the file is not deleted yet
+        other = tmp_path / "other.tmp"
+        other.write_bytes(b"someone else's")
+        for action in (
+            lambda: other.replace(path),
+            lambda: path.rename(tmp_path / "moved.lnk"),
+            lambda: path.write_bytes(b"edited"),
+            path.unlink,
+        ):
+            with pytest.raises(PermissionError):
+                action()
+            refused.append(action)
+        delete(file)
+
+    monkeypatch.setattr(owned_file, "_delete", attack)
+
+    assert owned_file.remove(owned) is True
+    assert len(refused) == 4
+    assert not path.exists()
+
+
+def test_a_file_in_use_is_left_alone_and_a_missing_one_is_fine(tmp_path):
+    path = tmp_path / "ours.lnk"
+    owned = owned_file.create(str(path), lambda file: file.write(b"ours"))
+    with open(path, "r+b"):
+        assert owned_file.remove(owned) is False
+    assert path.read_bytes() == b"ours"
+    assert owned_file.remove(owned) is True
+    assert owned_file.remove(owned) is True
+
+
+def test_an_incomplete_file_cannot_be_replaced_before_it_is_deleted(tmp_path):
+    path = tmp_path / "ours.exe"
+
+    def write(file) -> None:
+        file.write(b"part")
+        other = tmp_path / "other.tmp"
+        other.write_bytes(b"someone else's")
+        with pytest.raises(PermissionError):
+            other.replace(path)
+        raise OSError("disk full")
+
+    with pytest.raises(OSError, match="disk full"):
+        owned_file.create(str(path), write)
+    assert not path.exists()
+
+    path.write_bytes(b"someone else's")
+    with pytest.raises(FileExistsError):
+        owned_file.create(str(path), write)
+    assert path.read_bytes() == b"someone else's"
+
+
+def test_startup_shortcut_appearing_meanwhile_is_left_unchanged(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData"))
+    monkeypatch.setattr(install.config, "environment_identity", _production_identity)
+    monkeypatch.setattr(install.config, "ui", lambda _vi, en: en)
+    link = _startup_folder(tmp_path) / "langstudyguard.lnk"
+    run = install.subprocess.run
+
+    def powershell(*args, **kwargs):
+        result = run(*args, **kwargs)
+        link.write_bytes(b"someone else's")
+        return result
+
+    monkeypatch.setattr(install.subprocess, "run", powershell)
+
+    with pytest.raises(OSError, match="was not changed"):
+        install.register_startup(str(tmp_path / "langstudyguard.exe"))
+
+    assert link.read_bytes() == b"someone else's"
+
+
+def test_real_startup_shortcut_still_opens_the_app_with_lock(tmp_path, monkeypatch):
+    """Real PowerShell, in a temporary Startup folder."""
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData"))
+    monkeypatch.setattr(install.config, "environment_identity", _production_identity)
+    exe = tmp_path / "app folder" / "langstudyguard.exe"
+    _write(exe, b"exe")
+
+    install.register_startup(str(exe))
+
+    content = (_startup_folder(tmp_path) / "langstudyguard.lnk").read_bytes()
+    for text in ("--lock", str(exe.parent), "langstudyguard.exe"):
+        assert text.encode("utf-16-le") in content
+    assert [item.name for item in _startup_folder(tmp_path).iterdir()] == ["langstudyguard.lnk"]

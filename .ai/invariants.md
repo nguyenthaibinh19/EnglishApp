@@ -247,7 +247,7 @@ Current production, 2026-11-24: `STUDY_SYNC_ENABLED` is exactly `1`, the seven S
 - Startup registration must not delete or replace an existing `langstudyguard.lnk`, `Dutch Guard.lnk`, or unrelated shortcut.
 - A leftover `langstudyguard.lnk` in Startup must not stop an install when the installed executable is gone, and stays unchanged.
 - The Start Menu and desktop shortcuts (`app_shortcuts.py`) never carry `--lock`, never replace an existing file, and are made only by a production install. The desktop shortcut needs a "yes". A Start Menu shortcut the learner deleted is not made again by a start or an update.
-- A failed first install may remove only the executable and shortcuts created by that attempt.
+- A failed first install may remove only the executable and shortcuts created by that attempt, and only through `owned_file.remove`: a replaced, edited or busy file stays and is reported. Do not delete by path after a check.
 - A successful process spawn is not proof the application finished initializing.
 - The hash, Startup state, and remaining `--lock` / Emergency Exit gaps are in [current_state.md](current_state.md). Do not treat a configured shortcut as a tested lock session.
 
