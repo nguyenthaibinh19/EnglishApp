@@ -170,7 +170,7 @@ Google Drive off-box backup is not operational. This page does not report privat
 
 The executable is unsigned. Windows may say the publisher is unknown. Download the zip only from this repository's GitHub Releases. This project does not ask you to disable Windows security checks.
 
-On first launch the app copies itself under `%LOCALAPPDATA%\langstudyguard\` and can add a Startup entry. A later release is offered inside the app. Accepting it replaces the installed program and leaves the local study data in place. Starting a downloaded file does not replace an installed copy.
+On first launch the app copies itself under `%LOCALAPPDATA%\langstudyguard\` and can add a Startup entry. From v1.8.0 it also adds itself to the Start Menu and asks whether to add a desktop icon. A later release is offered inside the app. Accepting it replaces the installed program and leaves the local study data in place. Starting a downloaded file does not replace an installed copy.
 
 When you update from v1.6.1, a "Failed to load Python DLL" message may appear once. Close it and open the app again.
 

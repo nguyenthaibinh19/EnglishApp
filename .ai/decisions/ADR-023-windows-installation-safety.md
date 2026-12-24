@@ -6,6 +6,17 @@ This decision is the `app/install.py` behavior and `tests/test_install.py` commi
 
 Baseline before the patch: `09556f909b0ce6d8dcc27816800ef6bcd308f1ab`.
 
+## Amendment for v1.8.0 (Owner, 2026-12-24; Tech Lead review pending)
+
+The Owner deleted the installed executable in a test account. The app could then not be installed again, because `langstudyguard.lnk` was still in Startup. The Owner also found that a learner has no easy way to find the installed app.
+
+- Only the installed executable decides whether the app is installed. A leftover `langstudyguard.lnk` does not stop a first install and is left byte-for-byte unchanged. This replaces the second condition of "First install runs only when" below.
+- A first install adds `LangStudyGuard.lnk` to the Start Menu, so Windows search finds the app, and asks once whether to put the same shortcut on the desktop. "No" and closing the question make nothing.
+- The installed executable adds the Start Menu shortcut once, so a learner who updates gets it too. `start-menu-shortcut.done` in the install folder records that. A shortcut the learner deletes is not made again.
+- These shortcuts open the app without `--lock`. An existing file with that name is never replaced. A shortcut that cannot be made never stops the install or the start.
+- If the first launch fails, the shortcuts made by that attempt are removed with the executable.
+- Updating by opening a newer downloaded file stays out of v1.8.0.
+
 ## Context
 
 The frozen Windows app copies itself to `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe` on first install and creates one user Startup shortcut whose arguments are `--lock`.

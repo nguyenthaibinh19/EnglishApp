@@ -6,16 +6,26 @@ Một file .exe khác không được ghi đè bản đã cài, không mở bả
 và không tạo Startup. Shortcut Startup chỉ được tạo sau khi mã thoát
 khẩn cấp cục bộ đã được xác nhận hoặc người học chọn không khóa màn hình,
 và không sửa shortcut đã có.
+
+Chỉ file .exe đã cài mới cho biết app đã có trên máy. Một shortcut Startup còn sót lại
+sau khi file đó bị xóa không chặn việc cài lại, và được giữ nguyên.
+
+Lần cài đầu thêm app vào Start Menu và hỏi một lần về biểu tượng ngoài Desktop.
+Bản đã cài cũng tự thêm vào Start Menu một lần, để người cập nhật từ bản cũ tìm được app.
 """
 
+import logging
 import os
 import shutil
 import subprocess
 import sys
 
+import app_shortcuts
 import brand
 import config
 import single_instance
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _same_path(a: str, b: str) -> bool:
@@ -140,27 +150,39 @@ def _notify_existing_installation() -> None:
         root.destroy()
 
 
-def _notify_existing_startup() -> None:
-    """Dừng khi shortcut đã có. Không ghi đè và không nêu dữ liệu nhạy cảm."""
+def _wants_desktop_shortcut() -> bool:
     import tkinter as tk
     from tkinter import messagebox
 
+    vi = "Bạn có muốn đặt biểu tượng LangStudyGuard ngoài màn hình Desktop không?"
+    en = "Would you like a LangStudyGuard icon on your desktop?"
+    # The app asks for the learner's language only after it is installed.
+    text = config.ui(vi, en) if config.native_chosen() else f"{vi}\n\n{en}"
     root = tk.Tk()
     root.withdraw()
     try:
-        messagebox.showinfo(
-            brand.NAME,
-            config.ui(
-                "LangStudyGuard đã được đặt để tự mở cùng Windows.\n"
-                "\n"
-                "Hãy mở bản đã cài. Bản bạn vừa mở sẽ không thay đổi gì.",
-                "LangStudyGuard is already set to open with Windows.\n"
-                "\n"
-                "Please open the installed copy. This one will not change anything.",
-            ),
-        )
+        return bool(messagebox.askyesno(brand.NAME, text))
     finally:
         root.destroy()
+
+
+def _add_shortcuts(exe: str) -> list[str]:
+    """After a new install. Returns the files it made. A failure never stops the install."""
+    made = []
+    try:
+        link = app_shortcuts.start_menu_link()
+        if app_shortcuts.create(link, exe):
+            made.append(link)
+    except OSError:
+        _LOGGER.exception("The Start Menu shortcut was not made")
+    try:
+        link = app_shortcuts.desktop_link()
+        if not os.path.lexists(link) and _wants_desktop_shortcut():
+            if app_shortcuts.create(link, exe):
+                made.append(link)
+    except Exception:  # noqa: BLE001 - also a question that could not be shown
+        _LOGGER.exception("The desktop shortcut was not made")
+    return made
 
 
 def _copy_new_install(source: str, dest: str) -> None:
@@ -199,20 +221,13 @@ def _copy_new_install(source: str, dest: str) -> None:
                 pass
 
 
-def _discard_incomplete_install(dest: str, *, remove_startup_link: bool) -> None:
-    try:
-        os.remove(dest)
-    except OSError:
-        pass
-    if not remove_startup_link:
-        return
-    startup = _startup_dir()
-    if not startup:
-        return
-    try:
-        os.remove(os.path.join(startup, _startup_link_name()))
-    except OSError:
-        pass
+def _discard_incomplete_install(dest: str, shortcuts: list[str]) -> None:
+    """Remove only what this attempt made."""
+    for path in (dest, *shortcuts):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 def register_startup_after_enrollment() -> bool:
@@ -303,6 +318,10 @@ def prepare() -> bool:
 
     if _same_path(current, dest):
         seed_vocab()
+        try:
+            app_shortcuts.add_to_start_menu_once(dest)
+        except OSError:
+            _LOGGER.exception("The Start Menu shortcut was not made")  # the next start tries again
         return True
 
     if os.path.lexists(dest):
@@ -320,28 +339,20 @@ def prepare() -> bool:
 
     if not _startup_dir():
         raise OSError("Không tìm thấy thư mục APPDATA.")
-    shortcut_existed = _startup_link_exists()
-    if shortcut_existed:
-        _notify_existing_startup()
-        return False
-
     try:
         _copy_new_install(current, dest)
     except FileExistsError:
         _notify_existing_installation()
         return False
 
-    if _startup_link_exists():
-        _discard_incomplete_install(dest, remove_startup_link=False)
-        _notify_existing_startup()
-        return False
+    shortcuts = _add_shortcuts(dest)
 
-    # Nothing is written after this: the installed copy becomes the owner of the data.
+    # No data is written after this: the installed copy becomes the owner of the data.
     single_instance.release()
     try:
         subprocess.Popen([dest], cwd=os.path.dirname(dest), close_fds=True)
     except OSError as error:
-        _discard_incomplete_install(dest, remove_startup_link=False)
+        _discard_incomplete_install(dest, shortcuts)
         raise OSError(
             config.ui(
                 "Chưa cài xong vì ứng dụng không mở được.",
