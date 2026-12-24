@@ -293,6 +293,10 @@ class ScreenGuard:
         import emergency_credential
 
         requested = config.LOCK_SCREEN if enabled is None else bool(enabled)
+        # Read once: a session keeps the lock it started with.
+        self._turned_off = bool(requested) and not config.screen_lock_on()
+        if self._turned_off:
+            requested = False
         usable = False
         if requested:
             try:
@@ -353,10 +357,10 @@ class ScreenGuard:
         return False
 
     def allows_unlocked_leave(self) -> bool:
-        """Close without the lock gate when the credential is missing or was lost."""
+        """Close without the lock gate: lock turned off, or credential missing or lost."""
         if self.enabled:
             self.locks_the_user()
-        return bool(self._credential_blocked or self._credential_lost)
+        return bool(self._turned_off or self._credential_blocked or self._credential_lost)
 
     def disarm_lost_credential(self) -> None:
         """Drop enforcement so a lost credential cannot trap the session."""

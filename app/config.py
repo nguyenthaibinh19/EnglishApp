@@ -936,6 +936,23 @@ def set_activity_enabled(activity_id: str, enabled: bool) -> None:
         pass
 
 
+def screen_lock_choice() -> bool | None:
+    """The learner's choice for this PC, or None when nobody has chosen yet. Never synced."""
+    value = _read_settings().get("screen_lock")
+    return value if isinstance(value, bool) else None
+
+
+def screen_lock_on() -> bool:
+    """False only when the learner turned the lock off. Older versions always locked."""
+    return screen_lock_choice() is not False
+
+
+def set_screen_lock(enabled: bool) -> None:
+    with edit_settings() as payload:
+        payload["screen_lock"] = bool(enabled)
+        payload.pop("emergency_password", None)
+
+
 def set_study_codes(codes) -> list:
     """Ghi danh sách ngôn ngữ cần học. Luôn giữ ít nhất một ngôn ngữ."""
     return _change_study_codes(lambda current: codes)

@@ -1,7 +1,7 @@
 """langstudyguard — mỗi lần mở máy, học các ngôn ngữ đã chọn.
 
 Từ vựng luôn bắt buộc. Bài đọc và các phần sau này chỉ bắt khi người dùng tick.
-Xong hết các phần đang bật mới đóng được app.
+Khi đang khóa màn hình, xong hết các phần đang bật mới đóng được app.
 """
 
 if __name__ == "__main__":
@@ -491,15 +491,27 @@ class StudyMasterApp:
             "Support details",
         ).pack(side=tk.LEFT)
 
-        self.emergency_button = ui_foundation.ctk_danger_button(
-            shell,
-            "",
-            self.emergency_exit_all,
-            height=34,
-            font_size=12,
-        )
-        self.emergency_button.configure(bg_color=ui_foundation.COLOR_CARD)
-        self.emergency_button.place(relx=1.0, rely=1.0, x=-24, y=-15, anchor="se")
+        # Emergency exit belongs to the lock. Without it the learner simply leaves.
+        self.emergency_button = None
+        if self.guard.locks_the_user():
+            leave = self.emergency_button = speak(
+                ui_foundation.ctk_danger_button(
+                    shell, "", self.emergency_exit_all, height=34, font_size=12
+                ),
+                "Thoát khẩn cấp",
+                "Emergency exit",
+            )
+        else:
+            home = callable(self.on_finished)
+            leave = speak(
+                ui_foundation.ctk_secondary_button(
+                    shell, "", self._leave_unlocked, height=34, font_size=12
+                ),
+                "Về trang chính" if home else "Đóng",
+                "Back to home" if home else "Close",
+            )
+        leave.configure(bg_color=ui_foundation.COLOR_CARD)
+        leave.place(relx=1.0, rely=1.0, x=-24, y=-15, anchor="se")
         self._schedule_sync_refresh(1500)
 
     def _code_for_label(self, label: str):
@@ -906,7 +918,6 @@ class StudyMasterApp:
             self.early_button.pack_forget()
         self.native_caption.configure(text=config.ui("Tiếng của bạn", "Your language"))
         self.add_caption.configure(text=config.ui("Học thêm tiếng", "Add a language"))
-        self.emergency_button.configure(text=config.ui("Thoát khẩn cấp", "Emergency exit"))
 
         self.status_label.configure(
             text=config.ui(
@@ -2639,7 +2650,12 @@ _lock_after_setup = False
 def _lock_eligible(*, allow_lock: bool) -> bool:
     import emergency_credential
 
-    return allow_lock and config.LOCK_SCREEN and emergency_credential.lock_allowed()
+    return (
+        allow_lock
+        and config.LOCK_SCREEN
+        and config.screen_lock_on()
+        and emergency_credential.lock_allowed()
+    )
 
 
 def _lock_for_new_start(root: tk.Tk, *, allow_lock: bool) -> bool:
@@ -2712,11 +2728,11 @@ def _run_window(root: tk.Tk, *, guest_trial: bool, allow_lock: bool):
             root.destroy()
             return
 
-    # Emergency enrollment that enables ScreenGuard lock — never on RC/trial.
+    # Screen lock choice and the emergency code it needs — never on RC/trial.
     if config.is_frozen() and allow_lock:
         import emergency_enroll
 
-        emergency_enroll.offer(root)
+        emergency_enroll.offer_at_start(root)
 
     # Account learning sync worker (ADR-022). Guest trials never start it.
     if not guest_trial:

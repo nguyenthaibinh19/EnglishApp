@@ -259,7 +259,7 @@ staging/dev frozen → run in place; no production LOCALAPPDATA copy; no langstu
 
 - One running copy per data folder: `app/single_instance.py` holds a named Windows mutex and passes requests of later starts to the open window; `app/start_blocked_app.py` is the page for a start that cannot get the data. The installer releases ownership before it starts the installed copy, and the updater starts the new one after the old process has ended.
 - The production installed executable is `%LOCALAPPDATA%\langstudyguard\langstudyguard.exe`. Learner data is `%APPDATA%\langstudyguard`.
-- First install is the only path that creates the Startup shortcut. Registration refuses an existing `langstudyguard.lnk` and does not delete `Dutch Guard.lnk` or unrelated shortcuts.
+- The Startup shortcut is created once, after a new learner confirms an emergency code or chooses to study without the lock ([ADR-029](decisions/ADR-029-optional-screen-lock.md)). Its `--lock` locks only while `config.screen_lock_on()`. Registration refuses an existing `langstudyguard.lnk` and does not delete `Dutch Guard.lnk` or unrelated shortcuts.
 - A failed first install removes only the executable and link that the same attempt created.
 - Process spawn is not application initialization.
 - The updater can still replace the installed executable after the learner accepts an update inside the installed app. It does not recreate Startup. An external copy cannot use that path while an install exists.

@@ -162,6 +162,21 @@ class ListeningApp:
         except tk.TclError:
             pass
 
+    def _add_emergency_button(self, parent, *, height: int = 34, **pack):
+        """Emergency exit belongs to the screen lock. Without it the window just closes."""
+        if not self.guard.locks_the_user():
+            return
+        label = config.ui("Thoát khẩn cấp", "Emergency exit")
+        if self._use_ctk:
+            button = ui_foundation.ctk_danger_button(
+                parent, label, self._emergency_exit, height=height
+            )
+        else:
+            button = ttk.Button(
+                parent, text=label, style="Small.TButton", command=self._emergency_exit
+            )
+        button.pack(**pack)
+
     def _show_loading(self):
         self._clear_body()
         if self._use_ctk:
@@ -182,11 +197,7 @@ class ListeningApp:
             ).pack(anchor="w", pady=(0, 14))
             actions = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
             actions.pack(fill=tk.X)
-            ui_foundation.ctk_danger_button(
-                actions,
-                config.ui("Thoát khẩn cấp", "Emergency exit"),
-                self._emergency_exit,
-            ).pack(side=tk.RIGHT)
+            self._add_emergency_button(actions, side=tk.RIGHT)
             if callable(self.on_skip):
                 ui_foundation.ctk_quiet_button(
                     actions,
@@ -210,12 +221,7 @@ class ListeningApp:
                 style="Small.TButton",
                 command=self._skip,
             ).pack(anchor="e")
-        ttk.Button(
-            self.body,
-            text=config.ui("Thoát khẩn cấp", "Emergency exit"),
-            style="Small.TButton",
-            command=self._emergency_exit,
-        ).pack(anchor="e", pady=(8, 0))
+        self._add_emergency_button(self.body, anchor="e", pady=(8, 0))
 
     def _default_content_loader(self) -> ListeningItem:
         if self._content_loader is not None:
@@ -320,11 +326,7 @@ class ListeningApp:
             ).pack(anchor="w", pady=(0, 16))
             actions = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
             actions.pack(fill=tk.X)
-            ui_foundation.ctk_danger_button(
-                actions,
-                config.ui("Thoát khẩn cấp", "Emergency exit"),
-                self._emergency_exit,
-            ).pack(side=tk.RIGHT)
+            self._add_emergency_button(actions, side=tk.RIGHT)
             ui_foundation.ctk_primary_button(
                 actions,
                 config.ui("Tiếp tục", "Continue"),
@@ -345,12 +347,7 @@ class ListeningApp:
             style="Primary.TButton",
             command=self._resolve_unavailable,
         ).pack(anchor="e")
-        ttk.Button(
-            self.body,
-            text=config.ui("Thoát khẩn cấp", "Emergency exit"),
-            style="Small.TButton",
-            command=self._emergency_exit,
-        ).pack(anchor="e", pady=(8, 0))
+        self._add_emergency_button(self.body, anchor="e", pady=(8, 0))
 
     def _build_exercise(self):
         """Render the play/answer UI. Construction failures go to unavailable."""
@@ -500,12 +497,12 @@ class ListeningApp:
                     self._skip,
                     height=36,
                 ).pack(side=tk.RIGHT)
-            ui_foundation.ctk_danger_button(
+            self._add_emergency_button(
                 actions,
-                config.ui("Thoát khẩn cấp", "Emergency exit"),
-                self._emergency_exit,
                 height=36,
-            ).pack(side=tk.RIGHT, padx=(0, 8) if callable(self.on_skip) else (0, 0))
+                side=tk.RIGHT,
+                padx=(0, 8) if callable(self.on_skip) else (0, 0),
+            )
             self.window.bind("<Return>", lambda _e: self._check())
             return
 
@@ -599,12 +596,11 @@ class ListeningApp:
                 style="Small.TButton",
                 command=self._skip,
             ).pack(side=tk.RIGHT)
-        ttk.Button(
+        self._add_emergency_button(
             actions,
-            text=config.ui("Thoát khẩn cấp", "Emergency exit"),
-            style="Small.TButton",
-            command=self._emergency_exit,
-        ).pack(side=tk.RIGHT, padx=(0, 8) if callable(self.on_skip) else (0, 0))
+            side=tk.RIGHT,
+            padx=(0, 8) if callable(self.on_skip) else (0, 0),
+        )
 
         self.window.bind("<Return>", lambda _e: self._check())
 

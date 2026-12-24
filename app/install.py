@@ -4,7 +4,8 @@ Chạy từ source (`python main.py`) thì prepare() không làm gì.
 Bản đã cài mở bình thường và không tạo lại shortcut Startup.
 Một file .exe khác không được ghi đè bản đã cài, không mở bản đó
 và không tạo Startup. Shortcut Startup chỉ được tạo sau khi mã thoát
-khẩn cấp cục bộ đã được xác nhận, và không sửa shortcut đã có.
+khẩn cấp cục bộ đã được xác nhận hoặc người học chọn không khóa màn hình,
+và không sửa shortcut đã có.
 """
 
 import os
@@ -215,14 +216,16 @@ def _discard_incomplete_install(dest: str, *, remove_startup_link: bool) -> None
 
 
 def register_startup_after_enrollment() -> bool:
-    """Create a new Startup shortcut only after the emergency code is acknowledged.
+    """Create a new Startup shortcut only after the emergency code is acknowledged,
+    or after the learner chose to study without the screen lock.
 
-    An existing shortcut is left unchanged. Source runs, RC smoke, and
+    The shortcut always says ``--lock``. It locks only while the lock is on in Settings,
+    so changing that setting never touches the shortcut. An existing shortcut is left unchanged. Source runs, RC smoke, and
     non-production builds do not register one.
     """
     import emergency_credential
 
-    if not emergency_credential.lock_allowed():
+    if config.screen_lock_on() and not emergency_credential.lock_allowed():
         return False
     if not config.is_frozen() or is_release_candidate_smoke():
         return False
