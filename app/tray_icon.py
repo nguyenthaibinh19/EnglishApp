@@ -182,13 +182,6 @@ class TrayIcon:
     def _notify(self, action: int) -> bool:
         return bool(self._shell32.Shell_NotifyIconW(action, self._ctypes.byref(self._data)))
 
-    def say(self, title: str, text: str) -> None:
-        """One Windows notification from the icon."""
-        self._data.uFlags |= 0x10  # NIF_INFO
-        self._data.szInfoTitle, self._data.szInfo = title[:63], text[:255]
-        self._notify(1)  # NIM_MODIFY
-        self._data.uFlags &= ~0x10
-
     def take_foreground(self) -> None:
         """A menu closes on an outside click only if this program is in the foreground."""
         self._user32.SetForegroundWindow(self._window)

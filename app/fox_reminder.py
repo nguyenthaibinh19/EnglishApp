@@ -28,9 +28,11 @@ AWAY_SECONDS = 5 * 60
 
 @dataclass(frozen=True)
 class FoxSettings:
-    enabled: bool = True
+    enabled: bool = False  # only after the learner said yes
     minutes: int = MEDIUM
     resting: bool = False  # until midnight
+    unanswered: bool = False  # the learner has not said yes or no yet
+    readable: bool = True
 
 
 @dataclass(frozen=True)
@@ -55,17 +57,34 @@ def _table(settings: dict) -> dict:
 
 
 def read_settings(today: date | None = None) -> FoxSettings:
-    table = _table(config._read_settings())
+    """Anything unclear means that the fox stays away. Never writes."""
+    try:
+        document = config.settings_document()
+    except config.SettingsUnreadable:
+        return FoxSettings(readable=False)
+    table = _table(document)
     minutes = table.get("minutes")
     return FoxSettings(
-        enabled=table.get("enabled") is not False,
+        enabled=table.get("enabled") is True,
         minutes=minutes if minutes in (FEW, MEDIUM, MANY) else MEDIUM,
         resting=table.get("rest_day") == (today or date.today()).isoformat(),
+        # A damaged value or a lost file may have held a "no": do not ask again.
+        unanswered=isinstance(document.get(SETTINGS_KEY, {}), dict)
+        and "enabled" not in table
+        and not config.choices_were_lost(),
+    )
+
+
+def not_saved_text() -> str:
+    return config.ui(
+        "Chưa lưu được lựa chọn của bạn, nên chưa có gì thay đổi. Hãy thử lại sau.",
+        "Your choice could not be saved, so nothing has changed. Please try again later.",
     )
 
 
 def _change(**values) -> None:
-    with config.edit_settings() as payload:
+    """Raises OSError when nothing was saved. A damaged settings file is left as it is."""
+    with config.edit_readable_settings() as payload:
         payload[SETTINGS_KEY] = {**_table(payload), **values}
 
 
@@ -82,14 +101,6 @@ def set_minutes(minutes: int) -> None:
 
 def rest_today(today: date | None = None) -> None:
     _change(rest_day=(today or date.today()).isoformat())
-
-
-def first_time_hidden() -> bool:
-    """True once on this PC: closing the window no longer ends the app, so say so."""
-    if _table(config._read_settings()).get("told_hidden"):
-        return False
-    _change(told_hidden=True)
-    return True
 
 
 def delay_seconds(minutes: int, rng=random) -> float:

@@ -111,7 +111,10 @@ def test_answers_are_checked_like_the_quiz():
 
 
 def test_defaults_and_choices():
-    assert fox_reminder.read_settings() == fox_reminder.FoxSettings(True, 30, False)
+    # Owner decision 2026-12-24: off until the learner says yes, then every 30 minutes.
+    assert fox_reminder.read_settings() == fox_reminder.FoxSettings(False, 30, unanswered=True)
+    fox_reminder.set_enabled(True)
+    assert fox_reminder.read_settings() == fox_reminder.FoxSettings(True, 30)
     fox_reminder.set_minutes(fox_reminder.MANY)
     fox_reminder.set_enabled(False)
     assert fox_reminder.read_settings() == fox_reminder.FoxSettings(False, 15, False)
@@ -128,6 +131,7 @@ def test_rest_ends_at_midnight():
 def test_damaged_settings_fall_back():
     with config.edit_settings() as payload:
         payload[fox_reminder.SETTINGS_KEY] = {"enabled": "?", "minutes": "x", "rest_day": 3}
+    # An unclear answer is not a yes, and is not asked about again.
     assert fox_reminder.read_settings() == fox_reminder.FoxSettings()
 
 
@@ -219,10 +223,7 @@ def test_without_animations_it_stands_and_goes(root, monkeypatch):
 
 class _Icon:
     def __init__(self):
-        self.said, self.removed = [], False
-
-    def say(self, title, text):
-        self.said.append(title)
+        self.removed = False
 
     def remove(self):
         self.removed = True
@@ -256,6 +257,7 @@ def companion(root, icon, monkeypatch):
     monkeypatch.setattr(windows_desktop, "may_interrupt", lambda: True)
     monkeypatch.setattr(fox_companion.FoxCompanion, "_in_app", lambda self: False)
     root._free_home = _Home()
+    fox_reminder.set_enabled(True)
     fox_companion.start(root, root.destroy)
     return root._fox_companion
 
@@ -291,14 +293,12 @@ def test_it_leaves_when_a_full_screen_app_starts(companion, monkeypatch):
     assert companion._visit is None
 
 
-def test_closing_hides_the_window_and_opening_brings_it_back(companion, root, icon):
+def test_closing_hides_the_window_and_opening_brings_it_back(companion, root):
     dialog = tk.Toplevel(root)
     fox_companion.close_window(root)
     assert root.state() == "withdrawn" and not dialog.winfo_exists()
     fox_companion.show_hidden(root)
     assert root.state() == "normal" and root._free_home.refreshed == 1
-    fox_companion.close_window(root)
-    assert len(icon.said) == 1  # explained once, not at every close
 
 
 def test_closing_ends_the_app_when_the_fox_is_off(companion, root, icon):
@@ -312,6 +312,7 @@ def test_closing_ends_the_app_when_the_fox_is_off(companion, root, icon):
 
 def test_closing_ends_the_app_when_there_is_no_icon(root, monkeypatch):
     monkeypatch.setattr(tray_icon, "add", lambda *args: None)
+    fox_reminder.set_enabled(True)
     fox_companion.start(root, root.destroy)
     fox_companion.close_window(root)
     with pytest.raises(tk.TclError):

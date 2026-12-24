@@ -71,6 +71,14 @@ def _picture(master, width: int, height: int, scale: int, pixels, hubs=()) -> tk
     return small.zoom(scale, scale)
 
 
+def cycling_fox(master: tk.Misc, scale: int) -> tk.PhotoImage:
+    """The fox on its bicycle, for a page that introduces it."""
+    top = _GROUND - 10
+    pixels = [(x, y - top, w, h, color) for x, y, w, h, color in _fox_pixels(0, 0, False)]
+    hubs = [(2 + o, _GROUND + 6 - top) for o in (0, 15)]
+    return _picture(master, FOX_WIDTH, FOX_HEIGHT - top, scale, pixels, hubs)
+
+
 class FoxVisit:
     """One visit, from riding in to riding out. ``on_done`` is called once at the end.
 

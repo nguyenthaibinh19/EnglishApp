@@ -2354,14 +2354,15 @@ class StudyMasterApp:
 
     def _leave_root(self):
         """The study is done. The app ends, or waits behind Home for the fox."""
-        if not fox_companion.stays_after_close(self.root):
+        if not fox_companion.needs_home_after_study(self.root):
             self._destroy_root()
             return
         from home_app import FreeHome
 
         self.root.withdraw()
         FreeHome(self.root)
-        fox_companion.close_window(self.root)
+        if not fox_companion.ask_after_study(self.root):
+            fox_companion.close_window(self.root)
 
     def _destroy_root(self):
         try:

@@ -1,5 +1,7 @@
 """Keeps the fox and its notification icon going, also after the window is closed.
 
+Nothing here runs before the learner has said yes: no visit, no icon, no hidden window.
+
 While the fox is on, closing the last page hides the window instead of ending the app.
 The icon is then the way back and the way out, so without an icon the app never hides.
 Callers use the functions at the end; they also work when no fox was started.
@@ -9,9 +11,11 @@ from __future__ import annotations
 
 import logging
 import tkinter as tk
+from tkinter import messagebox
 
 import brand
 import config
+import fox_question
 import fox_reminder
 import fox_window
 import tray_icon
@@ -20,6 +24,8 @@ import windows_desktop
 _LOGGER = logging.getLogger(__name__)
 
 WATCH_MS = 1000
+QUESTION_MS = 600  # after Home is on the screen
+RETRY_MS = 60 * 1000  # settings that cannot be read now may be readable later
 
 
 class FoxCompanion:
@@ -32,15 +38,55 @@ class FoxCompanion:
         self._bag_epoch = None
         self._timer = self._watch_job = None
         self._icon = None
+        self._question = self._question_job = None
+        self._asked = False
         root.bind("<Destroy>", self._on_destroy, add="+")
         self.apply_settings()
+        if self._on_home():
+            self._question_job = root.after(QUESTION_MS, self._ask_on_home)
+
+    # ---------- may the fox come at all? ----------
+
+    def _ask_on_home(self) -> None:
+        self._question_job = None
+        if self._on_home() and self.question_open():
+            self.ask()
+
+    def question_open(self) -> bool:
+        """Not answered yet, and not asked since this start."""
+        return not self._asked and fox_reminder.read_settings().unanswered
+
+    def ask(self) -> None:
+        self._asked = True
+        self._question = dialog = fox_question.show(self._root)
+
+        def closed(event):
+            if event.widget is dialog:
+                self._question = None
+                # Not now: the whole app may be closing.
+                self._question_job = self._root.after_idle(self._question_closed)
+
+        dialog.bind("<Destroy>", closed, add="+")
+
+    def _question_closed(self) -> None:
+        self._question_job = None
+        self.apply_settings()
+        if self._root.state() == "withdrawn":
+            close_window(self._root)  # asked after a locked session, with Home hidden
 
     # ---------- when the fox comes ----------
 
     def apply_settings(self) -> None:
         """Follow the choices in Settings. The next visit is planned again."""
         self._cancel("_timer")
-        if fox_reminder.read_settings().enabled:
+        settings = fox_reminder.read_settings()
+        if not settings.readable:
+            self._send_away()
+            self._timer = self._root.after(RETRY_MS, self.apply_settings)
+            return
+        if self._question is not None and not settings.unanswered:
+            self._question.destroy()  # answered in Settings
+        if settings.enabled:
             if self._icon is None:
                 self._icon = tray_icon.add(self._root, brand.NAME, self.show_window, self.open_menu)
             self._plan()
@@ -58,7 +104,7 @@ class FoxCompanion:
     def _due(self) -> None:
         self._timer = None
         # A visit that does not fit is dropped, not saved up for later.
-        self._plan()
+        self.apply_settings()
         if (
             not fox_reminder.read_settings().resting
             and not self._in_app()
@@ -91,6 +137,8 @@ class FoxCompanion:
             if self._visit.phase == "done":  # the session ended while it was drawn
                 self._visit_done()
                 return False
+        except config.SettingsUnreadable:
+            return False
         except Exception:  # noqa: BLE001 - a reminder must not disturb the app
             _LOGGER.exception("The fox could not come")
             self._send_away()
@@ -100,11 +148,19 @@ class FoxCompanion:
 
     @staticmethod
     def _current_source() -> tuple[int, str]:
+        """Raises when it cannot be read: then nobody knows whose words these would be."""
+        config.settings_document()
         # The epoch also changes when the same account signs in again.
         return config.account_auth_epoch(), config.active_code()
 
     def drop_stale_visit(self) -> None:
-        if self._visit is not None and self._current_source() != self._source:
+        if self._visit is None:
+            return
+        try:
+            same = self._current_source() == self._source
+        except config.SettingsUnreadable:
+            same = False
+        if not same:
             self._send_away()
 
     def account_changed(self) -> None:
@@ -115,7 +171,11 @@ class FoxCompanion:
             self._plan()
 
     def _may_come(self) -> bool:
-        return self._on_home() and windows_desktop.may_interrupt()
+        return (
+            fox_reminder.read_settings().enabled
+            and self._on_home()
+            and windows_desktop.may_interrupt()
+        )
 
     def _on_home(self) -> bool:
         """False on a study page, locked or not, and during setup."""
@@ -175,12 +235,15 @@ class FoxCompanion:
             menu.grab_release()
 
     def _rest(self, resting: bool) -> None:
-        if resting:
-            fox_reminder.rest_today()
-            if self._visit is not None:
-                self._visit.leave()
-        else:
-            fox_reminder.set_enabled(True)
+        if resting and self._visit is not None:
+            self._visit.leave()
+        try:
+            if resting:
+                fox_reminder.rest_today()
+            else:
+                fox_reminder.set_enabled(True)
+        except OSError:
+            messagebox.showerror(brand.NAME, fox_reminder.not_saved_text())
 
     def _quit(self) -> None:
         if not self._locked():
@@ -194,27 +257,13 @@ class FoxCompanion:
     # ---------- the window ----------
 
     def can_hide(self) -> bool:
-        return self._icon is not None
+        return self._icon is not None and fox_reminder.read_settings().enabled
 
     def hide_window(self) -> None:
         for child in self._root.winfo_children():
             if isinstance(child, tk.Toplevel) and child.winfo_exists():
                 child.destroy()
         self._root.withdraw()
-        self._explain_once()
-
-    def _explain_once(self) -> None:
-        if not fox_reminder.first_time_hidden():
-            return
-        self._icon.say(
-            config.ui("Cáo vẫn ở đây", "The fox is still here"),
-            config.ui(
-                "Thỉnh thoảng cáo sẽ mang từ ra cho bạn. Muốn tắt hẳn, bấm chuột phải vào "
-                "biểu tượng cáo ở góc màn hình.",
-                "Now and then the fox brings you a word. To quit, right-click the fox icon "
-                "in the corner of the screen.",
-            ),
-        )
 
     def show_window(self) -> None:
         if self._locked():
@@ -242,6 +291,7 @@ class FoxCompanion:
         if event.widget is self._root:
             self._cancel("_timer")
             self._cancel("_watch_job")
+            self._cancel("_question_job")
 
 
 def start(root: tk.Tk, quit_app) -> None:
@@ -275,15 +325,29 @@ def drop_stale_visit(root: tk.Misc) -> None:
         companion.drop_stale_visit()
 
 
-def stays_after_close(root: tk.Misc) -> bool:
+def needs_home_after_study(root: tk.Misc) -> bool:
+    """A locked session is over: stay for the fox, or to ask about it?"""
     companion = _of(root)
-    return companion is not None and companion.can_hide()
+    return companion is not None and (companion.can_hide() or companion.question_open())
+
+
+def ask_after_study(root: tk.Misc) -> bool:
+    """A locked session never shows the question, so it comes when the screen is free.
+
+    True when it is open now. Home must be hidden; the answer decides what happens next.
+    """
+    companion = _of(root)
+    if companion is None or not companion.question_open():
+        return False
+    companion.ask()
+    return True
 
 
 def close_window(root: tk.Misc) -> None:
     """The learner closed Home: hide it when the fox stays, otherwise end the app."""
-    if stays_after_close(root):
-        _of(root).hide_window()
+    companion = _of(root)
+    if companion is not None and companion.can_hide():
+        companion.hide_window()
     else:
         root.destroy()
 

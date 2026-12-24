@@ -13,6 +13,7 @@ import pytest
 import config
 import dictionary
 import fox_companion
+import fox_reminder
 import home_app
 import study_data
 import tray_icon
@@ -55,6 +56,7 @@ def root(tmp_path, monkeypatch):
         window = tk.Tk()
     except tk.TclError:
         pytest.skip("no display")
+    fox_reminder.set_enabled(True)
     home_app.FreeHome(window)
     fox_companion.start(window, window.destroy)
     yield window

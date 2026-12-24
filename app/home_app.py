@@ -971,13 +971,25 @@ class FreeHome:
             value=next(name for name, value in rhythms.items() if value == fox_now.minutes)
         )
 
-        def on_fox_toggle():
-            fox_reminder.set_enabled(bool(fox_var.get()))
+        def change_fox(change, value):
+            """Save, then show what is really in force, also when saving failed."""
+            try:
+                change(value)
+                fox_problem.configure(text="")
+                fox_problem.pack_forget()
+            except OSError:
+                fox_problem.configure(text=fox_reminder.not_saved_text())
+                fox_problem.pack(anchor="w", pady=(8, 0))
+            now = fox_reminder.read_settings()
+            fox_var.set(now.enabled)
+            rhythm_var.set(next(name for name, value in rhythms.items() if value == now.minutes))
             fox_companion.settings_changed(self.root)
 
+        def on_fox_toggle():
+            change_fox(fox_reminder.set_enabled, bool(fox_var.get()))
+
         def on_rhythm_change(name=None):
-            fox_reminder.set_minutes(rhythms[name or rhythm_var.get()])
-            fox_companion.settings_changed(self.root)
+            change_fox(fox_reminder.set_minutes, rhythms[name or rhythm_var.get()])
 
         ui_foundation.ctk_checkbox(
             fox,
@@ -1005,6 +1017,9 @@ class FreeHome:
             command=on_rhythm_change,
             width=260,
         ).pack(anchor="w")
+        fox_problem = ui_foundation.ctk_label(
+            fox, "", size=12, color=ui_foundation.COLOR_ERROR_TEXT, wraplength=420
+        )
 
         # --- Screen lock (visually separate) ---
         lock = section(config.ui("Khóa màn hình khi học", "Screen lock while studying"))
