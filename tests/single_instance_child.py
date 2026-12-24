@@ -183,6 +183,11 @@ def created(self, *args, **kwargs):
     self.after(100, tick)
 
 
+if "LG_TEST_SESSION" in os.environ:  # as if started in another Windows session
+    sys.path.insert(0, os.path.join(repository, "app"))
+    import single_instance
+
+    single_instance.WindowsSystem.session = lambda _self: int(os.environ["LG_TEST_SESSION"])
 tk.Tk.__init__ = created
 sys.argv = [os.path.join(repository, "main.py"), *arguments]
 runpy.run_path(sys.argv[0], run_name="__main__")

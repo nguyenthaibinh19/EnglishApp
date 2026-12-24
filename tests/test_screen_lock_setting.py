@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import dataclasses
 import tkinter as tk
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from customtkinter import CTkButton, CTkCheckBox
+from customtkinter import CTkButton, CTkCheckBox, CTkLabel
 
 import config
 import dictionary
@@ -19,8 +20,10 @@ import language_setup
 import listening_app
 import main
 import reading_app
+import single_instance
 import start_blocked_app
 import ui_common
+from test_single_instance import Windows, running_app
 
 PASSAGE = {
     "title": "De fiets",
@@ -138,10 +141,131 @@ def test_blocked_start_does_not_cover_the_screen(root, monkeypatch):
         start_blocked_app, "resolve", lambda _instance, lock: asked.append(lock) or False
     )
     monkeypatch.setattr("sys.argv", ["x", "--lock"])
-    main._resolve_blocked_start(object())
+    silent = SimpleNamespace(problem=single_instance.SILENT)
+    main._resolve_blocked_start(silent)
     config.set_screen_lock(False)
-    main._resolve_blocked_start(object())
+    main._resolve_blocked_start(silent)
     assert asked == [True, False]
+
+
+@pytest.mark.parametrize("on, asked", [(True, [single_instance.CLOSE]), (False, []), (None, [])])
+def test_only_a_locking_start_closes_the_app_in_another_windows_session(
+    root, monkeypatch, on, asked
+):
+    """The Startup shortcut always says --lock (F2). None: the settings are damaged."""
+    if on is None:
+        damage(b"{")
+    else:
+        config.set_screen_lock(on)
+    before = settings_path().read_bytes()
+    monkeypatch.setattr(single_instance, "ANSWER_SECONDS", 0.5)
+    monkeypatch.setattr("sys.argv", ["x", "--lock"])
+    monkeypatch.setattr(start_blocked_app, "resolve", lambda _instance, lock: False)
+    windows = Windows()
+    app = running_app(windows, session=1, answers=False)
+    start = single_instance.Instance(windows.process(session=2), "app")
+    assert start.claim(["x", "--lock"]) and app.asked == []
+    assert main._resolve_blocked_start(start) is bool(on)
+    assert app.asked == asked and start.owner is bool(on)
+    assert settings_path().read_bytes() == before
+    app.stop.set()
+
+
+# --- Settings that cannot be read (F1) ------------------------------------------------
+
+
+def settings_path():
+    return Path(config._settings_path())
+
+
+def damage(content):
+    settings_path().write_bytes(content)
+
+
+def deny(monkeypatch):
+    """Windows refuses the file for a while. Returns a function that ends it."""
+    real = open
+    state = SimpleNamespace(denied=True)
+
+    def guarded(path, *args, **kwargs):
+        if state.denied and str(path) == str(settings_path()):
+            raise PermissionError(13, "denied")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", guarded)
+    return lambda: setattr(state, "denied", False)
+
+
+DAMAGED = [b"", b"{", b"[]", b"\xff\xfe", b'{"screen_lock": fal']
+
+
+@pytest.mark.parametrize("content", DAMAGED)
+def test_damaged_settings_never_lock_and_are_not_replaced(root, content):
+    damage(content)
+    assert not config.screen_lock_on() and not config.screen_lock_declined()
+    assert not emergency_credential.screen_lock_enabled(["x", "--lock"])
+    assert not main._lock_eligible(allow_lock=True)
+    for choice in (True, False):
+        with pytest.raises(config.SettingsUnreadable):
+            config.set_screen_lock(choice)
+    assert settings_path().read_bytes() == content
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, "false", "true", [], {}])
+def test_invalid_choice_never_locks_but_can_be_made_again(root, value):
+    with config.edit_settings() as payload:
+        payload["screen_lock"] = value
+    assert not config.screen_lock_on() and not config.screen_lock_declined()
+    config.set_screen_lock(True)
+    assert config.screen_lock_on() and config.study_codes() == ["nl"]
+
+
+def test_settings_of_an_older_version_keep_the_lock(root):
+    assert "screen_lock" not in config.settings_document()
+    assert emergency_credential.screen_lock_enabled(["x", "--lock"])
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_denied_file_does_not_lock_and_recovers(root, monkeypatch, on):
+    config.set_screen_lock(on)
+    before = settings_path().read_bytes()
+    allow = deny(monkeypatch)
+    assert not config.screen_lock_on()
+    guard = ui_common.ScreenGuard(root)
+    assert not guard.locks_the_user() and guard.allows_unlocked_leave()
+    with pytest.raises(OSError):
+        config.set_screen_lock(True)
+    allow()
+    assert settings_path().read_bytes() == before
+    assert config.screen_lock_on() is on
+
+
+def test_another_setting_saved_over_a_damaged_file_does_not_bring_the_lock_back(root):
+    """Language setup rewrites a damaged file, which then looks like an older version's."""
+    config.set_screen_lock(False)
+    damage(b"{")
+    config.save_language_choices("en", ["nl"])
+    assert config.language_setup_done() and not config.screen_lock_on()
+    config.set_language("nl")  # later changes do not bring it back either
+    assert not config.screen_lock_on()
+    config.set_screen_lock(True)
+    assert config.screen_lock_on()
+
+
+def test_locked_session_stays_locked_when_the_settings_break(root, monkeypatch):
+    main.StudyMasterApp(root)
+    deny(monkeypatch)
+    page = tk.Toplevel(root)
+    assert ui_common.ScreenGuard(page, enabled=True).locks_the_user()
+    assert root._screen_guard.locks_the_user()
+
+
+def test_unlocked_session_stays_unlocked_when_the_settings_recover(root, monkeypatch):
+    allow = deny(monkeypatch)
+    main.StudyMasterApp(root, on_finished=lambda: None)
+    allow()
+    assert config.screen_lock_on()
+    assert not ui_common.ScreenGuard(tk.Toplevel(root), enabled=True).locks_the_user()
 
 
 # --- Studying without the lock ----------------------------------------------------------
@@ -345,3 +469,72 @@ def test_settings_turn_the_lock_off_and_on(root, code, monkeypatch):
     box.toggle()
     assert box.get() and config.screen_lock_choice() is True
     assert code_button.master.winfo_manager()
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_settings_say_when_the_change_was_not_saved(root, monkeypatch, on):
+    config.set_screen_lock(on)
+    home = home_app.FreeHome(root)
+    home._open_settings()
+    box = with_text(home._settings_dialog, "Turn on the screen lock")[0]
+    errors = []
+    monkeypatch.setattr(
+        emergency_enroll.messagebox, "showerror", lambda _title, text, **_: errors.append(text)
+    )
+
+    def fail(_payload):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(config, "_write_settings", fail)
+    box.toggle()
+    assert len(errors) == 1 and box.get() is on
+    assert config.screen_lock_choice() is on
+
+
+def test_settings_page_says_that_the_choice_cannot_be_read(root):
+    damage(b"{")
+    home = home_app.FreeHome(root)
+    home._open_settings()
+    # A damaged file has no language either, so the page is in Vietnamese.
+    assert not with_text(home._settings_dialog, "Bật khóa màn hình")[0].get()
+    texts = [w.cget("text") for w in widgets(home._settings_dialog) if isinstance(w, CTkLabel)]
+    assert any("chưa đọc được lựa chọn" in text for text in texts)
+
+
+def test_start_asks_nothing_while_the_settings_cannot_be_read(root, code, monkeypatch):
+    code.status = "missing"
+    damage(b"{")
+    calls = answer(monkeypatch, "off")
+    emergency_enroll.offer_at_start(root)
+    assert counts(calls) == (0, 0, 0) and settings_path().read_bytes() == b"{"
+
+
+@pytest.mark.parametrize("value", ["on", "off"])
+def test_start_asks_again_after_the_choice_was_lost(root, monkeypatch, value):
+    damage(b"{")
+    config.save_language_choices("en", ["nl"])
+    calls = answer(monkeypatch, value)
+    emergency_enroll.offer_at_start(root)
+    assert calls.questions == 1
+    assert config.screen_lock_choice() is (value == "on")
+
+
+def test_choice_that_was_not_saved_creates_no_shortcut(root, code, monkeypatch):
+    code.status = "missing"
+    calls = answer(monkeypatch, "off")
+    errors = []
+    monkeypatch.setattr(emergency_enroll, "show_not_saved", errors.append)
+
+    def fail(_enabled):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(config, "set_screen_lock", fail)
+    emergency_enroll.offer_at_start(root)
+    assert errors == [root] and calls.startup == 0
+
+
+def test_damaged_settings_create_no_startup_shortcut(root, code, monkeypatch):
+    code.status = "missing"
+    damage(b"{")
+    monkeypatch.setattr(install, "register_startup", pytest.fail)
+    assert install.register_startup_after_enrollment() is False

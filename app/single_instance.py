@@ -9,6 +9,7 @@ The owner holds a named Windows mutex. Windows frees it when the process ends, a
 a crash, so nothing stays behind. The name comes from the resolved data folder: production,
 staging and RC builds do not block each other, and two paths to one folder do. A later start
 asks the owner through named events to come forward, to lock its page, or to close.
+Closing is asked later, by ``main()``, and only when the screen lock is on.
 
 A request and its answer belong to one start. Three more mutexes see to that:
 
@@ -221,17 +222,28 @@ class Instance:
                 return True
             self.request = LOCK if "--lock" in argv else SHOW
             if not self._owner_in_this_session():
-                if self.owner:
-                    return True
-                if self.request == SHOW:
+                if not self.owner:
                     self.problem = OTHER_SESSION
-                    return True
-                self.request = CLOSE  # its window cannot lock this session
+                return True
             self._system.let_others_take_the_foreground()
             return self.wait_for_answer(ANSWER_SECONDS)
         except AccessDenied:
             self.problem = DENIED
             return True
+
+    def ask_to_close(self) -> None:
+        """Take the data over from another Windows session: its window cannot lock this one.
+
+        Only for a start that really locks. ``claim`` cannot know that, because the setting
+        may be read only after the checks in ``main()``. Afterwards this process is the
+        owner, or ``problem`` says why not.
+        """
+        self.request = CLOSE
+        try:
+            self._system.let_others_take_the_foreground()
+            self.wait_for_answer(ANSWER_SECONDS)
+        except AccessDenied:
+            self.problem = DENIED
 
     def wait_for_answer(self, seconds: float) -> bool:
         """Send the request, once, and wait. False: the owner did it, so this process ends.

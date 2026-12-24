@@ -293,8 +293,14 @@ class ScreenGuard:
         import emergency_credential
 
         requested = config.LOCK_SCREEN if enabled is None else bool(enabled)
-        # Read once: a session keeps the lock it started with.
-        self._turned_off = bool(requested) and not config.screen_lock_on()
+        # Read once: a session keeps the lock it started with, also on the pages it opens.
+        session = getattr(getattr(window, "master", None), "_screen_guard", None)
+        if not requested:
+            self._turned_off = False
+        elif isinstance(session, ScreenGuard):
+            self._turned_off = session._turned_off
+        else:
+            self._turned_off = not config.screen_lock_on()
         if self._turned_off:
             requested = False
         usable = False
