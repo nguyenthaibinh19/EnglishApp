@@ -89,6 +89,15 @@ def _offer_copy() -> bool:
         "Cancel: close the app and ask next time.\n\n"
         "Your sign-in, emergency code and screen lock choices are not copied."
     )
+    if history_sent and set(study_files(source, True)) != set(study_files(source, False)):
+        vi += (
+            "\n\nLịch sử các câu đã trả lời ở lại bản cũ, vì có thể tài khoản đã có. "
+            "Câu nào chưa gửi lên tài khoản cũng ở lại đó."
+        )
+        en += (
+            "\n\nYour answer history stays in the old app, because your account may already "
+            "have it. Answers that were never sent to your account stay there too."
+        )
     if unsent:
         vi += (
             "\n\nBản cũ có thể còn thay đổi chưa gửi lên tài khoản. "
