@@ -72,12 +72,26 @@ def _picture(master, width: int, height: int, scale: int, pixels, hubs=()) -> tk
 
 
 class FoxVisit:
-    """One visit, from riding in to riding out. ``on_done`` is called once at the end."""
+    """One visit, from riding in to riding out. ``on_done`` is called once at the end.
 
-    def __init__(self, root: tk.Misc, visit: Visit, *, on_done, on_menu, clock=time.monotonic):
+    ``still_valid`` is asked before every picture and before an answer is shown. False
+    means that the word belongs to a session that has ended: the visit closes at once.
+    """
+
+    def __init__(
+        self,
+        root: tk.Misc,
+        visit: Visit,
+        *,
+        on_done,
+        on_menu,
+        still_valid=lambda: True,
+        clock=time.monotonic,
+    ):
         self.visit = visit
         self._on_done = on_done
         self._on_menu = on_menu
+        self._still_valid = still_valid
         self._clock = clock
         self._moving = street_scene.motion_allowed()
         self._job = None
@@ -314,7 +328,9 @@ class FoxVisit:
         self._stopped_at = self._clock()
 
     def _submit(self, _event=None) -> str:
-        if self.phase in ("in", "stop") and self._entry is not None:
+        if not self._still_valid():
+            self.close()
+        elif self.phase in ("in", "stop") and self._entry is not None:
             answer = "" if self._hint else self._entry.get().strip()
             if answer:
                 self._show_result(self.visit.accepts(answer))
@@ -383,6 +399,9 @@ class FoxVisit:
         return self._entry is not None and self._entry.focus_displayof() is self._entry
 
     def _tick(self) -> None:
+        if not self._still_valid():
+            self.close()
+            return
         now = self._clock()
         passed, self._last = min(now - self._last, 0.1), now
         if self.phase in ("in", "out"):

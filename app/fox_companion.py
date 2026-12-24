@@ -28,6 +28,8 @@ class FoxCompanion:
         self._quit_app = quit_app
         self._bag = fox_reminder.Bag()
         self._visit = None
+        self._source = None  # the account session and language of the visit
+        self._bag_epoch = None
         self._timer = self._watch_job = None
         self._icon = None
         root.bind("<Destroy>", self._on_destroy, add="+")
@@ -71,19 +73,46 @@ class FoxCompanion:
         try:
             from study_data import open_study_data
 
-            code = config.active_code()
+            source = epoch, code = self._current_source()
+            if epoch != self._bag_epoch:
+                self._bag, self._bag_epoch = fox_reminder.Bag(), epoch
             visit = self._bag.draw(open_study_data(code).vocab.all(), code, ask=ask)
-            if visit is None:
+            # A worker may have ended the session while the words were read.
+            if visit is None or self._current_source() != source:
                 return False
+            self._source = source
             self._visit = fox_window.FoxVisit(
-                self._root, visit, on_done=self._visit_done, on_menu=self.open_menu
+                self._root,
+                visit,
+                on_done=self._visit_done,
+                on_menu=self.open_menu,
+                still_valid=lambda: config.account_auth_epoch() == epoch,
             )
+            if self._visit.phase == "done":  # the session ended while it was drawn
+                self._visit_done()
+                return False
         except Exception:  # noqa: BLE001 - a reminder must not disturb the app
             _LOGGER.exception("The fox could not come")
             self._send_away()
             return False
         self._watch_job = self._root.after(WATCH_MS, self._watch)
         return True
+
+    @staticmethod
+    def _current_source() -> tuple[int, str]:
+        # The epoch also changes when the same account signs in again.
+        return config.account_auth_epoch(), config.active_code()
+
+    def drop_stale_visit(self) -> None:
+        if self._visit is not None and self._current_source() != self._source:
+            self._send_away()
+
+    def account_changed(self) -> None:
+        """Nothing of the previous account stays: no visit, no memory, no pending timer."""
+        self._send_away()
+        self._bag, self._bag_epoch = fox_reminder.Bag(), None
+        if self._timer is not None:
+            self._plan()
 
     def _may_come(self) -> bool:
         return self._on_home() and windows_desktop.may_interrupt()
@@ -97,6 +126,7 @@ class FoxCompanion:
 
     def _watch(self) -> None:
         self._watch_job = None
+        self.drop_stale_visit()
         if self._visit is None:
             return
         if self._may_come():
@@ -105,7 +135,7 @@ class FoxCompanion:
             self._send_away()
 
     def _visit_done(self) -> None:
-        self._visit = None
+        self._visit = self._source = None
         self._cancel("_watch_job")
 
     def _send_away(self) -> None:
@@ -230,6 +260,19 @@ def settings_changed(root: tk.Misc) -> None:
     companion = _of(root)
     if companion is not None:
         companion.apply_settings()
+
+
+def account_changed(root: tk.Misc) -> None:
+    companion = _of(root)
+    if companion is not None:
+        companion.account_changed()
+
+
+def drop_stale_visit(root: tk.Misc) -> None:
+    """Call when the study language may have changed."""
+    companion = _of(root)
+    if companion is not None:
+        companion.drop_stale_visit()
 
 
 def stays_after_close(root: tk.Misc) -> bool:

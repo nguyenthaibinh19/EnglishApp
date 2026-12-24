@@ -371,6 +371,7 @@ class FreeHome:
     def _refresh_plan(self):
         if not self._owned_callbacks:
             return
+        fox_companion.drop_stale_visit(self.root)  # the study language may be another one
         label = getattr(self, "greeting_label", None)
         try:
             if label is None or not label.winfo_exists():
@@ -656,6 +657,7 @@ class FreeHome:
 
     def _on_account_session_changed(self):
         """Rebind dashboard after login/logout/switch — no Guest auto-import."""
+        fox_companion.account_changed(self.root)
         self._close_account_bound_windows()
         self.refresh()
         try:

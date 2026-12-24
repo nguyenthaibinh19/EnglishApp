@@ -8,6 +8,7 @@ Status: **Proposed.** The Owner asked for it on 2026-12-24, saw a preview, and a
 - It is not study. It writes no attempt, progress, review date or outbox event. Every word of the active language that has a meaning has the same chance, except the last five shown.
 - It never takes the keyboard. Only a click in the answer box does, and the keyboard then goes back to the window the learner came from.
 - It stays away in a full-screen app, during study (locked or not), while a window of this app has the keyboard, after 5 minutes without input, and for the rest of a day the learner gives it off. A visit that does not fit is dropped, not saved up.
+- A visit belongs to the account session and language it was drawn from. Login, logout, a switch or an expired session closes it at once, without showing the answer, and clears the memory of recent words. A language change closes it too.
 - Settings: on or off, and about every 60, 30 or 15 minutes. On and 30 by default. `fox_reminder` in `settings.json` belongs to this PC and is never synced.
 - **While the fox is on, closing Home hides the window and the app keeps running** behind an icon in the notification area. The icon opens the app, calls the fox, gives it the day off, or quits. With the fox off, or when Windows refuses the icon, closing ends the app as before.
 - A finished locked session also ends hidden behind Home. Emergency exit, the updater and a later start that needs the data still end the process; never route them through `fox_companion.close_window`.
