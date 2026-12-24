@@ -192,6 +192,10 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
+- path: decisions/ADR-030-fox-reminder.md
+  tier: WARM
+  status: ACTIVE
+  strategy: maintained_reference
 - path: plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md
   tier: WARM
   status: ACTIVE

@@ -20,4 +20,4 @@ Status: **Accepted at the design level** (Tech Lead, 2026-12-24, review of PR #6
 - v1.7.0 and earlier ignore the key, so a rollback locks again if a code exists.
 - Without the lock, Sentence Practice is available, as in every unlocked session.
 - A learner with the lock on is not locked at a start where the settings cannot be read.
-- Closing the window ends the app. There is no background process.
+- Closing the window ends the app, unless the fox reminder is on ([ADR-030](ADR-030-fox-reminder.md)).

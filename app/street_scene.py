@@ -544,25 +544,36 @@ class Street:
         self._rect(x - 1, y + 6, 11, 1, self.light["glint"], 0)
 
     def _bike(self, x: float, spinning: bool = False) -> None:
-        r, y = self._rect, self.ground - 13
-        dx, dy = ((1, 0), (1, 1), (0, 1), (-1, 1))[self.t % 4 if spinning else 0]
-        for o in (0, 15):
-            for a, b in WHEEL_RING:
-                r(x + o + a, y + 6 + b, 1, 1, INK, 0)
-            r(x + o + 3, y + 9, 1, 1, LAMP, 0)
-            for q in (-2, -1, 1, 2):
-                r(x + o + 3 + dx * q, y + 9 + dy * q, 1, 1, SPOKE, 0)
-        for i in range(6):
-            r(x + 3 + i * 0.5, y + 9 - i, 1, 1, FUR, 0.5)
-            r(x + 6 + i * 0.5, y + 4 + i, 2, 1, FUR, 0.5)
-            r(x + 9 + i * 1.2, y + 9 - i, 2, 1, FUR, 0.5)
-        r(x + 6, y + 4, 11, 1, FUR, 0.5)
-        r(x + 3, y + 9, 6, 1, FUR, 0.5)
-        r(x + 16, y + 1, 1, 4, FUR, 0.5)
-        r(x + 17, y + 5, 1, 4, FUR, 0.5)
-        r(x + 14, y + 1, 4, 1, INK, 0)
-        r(x + 4, y + 2, 5, 1, INK, 0)
-        r(x + 6, y + 3, 1, 1, INK, 0)
+        for a, b, w, h, color, light in bike_parts(self.t if spinning else 0):
+            self._rect(x + a, self.ground - 13 + b, w, h, color, light)
+
+
+def wheel_parts(turn: int):
+    """One bicycle wheel, 7 by 7: (x, y, width, height, color)."""
+    dx, dy = ((1, 0), (1, 1), (0, 1), (-1, 1))[turn % 4]
+    for a, b in WHEEL_RING:
+        yield a, b, 1, 1, INK
+    yield 3, 3, 1, 1, LAMP
+    for q in (-2, -1, 1, 2):
+        yield 3 + dx * q, 3 + dy * q, 1, 1, SPOKE
+
+
+def bike_parts(turn: int):
+    """The fox's bicycle, 22 by 13: (x, y, width, height, color, how much daylight)."""
+    for o in (0, 15):
+        for a, b, w, h, color in wheel_parts(turn):
+            yield o + a, 6 + b, w, h, color, 0
+    for i in range(6):
+        yield 3 + i * 0.5, 9 - i, 1, 1, FUR, 0.5
+        yield 6 + i * 0.5, 4 + i, 2, 1, FUR, 0.5
+        yield 9 + i * 1.2, 9 - i, 2, 1, FUR, 0.5
+    yield 6, 4, 11, 1, FUR, 0.5
+    yield 3, 9, 6, 1, FUR, 0.5
+    yield 16, 1, 1, 4, FUR, 0.5
+    yield 17, 5, 1, 4, FUR, 0.5
+    yield 14, 1, 4, 1, INK, 0
+    yield 4, 2, 5, 1, INK, 0
+    yield 6, 3, 1, 1, INK, 0
 
 
 def motion_allowed() -> bool:
