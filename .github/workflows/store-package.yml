@@ -1,0 +1,50 @@
+# Builds and checks the Microsoft Store package on a throwaway machine (ADR-031).
+# Test identity only: nothing here is signed, published, uploaded to Microsoft or submitted.
+name: store-package
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "packaging/msix/**"
+      - "app/distribution.py"
+      - "app/store_*.py"
+      - ".github/workflows/store-package.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: python -m pip install -q -r requirements.txt -r requirements-dev.txt -r requirements-server.txt -r packaging/msix/requirements-store.txt tzdata
+      - name: Tests near the change
+        run: python -m pytest -q -p no:cacheprovider tests/test_distribution.py tests/test_msix_build.py tests/test_install.py tests/test_single_instance.py tests/test_app_environment_isolation.py tests/test_update_during_lock.py tests/test_friendly_copy.py
+      - name: Build
+        run: python packaging/msix/build_msix.py --version 1.8.0 --test-identity
+      - name: Install, open, certify, uninstall
+        shell: pwsh
+        run: ./packaging/msix/check_package.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: certification-kit-report
+          path: |
+            dist-store/wack.xml
+            dist-store/package-record.json
+          retention-days: 14
