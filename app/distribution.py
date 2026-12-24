@@ -116,3 +116,33 @@ def direct_app_running() -> bool:
         kernel.CloseHandle(handle)
         return True
     return ctypes.get_last_error() != 2  # anything but "not found" counts as running
+
+
+_direct_mutex = None
+
+
+def take_direct_place() -> bool:
+    """Hold the direct app's name while the Store app runs. False: a direct app has it.
+
+    v1.7.0 then finds an owner and does not open a second lock or study window.
+    """
+    global _direct_mutex
+    if not is_store() or not direct_data_root():
+        return True
+    import ctypes
+
+    import single_instance
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.restype = ctypes.c_void_p
+    kernel.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+    kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel.CreateMutexW(None, False, single_instance.object_name(direct_data_root()))
+    if not handle:
+        return False
+    if kernel.WaitForSingleObject(handle, 0) not in (0, 0x80):  # got it, or its owner died
+        kernel.CloseHandle(handle)
+        return False
+    _direct_mutex = handle
+    return True

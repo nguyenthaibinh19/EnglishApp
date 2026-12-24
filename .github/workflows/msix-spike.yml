@@ -13,6 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-2022]
+        kind: [loose, installed]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     env:
@@ -36,10 +37,35 @@ jobs:
           Invoke-WebRequest https://github.com/nguyenthaibinh19/EnglishApp/releases/download/v1.7.0/langstudyguard.exe -OutFile C:\lsgspike\langstudyguard.exe
       - name: Drive
         shell: pwsh
-        run: python spike/msix/orchestrate.py
+        env:
+          SPIKE_KIND: ${{ matrix.kind }}
+        run: |
+          Set-Content C:\lsgspike\kind $env:SPIKE_KIND -Encoding ascii
+          python spike/msix/orchestrate.py before
+          ./spike/msix/medium.ps1
+          python spike/msix/orchestrate.py after
+          exit 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-${{ matrix.os }}
+          name: results-${{ matrix.os }}-${{ matrix.kind }}
           path: results/
           retention-days: 7
+  direct-tests:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ["853f4568afc02380228b98a4f6483ced2fbdf8d3", "${{ github.sha }}"]
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}", persist-credentials: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - shell: pwsh
+        env: { PYTHONUTF8: "1" }
+        run: |
+          python -m pip install -q -r requirements.txt -r requirements-dev.txt
+          python -m pytest -s -q -p no:cacheprovider -rf --tb=line 2>&1 | Select-Object -Last 60
+          exit 0

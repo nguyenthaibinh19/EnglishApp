@@ -5,7 +5,7 @@
          xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          IgnorableNamespaces="uap uap5 rescap">
-  <Identity Name="LangStudyGuard.Spike" Publisher="CN=LangStudyGuard Spike" Version="@VERSION@" ProcessorArchitecture="x64" />
+  <Identity Name="LangStudyGuard.Spike" Publisher="CN=LangStudyGuard Spike, OID.2.25.311729368913984317654407730594956997722=1" Version="@VERSION@" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>LangStudyGuard Spike</DisplayName>
     <PublisherDisplayName>Experiment</PublisherDisplayName>
@@ -24,10 +24,6 @@
           <uap5:StartupTask TaskId="LangStudyGuardStartup" Enabled="false" DisplayName="LangStudyGuard Spike" />
         </uap5:Extension>
       </Extensions>
-    </Application>
-    <Application Id="Probe" Executable="lsgprobe.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="LSG Probe" Description="Experiment" BackgroundColor="transparent" AppListEntry="none"
-        Square150x150Logo="Images\Square150.png" Square44x44Logo="Images\Square44.png" />
     </Application>
   </Applications>
   <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>

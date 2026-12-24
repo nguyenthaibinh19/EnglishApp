@@ -1,6 +1,7 @@
 """EXPERIMENT. Drives the package on a throwaway Windows machine. Synthetic data only."""
 import ctypes, glob, hashlib, json, os, re, shutil, sqlite3, subprocess, sys, time, traceback
 from ctypes import wintypes
+import base64, io
 import comtypes, comtypes.client
 from comtypes import GUID, HRESULT, IUnknown, COMMETHOD
 from PIL import ImageGrab, Image
@@ -14,6 +15,7 @@ INSTALLED = os.path.join(LOCAL, "langstudyguard", "langstudyguard.exe")
 LINK = os.path.join(ROAM, r"Microsoft\Windows\Start Menu\Programs\Startup\langstudyguard.lnk")
 V170 = os.path.join(WORK, "langstudyguard.exe")
 V170_SHA = "4f442464800a93f4c0cc3fbb8660199f0add75c592fc815d197cd9214d4f32ae"
+PHASE, KIND = sys.argv[1], os.environ.get("SPIKE_KIND") or open(os.path.join(WORK, "kind")).read().strip()
 results, user32 = {}, ctypes.WinDLL("user32")
 CODE = "tapviet-spike-42"
 
@@ -50,17 +52,25 @@ def kill():
 
 def probe(mode, *rest, wait=60):
     out = os.path.join(WORK, f"{mode}-{time.time_ns()}.json")
-    pid = launch("Probe", " ".join([mode, out, *rest]))
+    exe = os.path.join(location(), "lsgprobe.exe")
+    said = ps(f"Invoke-CommandInDesktopPackage -PackageFamilyName '{family}' -AppId App -Command '{exe}' -Args '{' '.join([mode, out, *rest])}'")
     end = time.time() + wait
-    while time.time() < end and alive(pid):
-        time.sleep(0.3)
-    if not os.path.exists(out):
-        return {"mode": mode, "error": "no answer", "still_running": alive(pid)}
-    return json.load(open(out, encoding="utf-8"))
+    while time.time() < end:
+        try:
+            return json.load(open(out, encoding="utf-8"))
+        except (OSError, ValueError):
+            time.sleep(0.4)
+    return {"mode": mode, "error": "no answer", "said": said[-400:]}
+
+
+def location():
+    return ps("(Get-AppxPackage LangStudyGuard.Spike).InstallLocation")
 
 
 def shot(name):
-    ImageGrab.grab(all_screens=True).save(os.path.join(OUT, name + ".png"))
+    picture, buffer = ImageGrab.grab(all_screens=True).convert("RGB"), io.BytesIO()
+    picture.save(buffer, "JPEG", quality=45)
+    print(f"IMAGE {name} " + base64.b64encode(buffer.getvalue()).decode(), flush=True)  # synthetic screens only
 
 
 def windows(pids=None):
@@ -97,19 +107,23 @@ def tree(folder):
             for p in glob.glob(os.path.join(folder, "**"), recursive=True) if os.path.isfile(p)}
 
 
-def step(name):
+def step(name, phase="main"):
     def run(f):
+        if phase != PHASE:
+            return
         try:
             results[name] = f()
         except Exception:
             results[name] = {"error": traceback.format_exc()[-1500:]}
         print(f"\n### {name}\n" + json.dumps(results[name], indent=1, default=str, ensure_ascii=True), flush=True)
-        json.dump(results, open(os.path.join(OUT, "results.json"), "w"), indent=1, default=str)
+        json.dump(results, open(os.path.join(OUT, f"results-{PHASE}.json"), "w"), indent=1, default=str)
     return run
 
 
 def lay_out(version):
     folder = os.path.join(WORK, "pkg-" + version)
+    if os.path.exists(folder):
+        return folder
     shutil.copytree(os.path.join(ROOT, "dist", "store"), folder)
     os.makedirs(os.path.join(folder, "Images"))
     icon = Image.open(os.path.join(ROOT, "data", "assets", "icon.png")).convert("RGBA")
@@ -121,8 +135,33 @@ def lay_out(version):
 
 
 family = ""
+
+
+def find_package():
+    global family, STATE, CACHE
+    family = ps("(Get-AppxPackage LangStudyGuard.Spike).PackageFamilyName")
+    STATE = os.path.join(LOCAL, "Packages", family, "LocalState")
+    CACHE = os.path.join(LOCAL, "Packages", family, "LocalCache", "Roaming")
+
+
 package_folder = lay_out("1.8.0.0")
 STATE = CACHE = ""
+if PHASE == "after":
+    find_package()
+
+
+def pack(version):
+    kit = sorted(glob.glob(r"C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe"))[-1]
+    p = os.path.join(WORK, f"spike-{version}.msix")
+    r = subprocess.run([kit, "pack", "/o", "/d", lay_out(version), "/p", p], capture_output=True, text=True)
+    return {"exit": r.returncode, "end": (r.stdout + r.stderr)[-200:], "file": p, "msix_bytes": os.path.getsize(p) if os.path.exists(p) else None}
+
+
+def install(version, force=False):
+    extra = " -ForceApplicationShutdown" if force else ""
+    if KIND == "loose":
+        return ps(f"Add-AppxPackage{extra} -Register '{lay_out(version)}\\AppxManifest.xml'")[-600:]
+    return ps(f"Add-AppxPackage{extra} -AllowUnsigned -Path '{pack(version)['file']}'")[-600:]
 
 
 def store_settings(**values):
@@ -147,12 +186,13 @@ def _():
             "bytes": sum(os.path.getsize(os.path.join(d, x)) for d, _, f in os.walk(package_folder) for x in f)}
 
 
-@step("01 pack")
+@step("01 pack", "before")
 def _():
-    kit = sorted(glob.glob(r"C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe"))[-1]
-    r = subprocess.run([kit, "pack", "/o", "/d", package_folder, "/p", os.path.join(WORK, "spike.msix")], capture_output=True, text=True)
-    p = os.path.join(WORK, "spike.msix")
-    return {"exit": r.returncode, "end": (r.stdout + r.stderr)[-400:], "msix_bytes": os.path.getsize(p) if os.path.exists(p) else None}
+    r = pack("1.8.0.0")
+    if KIND == "installed":
+        r["install"] = install("1.8.0.0")
+        r["found"] = ps("Get-AppxPackage LangStudyGuard.Spike | Select PackageFullName,SignatureKind,InstallLocation | ConvertTo-Json -Compress")
+    return r
 
 
 @step("02 store build without a package stops")
@@ -164,12 +204,9 @@ def _():
 
 @step("03 register")
 def _():
-    global family, STATE, CACHE
-    said = ps(f"Add-AppxPackage -Register '{package_folder}\\AppxManifest.xml'")
-    family = ps("(Get-AppxPackage LangStudyGuard.Spike).PackageFamilyName")
-    STATE = os.path.join(LOCAL, "Packages", family, "LocalState")
-    CACHE = os.path.join(LOCAL, "Packages", family, "LocalCache", "Roaming")
-    return {"said": said, "family": family}
+    said = ps(f"Add-AppxPackage -Register '{package_folder}\\AppxManifest.xml'") if KIND == "loose" else "already installed"
+    find_package()
+    return {"said": said, "family": family, "location": location(), "kind": ps("$p = Get-AppxPackage LangStudyGuard.Spike; \"$($p.SignatureKind) dev=$($p.IsDevelopmentMode)\"")}
 
 
 @step("04 facts")
@@ -193,7 +230,16 @@ def _():
     open(os.path.join(f, "old.txt"), "w").write("direct"); open(os.path.join(f, "settings.json"), "w").write("direct")
     p = probe("files", f); c = os.path.join(CACHE, "lsg-files")
     read = lambda d: {n: open(os.path.join(d, n)).read() for n in sorted(os.listdir(d))} if os.path.isdir(d) else None
-    return {"probe": p, "real_folder": read(f), "private_folder": read(c)}
+    startup = os.path.join(ROAM, r"Microsoft\Windows\Start Menu\Programs\Startup")
+    r = {"probe": p, "real_folder": read(f), "private_folder": read(c),
+         "new_folder_is_real": os.path.exists(os.path.join(ROAM, "lsg-newdir")), "new_folder_is_private": os.path.exists(os.path.join(CACHE, "lsg-newdir")),
+         "local_file_is_real": os.path.exists(os.path.join(LOCAL, "lsg-local.txt")),
+         "startup_file_is_real": os.path.exists(os.path.join(startup, "lsg-test.url")),
+         "registry_is_real": "package" in ps("(Get-ItemProperty HKCU:\\Software\\LsgSpike -EA SilentlyContinue).a"),
+         "everything_private": sorted(tree(os.path.dirname(CACHE)))[:20]}
+    if r["startup_file_is_real"]:
+        os.remove(os.path.join(startup, "lsg-test.url"))
+    return r
 
 
 @step("07 crash in a database in real AppData")
@@ -241,6 +287,13 @@ def _():
     return probe("speech")
 
 
+@step("10b diagnostics with today's PowerShell voices")
+def _():
+    kill(); launch("App", "--check"); time.sleep(25)
+    path = os.path.join(STATE, "langstudyguard", "diagnostics_last.txt")
+    return open(path, encoding="utf-8").read().splitlines() if os.path.exists(path) else "no report"
+
+
 @step("11 signed-in home, second start, close")
 def _():
     kill(); store_settings(**SIGNED_IN)
@@ -280,6 +333,12 @@ def _():
     store_settings(fox_reminder={"enabled": True, "minutes": 15})
     a = launch("App"); time.sleep(11); shot("13-fox-on"); r["icon_when_accepted"] = icon(a)
     main = [w for w in shown(a)][0]; user32.PostMessageW(main["h"], 0x10, 0, 0); time.sleep(3)
+    aware = ctypes.c_int(); handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, a)
+    r["dpi_awareness_call"] = ctypes.windll.shcore.GetProcessDpiAwareness(handle, ctypes.byref(aware)); r["dpi_awareness_of_app"] = aware.value
+    subprocess.run(["taskkill", "/f", "/im", "explorer.exe"], capture_output=True); time.sleep(4)
+    if "explorer.exe" not in subprocess.run(["tasklist"], capture_output=True, text=True).stdout:
+        subprocess.Popen("explorer.exe")
+    time.sleep(8); r["icon_after_explorer_restart"] = icon(a)
     r["after_close"] = {"alive": alive(a), "visible_windows": shown(a)}; shot("13-hidden")
     t = icon(a)["window"]; user32.PostMessageW(t, 0x8001, 0, 0x0202); time.sleep(3)
     r["after_icon_click"] = shown(a)
@@ -299,7 +358,9 @@ def _():
     s = launch("App"); time.sleep(10)
     subprocess.Popen([V170], env=env); time.sleep(20); shot("14-both")
     r["store_first_then_v170"] = {"store_alive": alive(s), "processes": running(), "direct_installed": os.path.exists(INSTALLED)}
-    subprocess.run(["taskkill", "/f", "/pid", str(s)], capture_output=True); time.sleep(2)
+    r["v170_windows"] = [w for w in windows() if w["visible"] and w["class"] in ("TkTopLevel", "#32770")]
+    r["v170_data_written"] = len(tree(DIRECT)) if os.path.isdir(DIRECT) else 0
+    kill(); subprocess.Popen([INSTALLED if os.path.exists(INSTALLED) else V170], env=env); time.sleep(15); shot("14-v170-alone")
     r["probe_sees_direct"] = probe("facts").get("direct_running")
     b = launch("App"); time.sleep(8); shot("14-store-refuses"); r["store_after_v170"] = shown(b)
     kill(); r["probe_after_close"] = probe("facts").get("direct_running"); return r
@@ -330,20 +391,20 @@ def _():
     r["originals_same_after_app_start"] = tree(DIRECT) == before; return r
 
 
-@step("16 update while the app runs")
+@step("16 update while the app runs", "after")
 def _():
-    store_settings(**SIGNED_IN); newer = lay_out("1.8.1.0")
+    store_settings(**SIGNED_IN)
     probe("startup", "on")
     a = launch("App"); time.sleep(9); before = tree(os.path.join(STATE, "langstudyguard", "languages"))
-    r = {"plain": ps(f"Add-AppxPackage -Register '{newer}\\AppxManifest.xml'")[-500:], "app_alive": alive(a),
+    r = {"plain": install("1.8.1.0"), "app_alive": alive(a),
          "version": ps("(Get-AppxPackage LangStudyGuard.Spike).Version")}
-    r["forced"] = ps(f"Add-AppxPackage -ForceApplicationShutdown -Register '{newer}\\AppxManifest.xml'")[-500:]
+    r["forced"] = install("1.8.1.0", force=True)
     time.sleep(3); r["app_alive_after_forced"] = alive(a); r["version_after"] = ps("(Get-AppxPackage LangStudyGuard.Spike).Version")
     r["data_same"] = tree(os.path.join(STATE, "langstudyguard", "languages")) == before
     r["startup_choice_after"] = probe("startup", "look"); r["processes"] = running(); kill(); return r
 
 
-@step("17 certification kit")
+@step("17 certification kit", "after")
 def _():
     kit = r"C:\Program Files (x86)\Windows Kits\10\App Certification Kit\appcert.exe"
     full = ps("(Get-AppxPackage LangStudyGuard.Spike).PackageFullName"); report = os.path.join(WORK, "wack.xml")
@@ -353,10 +414,10 @@ def _():
         return {"exit": p.returncode, "said": (p.stdout + p.stderr)[-1500:]}
     text = open(report, encoding="utf-8", errors="replace").read(); shutil.copy(report, OUT)
     tests = re.findall(r'<TEST [^>]*NAME="([^"]+)"[^>]*?(?:OPTIONAL="(\w+)")?[^>]*>.*?<RESULT><!\[CDATA\[(\w+)', text, re.S)
-    return {"overall": re.findall(r'OVERALL_RESULT="(\w+)"', text), "tests": tests, "messages": re.findall(r'<MESSAGE TEXT="([^"]{0,220})', text)[:40]}
+    return {"overall": re.findall(r'OVERALL_RESULT="(\w+)"', text), "tests": tests, "messages": [m for m in re.findall(r'<MESSAGE TEXT="([^"]{0,260})', text) if "blocked executable" not in m and "Launch Process" not in m][:30], "blocked_count": text.count("blocked executable reference")}
 
 
-@step("18 uninstall")
+@step("18 uninstall", "after")
 def _():
     before = tree(DIRECT); kill()
     said = ps("Get-AppxPackage LangStudyGuard.Spike | Remove-AppxPackage"); time.sleep(3)

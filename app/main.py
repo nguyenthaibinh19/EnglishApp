@@ -12,9 +12,11 @@ if __name__ == "__main__":
         distribution.enter()
         import single_instance
 
-        if distribution.direct_app_running():
+        single_instance.claim()
+        if not distribution.take_direct_place():
             import ctypes
 
+            single_instance.release()
             ctypes.windll.user32.MessageBoxW(
                 None,
                 "LangStudyGuard from the website is running. Close it first, then open this app.",
@@ -27,7 +29,6 @@ if __name__ == "__main__":
 
         ctypes.windll.user32.MessageBoxW(None, str(problem), "LangStudyGuard", 0x10)
         raise SystemExit(21)
-    single_instance.claim()
 
 import json
 import os

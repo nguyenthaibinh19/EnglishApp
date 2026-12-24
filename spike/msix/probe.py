@@ -23,7 +23,7 @@ def facts():
         direct_name=single_instance.object_name(distribution.direct_data_root()),
         store_name=single_instance.object_name(root),
         direct_running=distribution.direct_app_running(),
-        elevated=bool(ctypes.windll.shell32.IsUserAnAdmin()),
+        integrity_admin=bool(ctypes.windll.shell32.IsUserAnAdmin()),
         screen_lock_on_without_a_choice=config.screen_lock_on(),
         windows_dpi_awareness=ctypes.windll.user32.GetAwarenessFromDpiAwarenessContext(
             ctypes.c_void_p(ctypes.windll.user32.GetThreadDpiAwarenessContext())),
@@ -47,6 +47,14 @@ def files():
         f.write("package")
     os.replace(os.path.join(folder, "settings.json.tmp"), os.path.join(folder, "settings.json"))
     say["settings_seen_inside"] = open(os.path.join(folder, "settings.json")).read()
+    new_dir = os.path.join(direct_roaming, "lsg-newdir")
+    os.makedirs(new_dir); open(os.path.join(new_dir, "a.txt"), "w").write("package")
+    open(os.path.join(os.environ["LOCALAPPDATA"], "lsg-local.txt"), "w").write("package")
+    link = os.path.join(direct_roaming, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "lsg-test.url")
+    open(link, "w").write("package")
+    import winreg
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\LsgSpike") as k:
+        winreg.SetValueEx(k, "a", 0, winreg.REG_SZ, "package")
     say["realpath_new"] = os.path.realpath(os.path.join(folder, "new.txt"))
 
 
