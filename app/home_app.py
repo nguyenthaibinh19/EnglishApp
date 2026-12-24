@@ -12,6 +12,7 @@ from tkinter import ttk
 import customtkinter as ctk
 import brand
 import config
+import distribution
 import fox_companion
 import fox_reminder
 import street_scene
@@ -958,6 +959,14 @@ class FreeHome:
             corner_radius=10,
         ).pack(anchor="w")
 
+        # --- Start with Windows: the Store app only, the direct app has a shortcut ---
+        if distribution.is_store():
+            import store_startup_ui
+
+            store_startup_ui.add_setting(
+                section(config.ui("Mở cùng Windows", "Start with Windows"))
+            )
+
         # --- Fox ---
         fox = section(config.ui("Cáo nhắc từ", "Fox reminders"))
         fox_now = fox_reminder.read_settings()
@@ -1040,6 +1049,7 @@ class FreeHome:
                         "Khi học, màn hình khóa cho đến khi bạn học xong.",
                         "While you study, the screen stays locked until you finish.",
                     )
+                    + emergency_enroll.exit_without_code_note()
                 )
                 code_part.pack(fill=tk.X, pady=(12, 0))
                 return

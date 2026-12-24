@@ -15,6 +15,10 @@ The Store (ID `9P9BX7TR285F`) becomes the main way to get LangStudyGuard. The di
 - **Windows installs and updates.** The Store app never copies itself, never uses the GitHub updater and never writes a Startup shortcut. A shortcut made by a package is real and would stay after an uninstall.
 - **Identity values** come from Partner Center and are in `packaging/msix/identity.json`. `build_msix.py` refuses to build a Store package while one is empty. Test packages have another name, so they can never be confused with the Store app.
 - **`runFullTrust` is the only capability.** The app is a normal desktop program.
+- **Each consent is its own question.** The screen lock, starting with Windows and the fox are asked separately, with equal buttons, and each has its own setting. All three are off until the learner says yes.
+- **Screen lock.** In the Store app only a saved yes locks (`config.screen_lock_on()`). An existing code alone does not.
+- **Always a way out.** The emergency code works as before. The Store app also has "Leave without the code": one clear question, then the app closes and the session does not count as finished. No reason, wait or network is needed.
+- **Start with Windows** is a `StartupTask` that is off after installation (`app/store_startup.py`). Windows shows it in its own Settings and has the last word: when the learner turned it off there, the app says so and cannot turn it on. A start by Windows counts as `--lock`, which only locks when the learner turned the lock on.
 - The `winrt` packages are only in the Store build (`requirements-store.txt`).
 
 ## Consequences

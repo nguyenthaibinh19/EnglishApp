@@ -9,6 +9,12 @@ if __name__ == "__main__":
     import distribution
 
     distribution.enter_or_stop()
+    if distribution.is_store():
+        import sys
+
+        import store_startup
+
+        store_startup.mark_windows_start(sys.argv)
     import single_instance
 
     single_instance.claim()
@@ -24,6 +30,7 @@ from tkinter import messagebox, ttk
 import brand
 import config
 import dictionary
+import distribution
 import fox_companion
 import install
 import language_setup
@@ -2757,6 +2764,10 @@ def _run_window(root: tk.Tk, *, guest_trial: bool, allow_lock: bool):
         import emergency_enroll
 
         emergency_enroll.offer_at_start(root)
+        if distribution.is_store():
+            import store_startup_ui
+
+            store_startup_ui.offer_at_start(root)
 
     # Account learning sync worker (ADR-022). Guest trials never start it.
     if not guest_trial:
