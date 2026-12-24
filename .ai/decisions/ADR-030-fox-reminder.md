@@ -1,6 +1,6 @@
 # ADR-030 The fox brings words to the screen, apart from studying
 
-Status: **Proposed.** The Owner asked for it on 2026-12-24, saw a preview, approved the look and the rules with the fox on its bicycle, and decided later that day that the fox needs an explicit yes. Amends the last line of [ADR-029](ADR-029-optional-screen-lock.md).
+Status: **Accepted** (Tech Lead, 2026-12-24, including the opt-in) and merged by PR [#64](https://github.com/nguyenthaibinh19/EnglishApp/pull/64) at `f827c388224db73cee7f3175a374746fe3956af1`. Not released. The Owner asked for it on 2026-12-24, saw a preview, approved the look and the rules with the fox on its bicycle, and decided later that day that the fox needs an explicit yes. Amends the last line of [ADR-029](ADR-029-optional-screen-lock.md).
 
 ## Decision
 

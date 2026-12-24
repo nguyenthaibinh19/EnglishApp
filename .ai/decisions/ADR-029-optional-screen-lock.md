@@ -1,6 +1,6 @@
 # ADR-029 The learner decides whether the app locks the screen
 
-Status: **Accepted at the design level** (Tech Lead, 2026-12-24, review of PR #63 at `3b9f677928ae`); corrections F1 and F2 of that review are included. The Owner asked for the setting on 2026-12-24. Amends the Startup rule of [ADR-023](ADR-023-windows-installation-safety.md).
+Status: **Accepted** (Tech Lead, 2026-12-24) and merged by PR [#63](https://github.com/nguyenthaibinh19/EnglishApp/pull/63) at `d60140aa6b67625eee909d0b69c9cfca636c1548`. Not released. F1 and F2 of the review at `3b9f677928ae` are resolved. The Owner asked for the setting on 2026-12-24. Amends the Startup rule of [ADR-023](ADR-023-windows-installation-safety.md).
 
 ## Decision
 
