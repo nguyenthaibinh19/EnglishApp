@@ -14,10 +14,12 @@
 - **Settings.** Two changes at the same moment no longer undo each other. If the settings file cannot be written for a moment, a change made on another computer is not lost.
 - **Sync.** The app could stop responding while it was syncing. Sync also stopped after a file error; now it waits and tries again.
 - **Screen lock and updates.** An update no longer interrupts a locked study session. It is offered when the session ends. The emergency exit works as before.
+- **Updates.** The app opens again by itself after an update. This works for updates from v1.7.0 on.
 - **One app at a time.** Opening the app again brings the open window forward. Two copies can no longer overwrite each other's data.
 
 ## Good to know
 
+- Updating from v1.6.1 or earlier can end with the message "Failed to load Python DLL". The update is installed and your data is safe: choose OK and open the app again.
 - The app is not signed, so Windows SmartScreen can show a warning.
 - Word meanings that are already saved are not translated when you change your own language.
 - Memory use can grow while the app stays open for a long time. Closing and opening it frees the memory.
