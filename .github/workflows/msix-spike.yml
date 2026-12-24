@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  order:
+  final:
     runs-on: windows-2025
     timeout-minutes: 30
     env: { PYTHONUTF8: "1" }
@@ -17,12 +17,6 @@ jobs:
         with: { python-version: "3.13" }
       - shell: pwsh
         run: |
-          python -m pip install -q -r requirements.txt -r requirements-dev.txt -r requirements-server.txt -r packaging/msix/requirements-store.txt tzdata
-          $all = 'distribution','msix_build','install','single_instance','app_environment_isolation','update_during_lock','friendly_copy','store_consent','store_coexist','ai_notice','listening_ui_regression','listening_app_async'
-          foreach ($out in @('none') + $all) {
-            $files = @($all | Where-Object { $_ -ne $out }) + 'reading_lemmatization' | ForEach-Object { "tests/test_$_.py" }
-            $said = python -m pytest -s -q -p no:cacheprovider --tb=line -rf @files 2>&1
-            Write-Host "== without $out : exit $LASTEXITCODE"
-            $said | Select-String 'FAILED|reading_app.py|Error' | Select-Object -Last 4
-          }
-          exit 0
+          python -m pip install -q -r requirements.txt -r packaging/msix/requirements-store.txt comtypes
+          python packaging/msix/build_msix.py --version 1.8.0 --test-identity 2>&1 | Select-Object -Last 25
+          python spike/msix/final.py

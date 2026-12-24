@@ -155,6 +155,7 @@ Distinguish **historical v1.5.0** vs **released v1.6.0 / canonical `main`**. Cod
 - Home Dashboard, Progress Dashboard, Vocabulary Library, Mistake Book, quiz/reading/listening adapters consume domain models / view-models.
 - Must not independently reimplement SRS / Mistake / DailyStudy rules.
 - `fox_reminder` picks the word and the time, `fox_window` draws the visit, `fox_companion` keeps both going and decides what closing Home does ([ADR-030](decisions/ADR-030-fox-reminder.md)).
+- `ai_notice` labels AI text and makes the report a learner can email ([ADR-032](decisions/ADR-032-ai-disclosure-and-reports.md)).
 - ScreenGuard owns lock/fullscreen enforcement.
 - Activity launch is transactional (`ui_common.launch_toplevel_app`): constructor failure destroys the partial Toplevel and must not leave a blank orphan or hidden root.
 - StudyMaster keeps the parent root mapped during child activities; parent uses `pause_enforcement` (not fullscreen release) while a child ScreenGuard is active. Avoid withdraw/deiconify.
@@ -265,6 +266,11 @@ staging/dev frozen → run in place; no production LOCALAPPDATA copy; no langstu
 - Process spawn is not application initialization.
 - The updater can still replace the installed executable after the learner accepts an update inside the installed app. It does not recreate Startup. An external copy cannot use that path while an install exists.
 - The decision is committed at `3dff28d3f78a22da0fda73a50168ed9c3d6e9d57`. Local binary status is in [current_state.md](current_state.md).
+
+## Two distributions, one codebase
+
+- `distribution` answers whether this is the direct app or the Microsoft Store app, before anything reads data. `store_startup` and `store_startup_ui` handle the Windows startup task, `store_coexist` keeps the two apps apart and offers the copy of study data. The direct app uses none of the last three ([ADR-031](decisions/ADR-031-microsoft-store-distribution.md)).
+- `packaging/msix` builds the Store package. The steps, the texts for Partner Center and what the Owner has to do are in [docs/store](../docs/store/submission.md).
 
 ## Languages
 

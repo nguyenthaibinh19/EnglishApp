@@ -113,14 +113,15 @@ def _():
     if settings().get("screen_lock") is not True: return {"skipped": "no lock choice"}
     pid = launch("--lock", 14); shot("3-locked"); w, h = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
     r = {"screen": [w, h], "alive": alive(pid)}
-    click(942, 736); shot("3-exit"); key(TAB, 3); shot("3-exit-tab"); key(ENTER); time.sleep(1); shot("3-sure")
+    click(942, 736); shot("3-exit"); click(520, 432); time.sleep(1); shot("3-sure")
     key(ord("Y")); time.sleep(4); shot("3-after"); r["alive_after"] = alive(pid); kill(); return r
 
 
 @step("4 settings")
 def _():
     def look(name):
-        launch(); click(508, 707); time.sleep(2); u.SetCursorPos(300, 400)
+        launch(); h = u.FindWindowW(None, "LangStudyGuard"); u.SetWindowPos(h, 0, 0, 0, 0, 0, 5); time.sleep(1)
+        click(475, 679); time.sleep(3); d = u.FindWindowW(None, "Settings"); u.SetWindowPos(d, 0, 200, 0, 0, 0, 5); time.sleep(1); u.SetCursorPos(480, 300)
         for i in range(4):
             shot(f"4-{name}-{i}")
             for _ in range(6): u.mouse_event(0x800, 0, 0, ctypes.c_ulong(-120 & 0xFFFFFFFF), 0); time.sleep(0.1)
