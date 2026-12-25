@@ -14,10 +14,10 @@ Separate **implemented** from **planned**. Do not claim Web, App, and AI are alr
 
 | From | To | Status |
 |---|---|---|
-| Website production hosting | Apex domain static routes | **NOT AUTHORIZED** (W1) |
-| Website | Live account registration UI | Not implemented |
+| Website production hosting | Apex domain static routes | **Deployed by the Owner** ([deployment_state.md](../deployment_state.md)). Was not authorized in W1 |
+| Website | Live account registration | Registration is open since 2026-12-23 (Owner-confirmed). The website code was not checked from this repository |
 | App | Google Drive off-box production backup | **NOT CONFIGURED**; Phase 18B.9 open; D5A2D2 FAIL |
-| App | Vocabulary Cloud Sync | Pilot **ON** as of 2026-11-24; not rechecked 2026-11-27. Older rows that say OFF are historical. |
+| App | Vocabulary Cloud Sync | **ON** (Owner-confirmed 2026-12-22). Older rows that say OFF are historical. |
 | App | Local AI runtime (`langstudyguard-ai`) | AI repo **exists**; integration **NOT IMPLEMENTED**; `C-APP-AI-001` **wire v0.2.0 ACCEPTED** (not a deployment) |
 
 ## Planned (proposed only)

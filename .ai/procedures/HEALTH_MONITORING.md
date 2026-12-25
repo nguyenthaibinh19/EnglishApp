@@ -1,5 +1,9 @@
 # Health monitoring
 
+> **Current state (Owner-confirmed, 2026-12-22; canonical: [deployment_state.md](../deployment_state.md)).** The PR #54 collector is installed with `HEALTH_SYNC_EXPECTED=on` in both health units. The next scheduled check gave `accounts_integrity`, `sync_flag` (`on-expected`), `sync_verify` and public health as `VERIFIED`. Telegram and email were accepted by the providers. Production Cloud Sync is on.
+>
+> **Open:** whether the daily number of emails stays low; `STUDY_SYNC_RPO_HOURS`; what the public address check proves now that the website answers on that address.
+
 ## Historical observation — 2026-11-24, not rechecked on 2026-11-27
 
 On 2026-11-24, `language-guard-sync-backup.timer` was recorded as enabled and active. Its calendar was `04:45:00 UTC` with `Persistent=true` and `RandomizedDelaySec=10m`. The next elapse recorded after enablement was `2026-11-25 04:47:46 UTC`. At that writing the timer had not fired. That elapse is not a current status. `language-guard-sync-verify.timer` was `08:00:00 Europe/Amsterdam`. The accounts timer was not changed. Production Sync was on. The 2026-11-10 notes below describe the earlier day the timer was installed and left disabled. Neither day was rechecked on 2026-11-27. The recorded backup and verifier evidence is in [PHASE-18D.2B-production-backend-sync-backup.md](../plans/PHASE-18D.2B-production-backend-sync-backup.md).
@@ -14,8 +18,9 @@ Phase 18B.8 is **CLOSED — Leader Accepted, 2026-11-10**. This closure is monit
 |---|---|---|
 | `language-guard-health-check.timer` | `*-*-* *:0/30:00 Europe/Amsterdam` | state-change alerts and retries of a rejected channel |
 | `language-guard-health-report.timer` | `*-*-* 09:00:00 Europe/Amsterdam` | one daily report per Amsterdam civil date |
-| `language-guard-sync-backup.timer` | `*-*-* 04:45:00 UTC` plus `RandomizedDelaySec=10m` | enabled and active since 2026-11-24; first natural run not yet recorded |
+| `language-guard-sync-backup.timer` | `*-*-* 04:45:00 UTC` plus `RandomizedDelaySec=10m` | enabled and active since 2026-11-24; a sync backup was verified by the monitor on 2026-12-22 |
 | `language-guard-sync-verify.timer` | `*-*-* 08:00:00 Europe/Amsterdam` | enabled; first natural run `2026-11-10 07:00:00 UTC`, result `SKIPPED` |
+| `language-guard-cleanup.timer` | `02:30 UTC` daily, `Persistent=true` | clean-up of expired rows, not part of monitoring; first scheduled run 2026-12-23 |
 | `language-guard-backup.timer` | unchanged `03:15` plus up to 20 minutes | accounts backups only |
 
 No unit contains a `Timezone=` directive. The zone is part of the calendar expression. `systemd-analyze calendar` was run on the VPS on 2026-11-09 for these expressions, including the 2026-03-29 and 2026-10-25 transitions. The 09:00 Europe/Amsterdam elapse occurred once on each of those days.

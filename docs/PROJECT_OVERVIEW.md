@@ -16,7 +16,7 @@ The installed v1.4.0 client updated to that build through the in-app updater. Th
 
 `https://langstudyguard.com` is the deployed account and sync API. It also serves the public website.
 
-Production Cloud Sync was on for a controlled pilot as of 2026-11-24. That observation was not rechecked on 2026-11-27. Google Drive off-box backup is not configured and is not operational. During the v1.5.0 backend work, a scheduled on-server sync backup was recorded and a manual restore check of a backup was verified. The November 25 timer elapse is a historical observation, not a current status.
+Production Cloud Sync is on, and the free public beta has been open for registration since 2026-12-23. What runs on production, with dates and sources: [deployment state](../.ai/deployment_state.md). Google Drive off-box backup is not configured and is not operational. During the v1.5.0 backend work, a scheduled on-server sync backup was recorded and a manual restore check of a backup was verified. The November 25 timer elapse is a historical observation, not a current status.
 
 ## Released after v1.5.0
 
@@ -46,10 +46,10 @@ Accepted decisions worth reading:
 - [ADR-007](../.ai/decisions/ADR-007-daily-study-planner.md) and [ADR-008](../.ai/decisions/ADR-008-study-session.md) — the daily plan and the session.
 - [ADR-009](../.ai/decisions/ADR-009-stable-vocabulary-identity.md) — immutable vocabulary UUIDs.
 - [ADR-016](../.ai/decisions/ADR-016-listening-local-tts.md) — local Windows speech. System.Speech is preferred. WinRT covers the same language when System.Speech cannot. No silent fallback to another language or to a cloud voice.
-- [ADR-018](../.ai/decisions/ADR-018-account-cloud-sync.md) and [ADR-022](../.ai/decisions/ADR-022-event-first-automatic-account-sync.md) — account sync. ADR-018 is the foundation. Later accepted work turned the pilot on. The foundation note's original "not in production" line is historical.
+- [ADR-018](../.ai/decisions/ADR-018-account-cloud-sync.md) and [ADR-022](../.ai/decisions/ADR-022-event-first-automatic-account-sync.md) — account sync, with [ADR-033](../.ai/decisions/ADR-033-automatic-sync-and-cross-device-mistakes.md) for the product direction (its changes are not implemented). ADR-018 is the foundation. Later accepted work turned the pilot on. The foundation note's original "not in production" line is historical.
 - [ADR-025](../.ai/decisions/ADR-025-environment-identity-and-isolation.md) — development, staging, and production data roots stay apart.
 
-Older paragraphs in `.ai/ecosystem/SYSTEM_ARCHITECTURE.md` and in the long historical section of `.ai/current_state.md` still say Cloud Sync is off. The 2026-11-24 coordination checkpoint is the later statement: production Cloud Sync is on for the pilot, and Google Drive remains not configured.
+Older notes may still describe Cloud Sync as off, registration as closed or a backend as not deployed. The [deployment state](../.ai/deployment_state.md) is the later statement. Google Drive remains not configured.
 
 ## Where to read next
 

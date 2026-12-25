@@ -4,6 +4,8 @@
 
 **Phase 18B.9 is OPEN; production NOT READY; Drive NOT CONFIGURED; Cloud Sync OFF.** Historical D5A2D2/D5A2D3 FAIL stays recorded.
 
+> **Note (2026-12-25):** production Cloud Sync has been turned on since this was written ([deployment_state.md](../deployment_state.md)).
+
 ## Completed evidence (not reauthorized by this file)
 
 - First prerequisites probe (Cursor-reported; Architect did **not** rerun SSH): production venv/system Python `3.14.4`, `accounts.db` `PRAGMA journal_mode=delete` via SQLite read-only URI; VPS `guard` UID/GID `995/982`, `lg-backup` `994/977`; backup dir `lg-backup:lg-backup 0700` empty; offbox units, age, recipient and OAuth refresh initially absent. See [Issue #8 review #7008262047](https://github.com/nguyenthaibinh19/EnglishApp/issues/8#issuecomment-7008262047).

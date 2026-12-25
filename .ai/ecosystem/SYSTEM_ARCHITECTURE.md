@@ -19,7 +19,7 @@ Public website (langstudyguard-web) — separate repo, static site
         |
         | conceptual product metadata only (no runtime import from App)
         v
-Future public download/marketing surface (deployment NOT authorized in W1)
+Future public download/marketing surface (deployed later by the Owner)
 ```
 
 ## Ownership
@@ -36,8 +36,8 @@ Future public download/marketing surface (deployment NOT authorized in W1)
 
 - Web does **not** import App Python modules or production databases.
 - AI repository **exists** but no App↔AI or Web↔AI technical integration is implemented or accepted.
-- Website deployment to production DNS/Cloudflare/Caddy is **not** authorized by this document.
-- Off-box Google Drive backup remains **NOT CONFIGURED**; Cloud Sync remains **OFF**.
+- Website deployment to production DNS/Cloudflare/Caddy is **not** authorized by this document. The Owner authorized and carried it out separately ([deployment_state.md](../deployment_state.md)).
+- Off-box Google Drive backup remains **NOT CONFIGURED**; Cloud Sync is **on** in production ([deployment_state.md](../deployment_state.md)).
 - Repository existence is not the same as ACCEPTED, MERGED, or DEPLOYED product milestones.
 
 ## Integration discipline

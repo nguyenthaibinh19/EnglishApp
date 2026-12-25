@@ -15,7 +15,7 @@ Investigate conflicts; do not blindly trust docs over tests or vice versa.
 ## Startup (lifecycle-aware)
 
 1. Compact briefing (MCP `memory_briefing` if available; else HOT files below).
-2. Verify **live Git**.
+2. Verify **live Git**. For production, read [deployment_state.md](deployment_state.md): Git does not show what is deployed.
 3. Retrieve relevant **WARM** docs for the task.
 4. Retrieve **COLD** archive only for explicit historical investigation.
 5. Read full applicable invariants/ADRs before consequential changes.
@@ -27,6 +27,7 @@ The **external** EnglishApp read-only Personal AI Brain MCP pilot is **approved*
 | File | Role |
 |------|------|
 | [current_state.md](current_state.md) | Released vs merged vs pending; restrictions; next action |
+| [deployment_state.md](deployment_state.md) | **Canonical:** what runs on production, with date and provenance |
 | [agent_playbook/ACTIVE_HANDOFF.md](agent_playbook/ACTIVE_HANDOFF.md) | Continuous coordination checkpoint |
 | [agent_playbook/CHAT_HANDOFF_PROTOCOL.md](agent_playbook/CHAT_HANDOFF_PROTOCOL.md) | Continuous handoff + Memory-first onboarding |
 | [agent_playbook/LEADER_ONBOARDING_PROMPT.md](agent_playbook/LEADER_ONBOARDING_PROMPT.md) | Permanent ChatGPT Tech Lead / Architect onboarding prompt (copy-ready) |

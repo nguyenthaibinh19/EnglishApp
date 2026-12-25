@@ -55,7 +55,7 @@ Each entry uses:
 | owner_repository | App (GitHub Releases + updater client) |
 | canonical_document_path | App updater + release process; Web release procedure is consumer/docs |
 | version | **UNKNOWN** |
-| status | active for GitHub Releases channel; website-hosted stable artifact **not** authorized |
+| status | active for GitHub Releases channel; website-hosted stable artifact **not** authorized (the website's direct ZIP download still serves the GitHub file) |
 | consumer_repositories | Installed clients; Web download page |
 | compatibility_policy | Do not retire public Releases without client migration plan |
 | last_accepted_decision | Website W1 honest gating / App updater behavior |
@@ -97,7 +97,7 @@ Each entry uses:
 | owner_repository | **App** — canonical API/domain contract owner. Web is a **consumer** and retains ownership of its own implementation and Website ADR-001. |
 | canonical_document_path | App API/domain docs and Caddy/API ownership; Web ADR-001 remains Web-owned implementation/routing policy |
 | version | **PROPOSED** for future website deployment topology |
-| status | proposed (production website deploy not authorized) |
+| status | proposed (the website itself was deployed later by the Owner, [deployment_state.md](../deployment_state.md)) |
 | consumer_repositories | Web |
 | compatibility_policy | Must preserve `/api/*` to account server until Owner-approved topology |
 | last_accepted_decision | Website ADR-001 (no W1 DNS/VPS change) |

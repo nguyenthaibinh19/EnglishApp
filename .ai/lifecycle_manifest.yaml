@@ -8,6 +8,11 @@ entries:
   tier: HOT
   status: ACTIVE
   strategy: rolling_replacement
+- path: deployment_state.md
+  tier: HOT
+  status: ACTIVE
+  strategy: rolling_replacement
+  notes: 'Canonical record of what is merged, released and deployed'
 - path: roadmap.md
   tier: HOT
   status: ACTIVE
@@ -196,11 +201,25 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
+- path: decisions/ADR-033-automatic-sync-and-cross-device-mistakes.md
+  tier: WARM
+  status: ACTIVE
+  strategy: maintained_reference
+  notes: 'Product direction, not implemented; ADR-031/032 are used on open Store drafts'
+- path: plans/PUBLIC-BETA-ACCOUNT-AND-QUOTA.md
+  tier: WARM
+  status: ACTIVE
+  strategy: maintained_reference
+- path: procedures/PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md
+  tier: WARM
+  status: ACTIVE
+  strategy: maintained_reference
+  notes: 'Launch steps are history; Section 5 (pause) still applies'
 - path: plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
-  notes: 'Document accepted (PR #53); legal decisions D1-D8 open'
+  notes: 'Document accepted (PR #53); D1 and D2 Owner-approved, D3-D8 open, legal review outstanding'
 - path: procedures/AI_AGENT_WORKFLOW.md
   tier: WARM
   status: ACTIVE
@@ -250,7 +269,7 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
-  notes: 'Prepared, not executed; Owner-only'
+  notes: 'Executed by the Owner on 2026-12-22; history and pattern, do not rerun'
 - path: procedures/OFFBOX_CLEAN_HOST_RESTORE_RUNBOOK.md
   tier: WARM
   status: ACTIVE

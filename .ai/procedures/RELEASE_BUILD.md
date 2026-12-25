@@ -30,7 +30,7 @@ Because the script can overwrite RC artifacts and creates `data` before any late
 Distinguish revisions:
 
 - Phase **20.3A** source is merged on canonical main and remains **unreleased**.
-- Phase **20.3B R4** activation-safety implementation is on unmerged PR #46. An R4 frozen rebuild has **NOT STARTED**.
+- Phase **20.3B R4** activation-safety implementation was merged with PR #46 (`7230ab0`). An R4 frozen rebuild has **NOT STARTED**.
 
 Production RC must not overwrite an existing Owner `dist/langstudyguard.exe`. Do not publish a public GitHub Release until separate approval. Upgrade: replace installed EXE after Owner acceptance; rollback: restore `.bak` / previous ZIP. Genuine `langstudyguard.exe` install/update/AppData semantics stay unchanged when RC markers are absent.
 

@@ -6,6 +6,8 @@ This ADR originally did not authorize implementation. Owner-directed Phase 18C.1
 
 Baseline: `d2777913e7d175fea0ad26c629c5cf7f2c0feca8` (Phase 18B.4). Vocabulary sync remains the Accepted contracts in [ADR-018](ADR-018-account-cloud-sync.md), [ADR-019](ADR-019-vocabulary-sync-http.md), [ADR-020](ADR-020-sync-database-backup.md), and [ADR-021](ADR-021-sync-backup-alerts.md). Production gates remain [PHASE-18B.3-production-readiness.md](../plans/PHASE-18B.3-production-readiness.md). When this ADR was accepted, Phase 18B.5 was the next repo-only milestone and was not started by this decision.
 
+> **Note (2026-12-25):** [ADR-033](ADR-033-automatic-sync-and-cross-device-mistakes.md) confirms automatic sync and the exact Mistake Book on every device, and adds a requirement for clear information before sign-in. Production Cloud Sync is on ([deployment_state.md](../deployment_state.md)).
+
 ## Product decision (approved)
 
 - Study stays local-first. A learner can answer with no network.
