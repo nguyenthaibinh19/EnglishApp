@@ -23,6 +23,7 @@ class PendingSyncSummary:
     prefs_dirty: bool = False
     conflict: bool = False
     offline: bool = False
+    held_progress: int = 0
 
     @property
     def has_pending(self) -> bool:
@@ -32,6 +33,7 @@ class PendingSyncSummary:
             or self.prefs_dirty
             or self.conflict
             or self.offline
+            or self.held_progress
         )
 
     def user_message(self) -> str:
@@ -48,6 +50,13 @@ class PendingSyncSummary:
                 config.ui(
                     f"{self.pending_progress} mục tiến độ chưa kịp lưu lên tài khoản",
                     f"{self.pending_progress} progress item(s) not saved to your account yet",
+                )
+            )
+        if self.held_progress:
+            parts.append(
+                config.ui(
+                    f"{self.held_progress} câu trả lời chỉ được giữ trên máy này",
+                    f"{self.held_progress} answer(s) kept only on this PC",
                 )
             )
         if self.prefs_dirty:
@@ -113,6 +122,7 @@ def pending_sync_summary() -> PendingSyncSummary:
                 prefs_dirty=prefs_dirty,
                 conflict=snap.conflict,
                 offline=snap.offline,
+                held_progress=snap.held_progress,
             )
         finally:
             if owned:
@@ -141,6 +151,16 @@ def friendly_sync(label: str) -> FriendlySync:
             config.ui(
                 "Từ vựng và tiến độ đã được lưu vào tài khoản của bạn.",
                 "Your words and progress are saved to your account.",
+            ),
+        )
+    if state == "partial":
+        return FriendlySync(
+            config.ui("Chưa đồng bộ hết", "Partly synced"),
+            config.ui(
+                "Một vài câu trả lời chỉ được giữ trên máy này. "
+                "Mọi thứ khác đã được lưu vào tài khoản.",
+                "Some answers are kept only on this PC. "
+                "Everything else is saved to your account.",
             ),
         )
     if state == "pending":
@@ -182,6 +202,67 @@ def friendly_sync(label: str) -> FriendlySync:
             "Sync is not available right now. Your work is still saved on this PC.",
         ),
     )
+
+
+def sync_sentence(label: str) -> str:
+    """The sentence of ``friendly_sync``. Says which answers stay here and what helps."""
+    sentence = friendly_sync(label).sentence
+    if str(label or "").strip().lower() != "partial":
+        return sentence
+    try:
+        from account_sync_engine import active_engine
+
+        held = active_engine().store.held_progress()
+    except Exception:
+        return sentence
+    answers = _words(item for item in held if item["too_long"] == ["user_answer"])
+    entries = _words(item for item in held if set(item["too_long"]) - {"user_answer"})
+    refused = _words(item for item in held if not item["too_long"])
+    parts = []
+    if answers:
+        parts.append(
+            config.ui(
+                f"Câu trả lời dài hơn 500 ký tự cho {answers} chỉ được giữ trên máy này. "
+                "Lần sau, bạn hãy trả lời ngắn hơn.",
+                f"An answer over 500 characters for {answers} is kept only on this PC. "
+                "Give a shorter answer next time.",
+            )
+        )
+    if entries:
+        parts.append(
+            config.ui(
+                f"Từ hoặc nghĩa dài hơn 500 ký tự: {entries}. Câu trả lời cho mục này chỉ "
+                "được giữ trên máy này. Rút ngắn từ hoặc nghĩa để đồng bộ các câu sau.",
+                f"Word or meaning over 500 characters: {entries}. Its answers are kept only "
+                "on this PC. Shorten the word or its meaning to sync later answers.",
+            )
+        )
+    if refused:
+        parts.append(
+            config.ui(
+                f"Tài khoản chưa nhận câu trả lời cho {refused}, nên câu đó chỉ được giữ "
+                "trên máy này. Ứng dụng sẽ thử lại ở lần mở sau.",
+                f"Your account did not accept an answer for {refused}, so it is kept only on "
+                "this PC. The app will try again the next time you open it.",
+            )
+        )
+    if not parts:
+        return sentence
+    parts.append(
+        config.ui(
+            "Mọi thứ khác đã được lưu vào tài khoản.",
+            "Everything else is saved to your account.",
+        )
+    )
+    return " ".join(parts)
+
+
+def _words(items) -> str:
+    """Up to two words in quotes, shortened, and how many more there are."""
+    words = list(dict.fromkeys(item["word"] for item in items))
+    shown = ", ".join(f"“{word if len(word) <= 30 else word[:29] + '…'}”" for word in words[:2])
+    more = len(words) - 2
+    return shown + (config.ui(f" và {more} từ khác", f" and {more} more") if more > 0 else "")
 
 
 def describe_cloud_sync() -> tuple[str, str]:

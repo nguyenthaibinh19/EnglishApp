@@ -82,7 +82,7 @@ def sync_status_kind(label: str) -> str:
         return "conflict"
     if "offline" in text:
         return "offline"
-    if "pending" in text:
+    if "pending" in text or "partial" in text:
         return "pending"
     if "synced" in text or "caught up" in text:
         return "synced"

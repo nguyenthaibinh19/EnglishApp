@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import config
 from srs import apply_review_to_stats, parse_utc, to_utc_iso, utc_now
+from sync_store import _MAX_ATTEMPT_TEXT, _TEXT_FIELDS
 from vocab_identity import is_vocab_id
 
 DB_FILE = "account_study.db"
@@ -37,6 +38,7 @@ STATUS_PENDING = "Pending"
 STATUS_OFFLINE = "Offline"
 STATUS_CONFLICT = "Conflict"
 STATUS_UNAVAILABLE = "Unavailable"
+STATUS_PARTIAL = "Partial"  # all synced, except answers that the server cannot take
 
 OUTBOX_PENDING = "pending"
 OUTBOX_ACKED = "acked"
@@ -67,6 +69,7 @@ class SyncStatusSnapshot:
     pending_progress: int
     conflict: bool
     offline: bool
+    held_progress: int = 0  # not part of pending_progress
 
 
 _thread_local = threading.local()
@@ -304,6 +307,7 @@ class AccountLocalStore:
         self.user_id = int(user_id)
         self.data_root = data_root
         self._lock = threading.RLock()
+        self._refused_progress: set[str] = set()
         self._conn = connect(self.user_id, data_root)
 
     def close(self) -> None:
@@ -351,7 +355,8 @@ class AccountLocalStore:
             pending_vocab = self._count_pending(
                 (OUTBOX_KIND_VOCAB_PUT, OUTBOX_KIND_VOCAB_DELETE)
             )
-            pending_progress = self._count_pending((OUTBOX_KIND_PROGRESS,))
+            held_progress = len(self._held_progress_unlocked())
+            pending_progress = self._count_pending((OUTBOX_KIND_PROGRESS,)) - held_progress
             conflict = self._has_open_conflict()
             offline = _meta_get(self._conn, "offline") == "1"
             unavailable = _meta_get(self._conn, "server_sync_unavailable") == "1"
@@ -388,6 +393,9 @@ class AccountLocalStore:
                 or not progress_caught
             ):
                 status, detail = STATUS_PENDING, "Upload or download in progress"
+            elif held_progress:
+                status = STATUS_PARTIAL
+                detail = f"{held_progress} answer(s) too long or refused; kept on this PC"
             else:
                 status, detail = STATUS_SYNCED, "Caught up"
             return SyncStatusSnapshot(
@@ -401,6 +409,7 @@ class AccountLocalStore:
                 pending_progress=pending_progress,
                 conflict=conflict or prefs_conflict,
                 offline=offline,
+                held_progress=held_progress,
             )
 
     # --- Vocabulary ---
@@ -1796,6 +1805,87 @@ class AccountLocalStore:
             (LEGACY_CONFLICT_KIND, detail),
         )
 
+    def refuse_progress_upload(self, event_id: str) -> None:
+        """Set one answer aside that the server refused, until sync starts again."""
+        with self._lock:
+            self._refused_progress.add(event_id)
+
+    def forget_refused_uploads(self) -> None:
+        with self._lock:
+            self._refused_progress.clear()
+
+    def held_progress(self) -> List[Dict[str, Any]]:
+        """Answers that stay on this PC, oldest first, with the texts that are too long.
+
+        No ``too_long`` means that the server refused the answer for another reason.
+        """
+        with self._lock:
+            return self._held_progress_unlocked()
+
+    def _held_progress_unlocked(self) -> List[Dict[str, Any]]:
+        # Worked out each time and not stored: the outbox row stays as it is, so an
+        # older app version can read it and a higher limit later releases it.
+        # SQLite only preselects. Its length() of a text stops at a NUL character.
+        too_long = " OR ".join(f"length(CAST(a.{name} AS BLOB)) > ?" for name in _TEXT_FIELDS)
+        rows = self._conn.execute(
+            f"""
+            SELECT o.id, o.event_id, {", ".join("a." + name for name in _TEXT_FIELDS)}
+            FROM outbox o
+            JOIN learning_attempts a ON a.event_id = o.event_id
+            WHERE o.state = ? AND o.kind = ?
+              AND ({too_long} OR o.event_id IN (SELECT value FROM json_each(?)))
+            ORDER BY o.id
+            """,
+            (
+                OUTBOX_PENDING,
+                OUTBOX_KIND_PROGRESS,
+                *[_MAX_ATTEMPT_TEXT] * len(_TEXT_FIELDS),
+                json.dumps(sorted(self._refused_progress)),
+            ),
+        ).fetchall()
+        held = []
+        for row in rows:
+            fields = [name for name in _TEXT_FIELDS if len(row[name]) > _MAX_ATTEMPT_TEXT]
+            if fields or row["event_id"] in self._refused_progress:
+                held.append(
+                    {
+                        "outbox_id": int(row["id"]),
+                        "event_id": row["event_id"],
+                        "word": row["word_snapshot"],
+                        "too_long": fields,
+                    }
+                )
+        return held
+
+    def _overtaken_unlocked(self, confirmed: Optional[sqlite3.Row], uncovered: list) -> set:
+        """Held answers of one word that are older than the account's latest answer.
+
+        They can never be part of the account's progress, so without this they would
+        reset the streak and the due date after every later answer.
+        """
+        if confirmed is None:
+            return set()
+        held = {item["event_id"] for item in self._held_progress_unlocked()}
+        latest = self._conn.execute(
+            """
+            SELECT a.received_at, o.id AS outbox_id
+            FROM learning_attempts a LEFT JOIN outbox o ON o.event_id = a.event_id
+            WHERE a.event_id = ?
+            """,
+            (confirmed["last_event_id"],),
+        ).fetchone()
+        if not held or latest is None:
+            return set()
+
+        def older(row) -> bool:
+            if latest["outbox_id"] is not None:  # both were answered on this PC
+                return row["outbox_id"] < latest["outbox_id"]
+            answered = parse_utc(row["outbox_created_at"])
+            received = parse_utc(latest["received_at"])
+            return bool(answered and received and answered <= received)
+
+        return {row["event_id"] for row in uncovered if row["event_id"] in held and older(row)}
+
     def acknowledge_progress_upload(self, event_id: str, body: dict) -> None:
         """Mark outbox acked and apply progress_after without moving the download cursor."""
         progress_after = body.get("progress_after") or {}
@@ -2458,9 +2548,13 @@ class AccountLocalStore:
         # due_at to received_at rather than the guest timestamp.
         if any(_legacy_pending(row) for row in uncovered):
             uncovered.sort(key=lambda row: int(row["outbox_id"]))
+        overtaken = self._overtaken_unlocked(confirmed, uncovered)
         for attempt in uncovered:
             mastered = bool(int(attempt["mastered"]))
             stats["seen"] += 1
+            if attempt["event_id"] in overtaken:
+                stats["correct" if mastered else "wrong"] += 1
+                continue
             if mastered:
                 stats["correct"] += 1
                 stats["streak"] += 1

@@ -13,6 +13,7 @@ from account_local_store import (
     OUTBOX_KIND_PROGRESS,
     OUTBOX_KIND_VOCAB_DELETE,
     OUTBOX_KIND_VOCAB_PUT,
+    STATUS_PARTIAL,
     STATUS_PENDING,
     STATUS_SYNCED,
     STATUS_UNAVAILABLE,
@@ -78,6 +79,7 @@ class AccountSyncEngine:
         # have persisted unavailable=1; that must not permanently block a future
         # authorized Sync pilot after login/account switch/engine restart.
         self.store.set_server_sync_unavailable(False)
+        self.store.forget_refused_uploads()
 
     def start(self) -> None:
         with self._lock:
@@ -107,7 +109,11 @@ class AccountSyncEngine:
     def status(self) -> SyncStatusSnapshot:
         snapshot = self.store.status()
         failures = self._file_failures
-        if not failures or snapshot.status not in {STATUS_SYNCED, STATUS_PENDING}:
+        if not failures or snapshot.status not in {
+            STATUS_SYNCED,
+            STATUS_PARTIAL,
+            STATUS_PENDING,
+        }:
             return snapshot
         # The store may look caught up although the last cycle did not finish.
         return replace(
@@ -240,9 +246,19 @@ class AccountSyncEngine:
                 break
 
     def _push_progress(self) -> None:
+        held = {item["event_id"] for item in self.store.held_progress()}
         for item in self.store.pending_outbox(OUTBOX_KIND_PROGRESS):
+            if item["event_id"] in held:
+                continue
             event = item["payload"]
-            body = self.client.accept_progress(event)
+            try:
+                body = self.client.accept_progress(event)
+            except SyncClientError as error:
+                if error.status != 400:
+                    raise
+                # The server will not take this answer as it is. The others go on.
+                self.store.refuse_progress_upload(item["event_id"])
+                continue
             self.store.acknowledge_progress_upload(item["event_id"] or item["operation_id"], body)
 
     def _pull_progress(self) -> None:

@@ -1,6 +1,6 @@
 # An answer longer than 500 characters must not block sync
 
-> Status: **PROPOSED, not merged, not released** (Tech Lead review 2026-12-26, Section 7, P1 before the next desktop release). Desktop only. The server, its database and the sync contract do not change.
+> Status: **IMPLEMENTED and tested on Linux; not reviewed, not merged, not released.** Windows and the packaged EXE are not tested (Tech Lead review 2026-12-26, Section 7, P1 before the next desktop release). Desktop only. The server, its database and the sync contract do not change.
 
 ## The problem
 
@@ -40,5 +40,10 @@ ADR-022 lists an over-long answer under "Conflict / Action required". This keeps
 
 ## Known limits
 
+- **Older bug, needs its own fix and review:** `_rebuild_provisional_unlocked` in `app/account_local_store.py` counts an uploaded answer again when the account has a newer one for the same word (`o.ack_state_version < confirmed_version`; ADR-022 defines the opposite). On `main` at `10ffbd8`, four correct answers to one word, each synced, give 7 answers and streak 7 on that PC and 4 and 4 in the account, so the word comes back too late. This change neither causes nor corrects it.
 - Found by reading the code, not fixed here: a *vocabulary* upload that the server refuses (for example a saved word over 32 KB) also ends the round.
 - How many learners have such an answer is not known. No production data was looked at.
+
+## Tests
+
+`tests/test_oversized_answer_sync.py` runs the real client, sync worker and account server on localhost: the reported case, each text field, Unicode at the limit, existing outboxes, offline and reconnect, a lost reply, account switching, other refusals, the local schedule and the texts for the learner.
