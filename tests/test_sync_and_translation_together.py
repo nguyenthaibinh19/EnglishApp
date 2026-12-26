@@ -8,6 +8,7 @@ Invented accounts, a server on this computer and a provider that only writes dow
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -19,7 +20,9 @@ online_translation = pytest.importorskip(
 if not hasattr(pytest.importorskip("dictionary"), "clear_own_translations"):
     pytest.skip("needs saved translations per person", allow_module_level=True)
 
+import account_local_store
 import account_session
+import account_sync_engine
 import config
 import dictionary
 import online_translation_ui
@@ -258,6 +261,43 @@ def test_deleting_translations_leaves_the_other_account(pc, provider):
     allow(False)
     assert look_up() == ["xe"]
     assert len(provider) == 2
+
+
+# ---------- an answer that is too long to sync ----------
+
+
+@pytest.mark.skipif(
+    not hasattr(account_local_store, "STATUS_PARTIAL"), reason="needs held answers"
+)
+def test_a_long_answer_waits_for_the_notice_and_then_only_it_stays_here(
+    root, pc, provider  # noqa: F811
+):
+    long = "ế" * 501
+    pc.sign_in("alice", read=False)
+    allow()
+    look_up()
+    pc.answer("huis", [long, "huiss"])
+    assert maybe_start_account_sync() is None
+    assert pc.sent == []
+    assert account_session.describe_cloud_sync()[0] == account_session.NOTICE_STATE
+
+    read_on(root)
+    engine = account_sync_engine.active_engine()
+    until = time.monotonic() + 10
+    while engine.status().status != account_local_store.STATUS_PARTIAL:
+        assert time.monotonic() < until, engine.status()
+        time.sleep(0.02)
+    uploaded = json.dumps([payload for _t, _p, payload in pc.sent], ensure_ascii=False)
+    assert "huiss" in uploaded
+    assert long not in uploaded
+    assert pc.answers_here() == [long, "huiss"]
+
+    # Deleting translations does not touch it, and the next account hears nothing of it.
+    dictionary.clear_own_translations(online_translation.context())
+    assert len(engine.store.held_progress()) == 1
+    pc.sign_in("bob")
+    pc.settle()
+    assert pc.answers_here() == []
 
 
 # ---------- the screens ----------
