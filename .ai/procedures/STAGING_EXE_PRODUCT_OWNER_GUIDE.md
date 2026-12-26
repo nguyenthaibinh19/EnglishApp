@@ -37,7 +37,7 @@ Do **not** replace or delete:
 
 If no staging account server is running, use a **localhost** test server (`http://127.0.0.1:8765`). This guide does not authorize contacting the live production backend.
 
-Cloud Sync production remains **OFF**. A staging EXE that cannot verify the server feature flag should show Disabled / Unavailable / Unknown — not Synced.
+Cloud Sync production was **OFF** when this guide was written and is now on ([deployment_state.md](../deployment_state.md)). A staging EXE that cannot verify the server feature flag should show Disabled / Unavailable / Unknown — not Synced.
 
 ## Smoke steps
 
@@ -53,4 +53,4 @@ Cloud Sync production remains **OFF**. A staging EXE that cannot verify the serv
 - 18C.1 CLOSED
 - 18C.2 CLOSED
 - 18B.9 PAUSED, NOT CLOSED
-- Production Cloud Sync OFF
+- Production Cloud Sync OFF (at that time)

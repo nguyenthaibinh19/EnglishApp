@@ -1,5 +1,7 @@
 # Sync database operations
 
+> **Current state:** Cloud Sync is on and the monitor verified a sync backup on 2026-12-22 (Owner-confirmed, [deployment_state.md](../deployment_state.md)).
+
 ## Historical observation — 2026-11-24, not rechecked on 2026-11-27
 
 On 2026-11-24, production Cloud Sync was on. `STUDY_SYNC_ENABLED` was exactly `1`. `language-guard-sync-backup.timer` was recorded as enabled and active: `04:45:00 UTC`, `Persistent=true`, `RandomizedDelaySec=10m`. The verifier timer was `08:00:00 Europe/Amsterdam`, after that backup window. The accounts backup timer was separate and was not changed. Backup files were mode `0600` in `/var/backups/language-guard/study-sync`, and that directory was mode `0700`. The verifier reads them through its read-only bind, not by widening those modes. The first natural timer run had not occurred when this note was written. That schedule was not rechecked on 2026-11-27. The manual snapshot and the deployed HTTP hashes are in [PHASE-18D.2B-production-backend-sync-backup.md](../plans/PHASE-18D.2B-production-backend-sync-backup.md).

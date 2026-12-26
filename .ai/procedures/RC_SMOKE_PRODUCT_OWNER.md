@@ -9,7 +9,7 @@ Distinguish revisions:
 - Phase **20.3A** production-shaped RC source is **merged** on canonical main and remains **unreleased**.
 - Phase **20.3B R4** activation-safety implementation is **unmerged** on PR #46. Independent preflight acceptance is not launch permission.
 
-## Current R4 procedure (unmerged PR #46; not authorized to execute)
+## Current R4 procedure (PR #46, merged at `7230ab0`; not authorized to execute)
 
 Use this section only after a separately scoped Owner brief. Do not follow the historical `dist-rc` / generic `LG_DATA_DIR` checklist below for R4.
 

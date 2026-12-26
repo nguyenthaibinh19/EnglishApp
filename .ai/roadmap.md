@@ -2,22 +2,24 @@
 
 Directional plan — **not** a rigid release commitment. HOT compact view (~8–12 KB). Older checkpoint narratives: Git `3c116b2497ccb7f61d31dc05852dd12250bfebbf:.ai/roadmap.md` and [archive/INDEX.md](archive/INDEX.md).
 
-## Now (2026-12-24)
+## Now (2026-12-25)
 
 | Priority | Status | Notes |
 |----------|--------|-------|
 | **Public product (`v1.8.0`)** | **RELEASED** (Owner-authorized, 2026-12-24) | PR [#65](https://github.com/nguyenthaibinh19/EnglishApp/pull/65). Optional screen lock, fox reminder, Start Menu and desktop shortcuts, reinstall fix. [Record](plans/DESKTOP-v1.8.0-RELEASE.md) |
 | **Earlier release (`v1.7.0`)** | **RELEASED** (Owner-authorized, 2026-12-24) | PR [#62](https://github.com/nguyenthaibinh19/EnglishApp/pull/62). Redesign, own language first, sync and settings fixes, one running copy, restart after an update. [Record](plans/DESKTOP-v1.7.0-RELEASE.md) |
-| **Earlier release (`v1.6.1`)** | **RELEASED** (Owner-authorized, 2026-12-20) | Merged PR #46 (`7230ab0`) + PR #47 (`9c5bfed…`) + PR #48 (`d1ab6b026a0b`, Tech Lead accepted impl `385292eb441f`). Includes CustomTkinter UI unification, unified single-exercise Adaptive Vocabulary for unlocked and locked ScreenGuard sessions, Dutch A1 Sentence Practice (unlocked), device-local practice/sentence persistence, Phase 20.3B R4 activation-safety preflight, and Reading Hybrid Contextual Lemmatization (F1–F6 + B1–B3 + C1–C2). Independent Codex QA, Gate 3 rollback-reader closure, and VPS `/api/lemmatize` rollout remain unrun/deferred. |
+| **Earlier release (`v1.6.1`)** | **RELEASED** (Owner-authorized, 2026-12-20) | Merged PR #46 (`7230ab0`) + PR #47 (`9c5bfed…`) + PR #48 (`d1ab6b026a0b`, Tech Lead accepted impl `385292eb441f`). Includes CustomTkinter UI unification, unified single-exercise Adaptive Vocabulary for unlocked and locked ScreenGuard sessions, Dutch A1 Sentence Practice (unlocked), device-local practice/sentence persistence, Phase 20.3B R4 activation-safety preflight, and Reading Hybrid Contextual Lemmatization (F1–F6 + B1–B3 + C1–C2). Independent Codex QA, Gate 3 rollback-reader closure, and VPS `/api/lemmatize` rollout were unrun/deferred at that release; the route is part of the backend set deployed since. |
 | **App redesign to match the website (PR [#57](https://github.com/nguyenthaibinh19/EnglishApp/pull/57), [#58](https://github.com/nguyenthaibinh19/EnglishApp/pull/58))** | **RELEASED in v1.7.0** (merged 2026-12-23) | Desktop only. [ADR-028](decisions/ADR-028-learner-facing-presentation.md) |
 | **Desktop release stabilization (PR [#59](https://github.com/nguyenthaibinh19/EnglishApp/pull/59), [#60](https://github.com/nguyenthaibinh19/EnglishApp/pull/60), [#61](https://github.com/nguyenthaibinh19/EnglishApp/pull/61))** | **RELEASED in v1.7.0** (merged 2026-12-23) | Closed by the Tech Lead. Open points: [ACTIVE_HANDOFF.md](agent_playbook/ACTIVE_HANDOFF.md) Section 4 |
 | **Optional screen lock and fox reminder (PR [#63](https://github.com/nguyenthaibinh19/EnglishApp/pull/63), [#64](https://github.com/nguyenthaibinh19/EnglishApp/pull/64))** | **RELEASED in v1.8.0** | Tech Lead accepted. Desktop only. [ADR-029](decisions/ADR-029-optional-screen-lock.md), [ADR-030](decisions/ADR-030-fox-reminder.md) |
 | **Next desktop release: v1.8.1** | **NOT STARTED**, no brief | Candidate: update by opening a newer EXE. P2: lock on every monitor, Emergency exit on the locked "Write a sentence" page. Maintenance: installation tests on Linux. [Record](plans/DESKTOP-v1.8.0-RELEASE.md) |
 | **Microsoft Store / MSIX compatibility** | **FEASIBILITY SPIKE authorized** (Tech Lead, 2026-12-24) on a separate experimental branch; not part of v1.8.0 | Points to examine: Near-term item 5 |
 | **P2: desktop memory growth** | **BACKLOG**, not started | CustomTkinter keeps each closed window with its whole screen in `ScalingTracker.window_widgets_dict`. Older than PR #59; needs its own PR |
-| **Free Public Beta backend (PR #50, #51)** | **LIVE, registration OPEN** (Owner-confirmed, 2026-12-23) | Evidence: `PUBLIC_REGISTRATION_ENABLED=1`, `CADDY_SIGNUP_GATE_REMOVED`, `FREE_PUBLIC_BETA_LIVE`; not checked by an agent. GDPR decisions D1–D8 are not recorded as answered. History: deployed dark on 2026-12-22 (`7994dc59f467`), private signup gate Owner-verified from cellular (flag `0`). The order planned then was: GDPR decisions D1–D8 ([register](plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md), open); final QA of the 18+ website and staging behind the preview (separate agent); Owner-authorized private registration smoke; Owner decision to make the website public; separate Owner decision on public registration. [Runbook](procedures/PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md) Sections 3–4 |
-| **First post-launch maintenance patch (GDPR)** | **OPEN, high priority. Code merged (PR #55), NOT DEPLOYED** | **GDPR-RET-01** expired OTP, session, rate-limit and quota clean-up; **GDPR-ERASE-01** explicit SQLite `secure_delete`; **GDPR-LOG-01** operational log retention. Deferred by the Owner on 2026-12-22, needs Tech Lead approval to start. [Details](procedures/GDPR_OPERATIONS.md) Section 1.3 |
-| **Reading Hybrid Lemmatization** | **MERGED & RELEASED in `v1.6.1`** (PR [#48](https://github.com/nguyenthaibinh19/EnglishApp/pull/48) `d1ab6b026a0b`) | Shipped desktop Tier 1 conservative offline lemmatizer & dictionary lookup + provenance-safe editable Save popup + ScreenGuard-safe overlay + account-bound explicit `AI refine` client/server contract. Separate VPS deploy of `/api/lemmatize` remains gated on persistent rate limits & quotas, global OpenAI spending safeguards, and Caddy edge protection/timeouts. |
+| **Free Public Beta** | **LIVE, registration OPEN** (Owner-confirmed, 2026-12-23) | Backend and website versions: [deployment_state.md](deployment_state.md). History of the launch steps: [runbook](procedures/PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md) Sections 3–4 |
+| **First maintenance release (PR [#54](https://github.com/nguyenthaibinh19/EnglishApp/pull/54), [#55](https://github.com/nguyenthaibinh19/EnglishApp/pull/55))** | **DEPLOYED** (Owner-confirmed, 2026-12-22) | Backup monitor, clean-up of expired rows, secure deletion, log privacy. Do not deploy again. Residual points: [GDPR_OPERATIONS.md](procedures/GDPR_OPERATIONS.md) Section 1.3 |
+| **Privacy follow-up of the L1 audit** | **OPEN, high priority** | Items 1, 3 and the online part of 4 authorized for review on 2026-12-26, in two separate pull requests. The rest needs its own brief. List below |
+| **Cloud Sync product direction** | **DECIDED** (Owner, 2026-12-25), not implemented | Automatic sync, clear information before sign-in, exact mistakes on every device. [ADR-033](decisions/ADR-033-automatic-sync-and-cross-device-mistakes.md) |
+| **Reading Hybrid Lemmatization** | **MERGED & RELEASED in `v1.6.1`** (PR [#48](https://github.com/nguyenthaibinh19/EnglishApp/pull/48) `d1ab6b026a0b`) | Shipped desktop Tier 1 conservative offline lemmatizer & dictionary lookup + provenance-safe editable Save popup + ScreenGuard-safe overlay + account-bound explicit `AI refine` client/server contract. The server route is part of the backend set deployed since. |
 | **Phase 20.3A production RC** | **CLOSED** on main | `APP_20D3A_ARCHITECT_ACCEPTED_CLOSED`; PR [#45](https://github.com/nguyenthaibinh19/EnglishApp/pull/45) `81b53d7…`. [Plan](plans/PHASE-20.3-production-activation-checklist.md) |
 | **Phase 20.3B** | Preflight R4 accepted & **MERGED** (`7230ab0`) | PR #46 merged into `main`. Deferred Gate 3 (`APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED`) and 7 Windows symlink/handle skips remain recorded as UNVERIFIED. [Checklist](plans/PHASE-20.3B-production-connected-validation-checklist.md) |
 | Knowledge lifecycle V1 | **Architect-accepted closed** | `APP_KNOWLEDGE_LIFECYCLE_V1_ARCHITECT_ACCEPTED_CLOSED` |
@@ -28,13 +30,34 @@ Directional plan — **not** a rigid release commitment. HOT compact view (~8–
 | AI Memory **in product** | NOT AUTHORIZED | External read-only MCP pilot **is** approved |
 | Taste Skill | NOT AUTHORIZED | [AI-TOOLCHAIN…](plans/AI-TOOLCHAIN-SECURITY-AND-LOCAL-MEMORY.md) |
 
+## Privacy follow-up (L1 audit, 2026-12-25)
+
+Every item is **OPEN**. On 2026-12-26 the Owner authorized work for review on items 1 and 3 (one pull request) and on the online part of item 4 (D3, another one). No other item is authorized to start. This list is a public summary; the detailed report stays with the Owner. Legal decisions D1–D9: [register](plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md) Section 5.
+
+| # | Item | Notes |
+|---|---|---|
+| 1 | Information about automatic synchronization before sign-in | ADR-033 point 4 and its note of 2026-12-26. App and website |
+| 2 | Data minimization that keeps the Mistake Book on every device | ADR-033 points 5 to 9. Necessity assessment open |
+| 3 | Upload of answers that waited offline | Part of item 1. The answers are not to be removed (ADR-033 point 8) |
+| 4 | Local dictionary and sentence-translation cache, shared by everyone who uses the same Windows account | D3 for the online service |
+| 5 | Controls to remove local data from a PC | Server erasure does not reach the PC |
+| 6 | Completeness of the GDPR access export | [GDPR_OPERATIONS.md](procedures/GDPR_OPERATIONS.md) Section 2.4 |
+| 7 | Notification and handling of GDPR requests | No alert today; weekly manual check |
+| 8 | Provider and international transfer verification | D3, D4, D8. Enquiries sent 2026-12-25, answers pending |
+| 9 | Backup restoration and reconciliation of erased accounts | Procedure exists; not exercised on production |
+| 10 | Learning attempts with an oversized answer may block later synchronization | Fix without shortening or dropping the answer (ADR-022, ADR-033) |
+| 11 | Account inactivity and retention periods | D5 and D6 decided by the Owner; to be carried out and checked |
+| 12 | Independent legal review | Includes D1 and D2 |
+
+Not authorized: visitor analytics, IP-based visitor tracking, behavioural research collection, dataset export and any training pipeline.
+
 ## Released v1.6.0 scope (merged on `main`)
 
 Shipped in `v1.6.0` (Owner-authorized 2026-12-20): CustomTkinter UI unification, unified single-exercise Adaptive Vocabulary across both unlocked and locked ScreenGuard sessions (purpose-aware LRU rotation, exercise completion separate from SRS mastery, practice-only `FUTURE` fallback and `free_review`, exception-safe terminal finalization, resilient Emergency Exit), optional Dutch A1 Sentence Practice (unlocked), device-local practice/sentence persistence, existing account/vocab sync contracts, and ADR-025/Phase 20.3B R4 runtime authorization.
 
 **Still deferred / open:** Gate 3 v1.5.0 rollback-reader closure (`APP_20D3B_UPGRADE_ROLLBACK_READER_CLOSURE_UNVERIFIED`); 7 R4 Windows symlink/handle preflight skips; full C-APP-AI-001 structured sentence wire extension; live AI grading as default; independent Codex QA (not run prior to Owner release).
 
-## Closed learning work (merged / unreleased)
+## Closed learning work (released in v1.6.0)
 
 | Phase | Merge | Plan |
 |------:|-------|------|
@@ -52,8 +75,8 @@ Accepted UX direction (spec): [PHASE-19.1…](plans/PHASE-19.1-ux-redesign-spec.
 ## Account / sync / ops (stable facts)
 
 - **18C.1 / 18C.2 / 18C.3B CLOSED** (Architect-accepted).
-- **Cloud Sync:** historical pilot observation **ON** (2026-11-24); **not rechecked** 2026-11-27; further activation/timer changes still **Owner-gated**. Do not equate that observation with a current verified reading or with release authorization.
-- Sync-backup timer stays **disabled** unless Owner-authorized; natural `SKIPPED` ≠ successful restore; same-VPS sync backup ≠ off-box recovery.
+- **Cloud Sync: ON** (Owner-confirmed 2026-12-22, [deployment_state.md](deployment_state.md)); flag and timer changes stay **Owner-gated**.
+- The sync-backup timer was enabled by the Owner on 2026-11-24; natural `SKIPPED` ≠ successful restore; same-VPS sync backup ≠ off-box recovery.
 - Trial roots (`.local\20d1-candidate\`, `.local\20d2-readiness\`, prior RC AppData) are **not** production data.
 - Windows installation safety: [ADR-023](decisions/ADR-023-windows-installation-safety.md). Startup `--lock` hotfix still **DEFERRED** (undiagnosed).
 - Off-box map (paused): [PHASE-18B.9-offbox-status.md](plans/PHASE-18B.9-offbox-status.md). FAIL/UNSAFE pointers: [NEGATIVE_KNOWLEDGE.md](agent_playbook/NEGATIVE_KNOWLEDGE.md).

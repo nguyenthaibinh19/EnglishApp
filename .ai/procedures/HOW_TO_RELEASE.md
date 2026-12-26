@@ -27,6 +27,7 @@ There is no automated GitHub Actions release workflow in-tree as of this writing
 
 ## Server / account
 
+- **A desktop release does not deploy the backend, and a backend deployment does not release the app.** Record each in [deployment_state.md](../deployment_state.md).
 - Account server runs separately (Hetzner); production OpenAI key lives in server `.env`, not in the desktop build.
 - Manual VPS deploy/restart steps are **operator knowledge** — not automated in this repository. Do not invent a deploy script here if none exists.
 

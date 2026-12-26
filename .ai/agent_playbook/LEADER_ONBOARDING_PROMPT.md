@@ -28,7 +28,7 @@ This file (.ai/agent_playbook/LEADER_ONBOARDING_PROMPT.md) is the permanent onbo
 
 1) Read the latest Personal AI Brain Web Brief (Owner-provided file when MCP is unavailable) or MCP memory_briefing if available.
 2) Verify live GitHub: origin/main, active branch, open PR(s), and relevant SHAs. Prefer live Git over Memory.
-3) Recover .ai/current_state.md and .ai/agent_playbook/ACTIVE_HANDOFF.md from the applicable branch (usually main; use review-branch copies only for pending work).
+3) Recover .ai/current_state.md, .ai/deployment_state.md (what is merged, released and deployed: three separate facts) and .ai/agent_playbook/ACTIVE_HANDOFF.md from the applicable branch (usually main; use review-branch copies only for pending work).
 4) Read HOT documents; retrieve only relevant WARM knowledge (invariants index → full ADRs/plans as needed).
 5) Before consequential decisions, read full applicable invariants/ADRs plus relevant source and tests.
 6) Use COLD archive only for explicit historical investigation.
