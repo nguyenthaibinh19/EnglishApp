@@ -718,7 +718,7 @@ def test_f4_voluntary_consent_toggle_and_data_requests(beta_server):
     )
     assert s_acc == 200
     assert b_acc["request_type"] == "access"
-    assert b_acc["contact"] == "mrbin12192003@gmail.com"
+    assert b_acc["contact"] == "privacy@langstudyguard.com"
 
     s_del, b_del = _post(
         f"{base}/api/account/data-request", {"request_type": "deletion"}, token=token
@@ -769,6 +769,6 @@ def test_resend_sender_builds_verified_eu_sender_payload_without_network(monkeyp
     assert captured["url"] == "https://api.resend.com/emails"
     assert captured["auth"] == "Bearer synthetic_test_key_never_real"
     assert captured["payload"]["from"] == "LangStudyGuard <noreply@notify.langstudyguard.com>"
-    assert captured["payload"]["reply_to"] == "mrbin12192003@gmail.com"
+    assert captured["payload"]["reply_to"] == "support@langstudyguard.com"
     assert captured["payload"]["to"] == ["learner@example.com"]
 

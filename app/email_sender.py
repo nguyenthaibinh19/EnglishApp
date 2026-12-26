@@ -20,7 +20,7 @@ from typing import List, Optional
 
 
 DEFAULT_EMAIL_FROM = "LangStudyGuard <noreply@notify.langstudyguard.com>"
-DEFAULT_EMAIL_REPLY_TO = "mrbin12192003@gmail.com"
+DEFAULT_EMAIL_REPLY_TO = "support@langstudyguard.com"
 
 
 class EmailDeliveryError(RuntimeError):
