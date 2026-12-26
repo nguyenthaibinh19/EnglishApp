@@ -67,10 +67,12 @@ def _paragraphs(who: str) -> tuple:
             "Your PC then sends MyMemory the word or sentence and the language pair. "
             "MyMemory also receives your IP address.",
         ),
+        # This text and the last one were approved word for word by the Tech Lead.
         config.ui(
-            "MyMemory có thể lưu nội dung này trong thời gian dài và dùng để cải thiện dịch vụ "
-            "của họ.",
-            "MyMemory may keep this text for a long time and use it to improve its services.",
+            "Theo điều khoản của MyMemory, nội dung gửi đến dịch vụ có thể được lưu giữ lâu "
+            "dài và sử dụng để cải thiện dịch vụ.",
+            "Under MyMemory’s terms, submitted content may be stored long-term and used to "
+            "improve services.",
         ),
         config.ui(
             "Tránh gửi thông tin cá nhân hoặc nhạy cảm.",
@@ -83,10 +85,11 @@ def _paragraphs(who: str) -> tuple:
             f"only to {person} on this PC.",
         ),
         config.ui(
-            "Khi bạn rút lại quyền, app ngừng gửi nội dung mới. Việc đó không xóa nội dung "
-            "MyMemory đã nhận và các bản dịch đã lưu trên máy này.",
-            "After you withdraw, the app sends nothing new. Withdrawing does not delete what "
-            "MyMemory has already received or the translations saved on this PC.",
+            "Việc rút lại quyền sẽ ngăn các yêu cầu dịch trực tuyến mới. Thao tác này không "
+            "tự động xóa nội dung đã gửi cho MyMemory hoặc các bản dịch đã lưu trên máy.",
+            "Withdrawing permission prevents new online translation requests. It does not "
+            "automatically delete content previously sent to MyMemory or translations saved on "
+            "your device.",
         ),
     )
 
@@ -200,14 +203,16 @@ def run_lookup(widget: tk.Misc, work, on_success, on_error, still_wanted=lambda:
     """Run ``work(permit)`` in the background. The first online lookup asks for permission.
 
     ``work`` looks on this PC first. The lookup belongs to the person and the sign-in of
-    this click. After a change of either, or a withdrawal, nothing is asked, sent or shown
-    for it. A result that was found on this PC needs no permission.
+    this click: after a change of either, nothing is asked, sent or shown for it. After a
+    withdrawal, only a result that was found on this PC is still shown.
     """
     asked_by = online_translation.context()
 
     def start(permit, may_ask: bool):
         def succeeded(value):
-            if permit is not None and permit.used and not online_translation.is_valid(permit):
+            changed = online_translation.context() != asked_by
+            online = permit is not None and permit.used
+            if changed or (online and not online_translation.is_valid(permit)):
                 on_error(dictionary.permission_error(asked_by))
             else:
                 on_success(value)

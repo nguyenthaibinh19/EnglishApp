@@ -402,7 +402,8 @@ def there_and_back():
 
 
 IDENTITY_CHANGES = [other_account, signed_out, same_account_again, there_and_back]
-CHANGES = [withdraw, withdraw_and_allow_again, *IDENTITY_CHANGES]
+PERMISSION_CHANGES = [withdraw, withdraw_and_allow_again]
+CHANGES = [*PERMISSION_CHANGES, *IDENTITY_CHANGES]
 REFUSED = (dictionary.OnlineLookupNeedsPermission, dictionary.OnlineLookupOutdated)
 
 
@@ -717,6 +718,21 @@ def test_a_saved_translation_needs_no_permission(root, person, wire, at_once):
     assert notice(root) is None and wire.requests == []
 
 
+# The Tech Lead's text of 2026-12-26, word for word.
+APPROVED_VI = (
+    "Theo điều khoản của MyMemory, nội dung gửi đến dịch vụ có thể được lưu giữ lâu dài và sử "
+    "dụng để cải thiện dịch vụ.",
+    "Việc rút lại quyền sẽ ngăn các yêu cầu dịch trực tuyến mới. Thao tác này không tự động xóa "
+    "nội dung đã gửi cho MyMemory hoặc các bản dịch đã lưu trên máy.",
+)
+APPROVED_EN = (
+    "Under MyMemory’s terms, submitted content may be stored long-term and used to improve "
+    "services.",
+    "Withdrawing permission prevents new online translation requests. It does not automatically "
+    "delete content previously sent to MyMemory or translations saved on your device.",
+)
+
+
 @pytest.mark.parametrize("native", ["vi", "en"])
 @pytest.mark.parametrize("provider", [False, True], ids=["not approved", "approved"])
 def test_the_notice_says_what_it_must(root, data, links, native, provider, monkeypatch):
@@ -725,9 +741,9 @@ def test_the_notice_says_what_it_must(root, data, links, native, provider, monke
     window = online_translation_ui.open_notice(root)
     text = shown(window)
     for part in ("MyMemory", "IP", "LangStudyGuard") + (
-        ("cặp ngôn ngữ", "nhạy cảm", "Cài đặt", "thời gian dài", "cải thiện dịch vụ", "không xóa")
+        ("cặp ngôn ngữ", "nhạy cảm", "Cài đặt", *APPROVED_VI)
         if native == "vi"
-        else ("language pair", "sensitive", "Settings", "long time", "improve", "does not delete")
+        else ("language pair", "sensitive", "Settings", *APPROVED_EN)
     ):
         assert part in text
     allow_label = config.ui(ALLOW, "Allow online translation")
@@ -961,14 +977,23 @@ def test_an_online_result_is_checked_again_before_it_is_shown(
     assert notice(root) is None and len(wire.requests) == 1
 
 
-@pytest.mark.parametrize("change", CHANGES)
-@BUTTONS
-def test_a_saved_result_is_shown_after_any_change(
-    root, data, approved, wire, steps, change, button
-):
-    as_account("alice", 1, True)
+def save_on_this_pc():
     dictionary._store_cache("nl", "fiets", ["xe đạp"])
     dictionary._phrase_put("nl", "vi", SENTENCE, "xe đạp")
+
+
+@pytest.fixture(params=[False, True], ids=["not approved", "approved"])
+def either_provider(request, monkeypatch):
+    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_APPROVED", request.param)
+
+
+@pytest.mark.parametrize("change", PERMISSION_CHANGES)
+@BUTTONS
+def test_a_saved_result_is_shown_after_a_withdrawal(
+    root, person, either_provider, wire, steps, change, button
+):
+    allow()
+    save_on_this_pc()
     pop = listening(root)
     press(pop, button)
     steps()
@@ -976,6 +1001,49 @@ def test_a_saved_result_is_shown_after_any_change(
     steps()
     assert "xe đạp" in shown(pop)
     assert wire.requests == []
+
+
+def guest_there_and_back():
+    as_account("alice", 1)
+    as_guest()
+
+
+# who asks, and what changes before the window hears of the saved result
+IDENTITY_CASES = {
+    "account to account": (lambda: as_account("alice", 1), lambda: as_account("bob", 2)),
+    "guest to account": (as_guest, lambda: as_account("alice", 1)),
+    "account to guest": (lambda: as_account("alice", 1), as_guest),
+    "same account again": (lambda: as_account("alice", 1), same_account_again),
+    "account there and back": (lambda: as_account("alice", 1), there_and_back),
+    "guest there and back": (as_guest, guest_there_and_back),
+}
+
+
+@pytest.mark.parametrize("asks, change", IDENTITY_CASES.values(), ids=IDENTITY_CASES.keys())
+@pytest.mark.parametrize("moment", ["before the worker", "after the worker"])
+@BUTTONS
+def test_a_saved_result_is_not_shown_to_the_next_person(
+    root, data, either_provider, wire, steps, asks, change, moment, button
+):
+    save_on_this_pc()
+    asks()
+    pop = listening(root)
+    press(pop, button)
+    if moment == "before the worker":
+        change()
+        steps()
+    else:
+        steps()
+        change()
+    steps()
+    assert "xe đạp" not in shown(pop)
+    assert OUTDATED in shown(pop)
+    # Nothing is lost: the next click finds it on this PC, without a request.
+    press(pop, button)
+    steps()
+    steps()
+    assert "xe đạp" in shown(pop)
+    assert notice(root) is None and wire.requests == []
 
 
 # ---------- Settings ----------
