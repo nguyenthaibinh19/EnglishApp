@@ -14,11 +14,11 @@ So today nothing is sent. No other translation service replaces MyMemory.
 - Off until chosen, for new and upgrading learners. Kept in `settings.json` under `online_translation`, apart for Guest and for each account ID, with the answer, the notice version and the time (UTC). It is not an account preference and is never synced.
 - No clear yes means no: a damaged record, another notice version, an unknown account ID or an unreadable file. A damaged `settings.json` is left as it is.
 - A withdrawal counts at once. When it cannot be saved, it still counts until the app closes, and the learner is told.
-- Raise `online_translation.NOTICE_VERSION` when the notice changes in a way that needs a new yes.
+- Raise `online_translation.NOTICE_VERSION` when the notice changes in a way that needs a new yes. Version 2 added the retention and withdrawal sentences. **Their wording is a draft until the Tech Lead confirms it.** Version 1 was never released.
 
 ## The notice
 
-`online_translation_ui.open_notice`, Vietnamese and English. It opens at the first "Translate word", "Translate sentence" or "Save word" that finds nothing on this PC. It names what is sent, warns about personal information, and links the Privacy Policy and the MyMemory Terms. The two answers look the same and none is preselected. Closing it decides nothing, so the next use asks again. "Not now" is remembered; Settings can change it.
+`online_translation_ui.open_notice`, Vietnamese and English. It opens at the first "Translate word", "Translate sentence" or "Save word" that finds nothing on this PC. It names what is sent, warns about personal information, says that MyMemory may keep the text for a long time and use it to improve its services, says what a withdrawal does not delete, and links the Privacy Policy and the MyMemory Terms. The two answers look the same and none is preselected. Closing it decides nothing, so the next use asks again. "Not now" is remembered; Settings can change it.
 
 While the provider is not approved, the app does not ask. The lookup says that online translation is temporarily unavailable, and Settings says the same without a switch. An earlier yes can still be withdrawn there.
 
@@ -28,13 +28,23 @@ The notice does not open while the screen is locked for study, because it could 
 
 `dictionary._cloud_glosses` is the only caller of the function that knows the address.
 
-- **Only a click can send.** The screens take a permit when the button is pressed and hand it on. Code without a permit cannot send.
-- **Before sending** the permit must still belong to the same person, sign-in and decision. Otherwise nothing is sent. **After the answer** it is checked again; an answer that comes too late is neither shown nor saved.
+- **Only a click can send.** `run_lookup` notes who pressed the button and in which sign-in (`online_translation.Context`), and takes a permit for exactly that. Code without a permit cannot send.
+- **The lookup stays with that person.** The context is checked before the notice opens, when it is answered, before the lookup starts again and before sending. After Guest to account, account to Guest, account to account, or signing in again to the same account, the lookup stops and the learner is asked to press the button again. A permission of the next person is never used, and an answer to an old notice is not saved for them.
+- **The answer is checked twice.** Saving it and checking the permit are one step under the settings lock, so nothing is saved after a withdrawal or sign-in is stored. Just before the window shows an online result, the permit is checked again.
+- **A result found on this PC** needs no permission and is shown in every case.
 - **Repeated clicks** do not send the same text twice at the same time. There is no automatic retry.
-- **Saved translations** are read first and need no permission.
 - **No sample words.** Installation, start and language changes send nothing, with or without approval.
 
 A request that is already on its way cannot be called back.
+
+## Open privacy point: one translation cache for everybody on the PC
+
+Saved translations (`dicts/<language>-vi.sqlite`, `<language>-<own language>.phrases.sqlite`) are shared by Guest and all accounts of one Windows user, as before this change. So:
+
+- A sentence that one person looked up stays on the PC in readable form after they sign out, and another person who looks up the same text gets the saved result without a request and without a permission.
+- A withdrawal or sign-out does not delete it. Only removing the study language does, for everybody.
+
+This change does not separate or clear the cache. It needs its own decision: a cache for each person, or a button that clears it.
 
 ## What learners notice
 
@@ -50,4 +60,4 @@ The WikDict file download, the GitHub update check and the AI features are uncha
 
 ## To turn it on
 
-Record the Owner's decision on D3 first. Check the notice against the provider's answer and its current Terms. Then change the constant, and update the tests and this page in the same change. Learners are still asked one by one.
+Record the Owner's decision on D3 first, and settle the shared cache above. Check the notice against the provider's answer and its current Terms. Then change the constant, and update the tests and this page in the same change. Learners are still asked one by one.

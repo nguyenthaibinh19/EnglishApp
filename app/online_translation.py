@@ -10,13 +10,15 @@ sent to an account. Everything that cannot be read as a clear yes counts as no.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import config
 
 # Raise this when the notice changes in a way that needs a new yes.
-NOTICE_VERSION = 1
+# 2: MyMemory may keep the text, and what taking the permission back does not do.
+NOTICE_VERSION = 2
 
 SETTINGS_KEY = "online_translation"  # {owner: {"allowed", "notice", "at"}}
 GUEST = "guest"
@@ -35,12 +37,20 @@ class OwnerChanged(Exception):
 
 
 @dataclass(frozen=True)
-class Permit:
-    """One person's yes, taken when the button is pressed and checked before sending."""
+class Context:
+    """Who pressed the button, and in which sign-in. Signing in again makes a new one."""
 
     owner: str
     session: int
+
+
+@dataclass
+class Permit:
+    """One person's yes for one click. It is checked before sending and before showing."""
+
+    context: Context
     revision: int
+    used: bool = field(default=False, compare=False)  # something was sent with it
 
 
 def owner() -> str:
@@ -49,6 +59,10 @@ def owner() -> str:
         return GUEST
     user_id = config.account_user_id()
     return f"account:{user_id}" if user_id > 0 else ""
+
+
+def context() -> Context:
+    return Context(owner(), config.account_auth_epoch())
 
 
 def state(who: str = None) -> str:
@@ -77,15 +91,31 @@ def _is_time(value) -> bool:
         return False
 
 
-def permit() -> Permit | None:
-    """For the current person, or None. Take it on the learner's click."""
-    who, session, revision = owner(), config.account_auth_epoch(), _revision
-    return Permit(who, session, revision) if state(who) == ALLOWED else None
+def permit(asked_by: Context = None) -> Permit | None:
+    """For the person who pressed the button, or None. Take it on that click.
+
+    None as well when ``asked_by`` is no longer the person or the sign-in in use: the
+    permission of whoever came after must not serve that click.
+    """
+    now, revision = context(), _revision
+    if asked_by is not None and asked_by != now:
+        return None
+    return Permit(now, revision) if state(now.owner) == ALLOWED else None
 
 
 def is_valid(given: Permit | None) -> bool:
     """Still the same person, the same sign-in and the same decision?"""
     return isinstance(given, Permit) and given == permit()
+
+
+@contextmanager
+def holding(given: Permit | None):
+    """Yields ``is_valid``; until the block ends, no withdrawal or sign-in can be saved.
+
+    For a short local write only: the settings lock is held.
+    """
+    with config._settings_access():
+        yield is_valid(given)
 
 
 def decide(who: str, allowed: bool) -> None:

@@ -11,6 +11,7 @@ import json
 import re
 import socket
 import sqlite3
+import threading
 import tkinter as tk
 import urllib.parse
 import urllib.request
@@ -385,12 +386,24 @@ def other_account():
     allow()
 
 
+def same_account_again():
+    config.clear_account()
+    config.save_account("alice", "tok", user_id=1)
+
+
+def signed_out():
+    config.clear_account()
+    allow()
+
+
 def there_and_back():
     config.save_account("bob", "tok", user_id=2)
     config.save_account("alice", "tok", user_id=1)
 
 
-CHANGES = [withdraw, withdraw_and_allow_again, other_account, there_and_back]
+IDENTITY_CHANGES = [other_account, signed_out, same_account_again, there_and_back]
+CHANGES = [withdraw, withdraw_and_allow_again, *IDENTITY_CHANGES]
+REFUSED = (dictionary.OnlineLookupNeedsPermission, dictionary.OnlineLookupOutdated)
 
 
 @every_call
@@ -400,7 +413,7 @@ def test_a_waiting_request_is_not_sent_after_a_change(change, call, data, approv
     allow()
     permit = online_translation.permit()
     change()
-    with pytest.raises(dictionary.OnlineLookupNeedsPermission):
+    with pytest.raises(REFUSED):
         call(permit)
     assert wire.requests == []
 
@@ -411,9 +424,34 @@ def test_an_answer_after_a_change_is_dropped(change, call, data, approved, wire)
     config.save_account("alice", "tok", user_id=1)
     allow()
     wire.meanwhile = change
-    with pytest.raises(dictionary.OnlineLookupNeedsPermission):
+    with pytest.raises(REFUSED):
         call(online_translation.permit())
     assert not list(Path(dictionary.dict_dir()).glob("*.sqlite"))
+
+
+@every_call
+def test_a_withdrawal_waits_for_a_running_write(call, data, approved, wire, monkeypatch):
+    """No answer is saved after ``decide`` has returned: the check and the write are one step."""
+    allow()
+    order = []
+    thread = threading.Thread(target=lambda: (allow(False), order.append("withdrawn")))
+
+    def while_writing(write):
+        def run(*args):
+            thread.start()
+            thread.join(0.2)
+            assert thread.is_alive()  # it waits for this write
+            write(*args)
+            order.append("saved")
+
+        return run
+
+    for name in ("_store_cache", "_phrase_put"):
+        monkeypatch.setattr(dictionary, name, while_writing(getattr(dictionary, name)))
+    call(online_translation.permit())
+    thread.join(5)
+    assert order == ["saved", "withdrawn"]
+    assert online_translation.state() == online_translation.OFF
 
 
 def test_a_second_click_does_not_send_again(data, approved, wire):
@@ -687,9 +725,9 @@ def test_the_notice_says_what_it_must(root, data, links, native, provider, monke
     window = online_translation_ui.open_notice(root)
     text = shown(window)
     for part in ("MyMemory", "IP", "LangStudyGuard") + (
-        ("cặp ngôn ngữ", "nhạy cảm", "Cài đặt")
+        ("cặp ngôn ngữ", "nhạy cảm", "Cài đặt", "thời gian dài", "cải thiện dịch vụ", "không xóa")
         if native == "vi"
-        else ("language pair", "sensitive", "Settings")
+        else ("language pair", "sensitive", "Settings", "long time", "improve", "does not delete")
     ):
         assert part in text
     allow_label = config.ui(ALLOW, "Allow online translation")
@@ -740,6 +778,204 @@ def test_reading_buttons(root, person, wire, at_once, button, answer, monkeypatc
     app._open_word_popup(passage, "fiets", "1.3", "1.8", "1.4", 100, 100)
     assert store.count() == 1
     assert len(wire.requests) == (1 if answer == "yes" else 0)
+
+
+# ---------- The person changes while a lookup is under way ----------
+
+
+@pytest.fixture
+def steps(monkeypatch):
+    """Lookups stop twice: before the worker runs, and before its result reaches the window."""
+    waiting = []
+
+    def run(_widget, work, on_success, on_error=None):
+        def worker():
+            try:
+                value = work()
+            except Exception as error:  # noqa: BLE001 - as in run_async
+                waiting.append(lambda problem=error: on_error(problem))
+            else:
+                waiting.append(lambda: on_success(value))
+
+        waiting.append(worker)
+
+    monkeypatch.setattr(ui_common, "run_async", run)
+
+    def step():
+        waiting.pop(0)()
+
+    step.waiting = waiting
+    return step
+
+
+def as_guest(allowed=None):
+    config.clear_account()
+    if allowed is not None:
+        allow(allowed)
+
+
+def as_account(name, user_id, allowed=None):
+    config.save_account(name, "tok", user_id=user_id)
+    if allowed is not None:
+        allow(allowed)
+
+
+# who asks, who comes after; the second one may already have a valid permission
+SWITCHES = {
+    "guest to account": (as_guest, lambda yes: as_account("bob", 2, yes)),
+    "account to guest": (lambda: as_account("alice", 1), as_guest),
+    "account to account": (
+        lambda: as_account("alice", 1),
+        lambda yes: as_account("bob", 2, yes),
+    ),
+}
+switches = pytest.mark.parametrize("before, after", SWITCHES.values(), ids=SWITCHES.keys())
+next_one = pytest.mark.parametrize("theirs", [None, False, True], ids=["unasked", "no", "yes"])
+OUTDATED = "Tài khoản đang dùng đã thay đổi"
+
+
+@switches
+@next_one
+@BUTTONS
+def test_a_change_before_the_notice(
+    root, data, approved, wire, steps, before, after, theirs, button
+):
+    before()
+    pop = listening(root)
+    press(pop, button)
+    steps()  # the worker found nothing on this PC
+    after(theirs)
+    state = online_translation.state()
+    steps()
+    assert notice(root) is None and not steps.waiting
+    assert OUTDATED in shown(pop)
+    assert online_translation.state() == state
+    assert wire.requests == []
+
+
+@switches
+@next_one
+@BUTTONS
+@pytest.mark.parametrize("answer", [ALLOW, LATER, None], ids=["allow", "not now", "close"])
+def test_a_change_while_the_notice_is_open(
+    root, data, approved, wire, steps, before, after, theirs, button, answer
+):
+    before()
+    pop = listening(root)
+    press(pop, button)
+    steps()
+    steps()
+    after(theirs)
+    state = online_translation.state()
+    if answer:
+        press(notice(root), answer)
+    else:
+        close_box(notice(root))
+    assert notice(root) is None and not steps.waiting  # the lookup did not start again
+    assert OUTDATED in shown(pop)
+    assert online_translation.state() == state  # the answer was not given to the next person
+    assert wire.requests == []
+
+
+@pytest.mark.parametrize("had", [None, True], ids=["unasked", "allowed"])
+@BUTTONS
+def test_signing_in_again_to_the_same_account(root, data, approved, wire, steps, button, had):
+    as_account("alice", 1, had)
+    pop = listening(root)
+    press(pop, button)
+    if had is None:
+        steps()
+        steps()
+        same_account_again()
+        press(notice(root), ALLOW)
+        assert online_translation.state() == online_translation.UNDECIDED
+    else:
+        same_account_again()
+        assert online_translation.permit()  # valid, but not for the earlier click
+        steps()
+        steps()
+        assert notice(root) is None
+    assert not steps.waiting
+    assert OUTDATED in shown(pop)
+    assert wire.requests == []
+
+
+def test_reading_does_not_use_the_next_persons_permission(
+    root, data, approved, wire, steps, monkeypatch
+):
+    from progress import Progress
+    from test_reading_lemmatization import _make_minimal_reading_app
+    from vocab_store import VocabStore
+
+    as_account("bob", 2, True)
+    as_account("alice", 1)
+    store = VocabStore(str(data / "vocab.json"))
+    app = _make_minimal_reading_app(root, store, Progress(str(data / "progress.json")))
+    passage = tk.Text(root)
+    passage.insert("1.0", SENTENCE)
+    passage.pack()
+
+    def drive(pop):
+        press(pop, "Lưu từ")
+        steps()
+        steps()
+        as_account("bob", 2)
+        press(notice(root), ALLOW)
+        assert not steps.waiting
+        pop.destroy()
+
+    monkeypatch.setattr(root, "wait_window", drive)
+    app._open_word_popup(passage, "fiets", "1.3", "1.8", "1.4", 100, 100)
+    assert store.count() == 0
+    assert wire.requests == []
+
+
+def test_a_new_person_gets_a_new_notice(root, data, approved, wire, steps):
+    pop = listening(root)
+    press(pop, "Dịch từ")
+    steps()
+    steps()
+    first = notice(root)
+    as_account("alice", 1)
+    second = online_translation_ui.open_notice(root)
+    assert second is not first and not first.winfo_exists()
+    assert "tài khoản này" in shown(second)
+    assert OUTDATED in shown(pop)
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@BUTTONS
+def test_an_online_result_is_checked_again_before_it_is_shown(
+    root, data, approved, wire, steps, change, button
+):
+    as_account("alice", 1, True)
+    pop = listening(root)
+    press(pop, button)
+    steps()  # sent and answered; the window has not heard yet
+    assert len(wire.requests) == 1
+    change()
+    steps()
+    text = shown(pop)
+    assert "xe đạp" not in text
+    assert (OUTDATED if change in IDENTITY_CHANGES else OFF_TEXT) in text
+    assert notice(root) is None and len(wire.requests) == 1
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@BUTTONS
+def test_a_saved_result_is_shown_after_any_change(
+    root, data, approved, wire, steps, change, button
+):
+    as_account("alice", 1, True)
+    dictionary._store_cache("nl", "fiets", ["xe đạp"])
+    dictionary._phrase_put("nl", "vi", SENTENCE, "xe đạp")
+    pop = listening(root)
+    press(pop, button)
+    steps()
+    change()
+    steps()
+    assert "xe đạp" in shown(pop)
+    assert wire.requests == []
 
 
 # ---------- Settings ----------

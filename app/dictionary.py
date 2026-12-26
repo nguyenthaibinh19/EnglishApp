@@ -55,6 +55,10 @@ class OnlineLookupNeedsPermission(DictionaryError):
     """Not saved on this computer, and this learner has not allowed online lookups."""
 
 
+class OnlineLookupOutdated(DictionaryError):
+    """Another person or another sign-in is in use than when the button was pressed."""
+
+
 class OnlineLookupBusy(DictionaryError):
     """The same text is already on its way."""
 
@@ -356,11 +360,10 @@ def lookup_with_headword(
             if connection is not None:
                 connection.close()
     cloud_key = normalize(direct_keys[0])
-    glosses = _cloud_glosses(cloud_key, source, "vi", permit)
-    if glosses:
-        _store_cache(source, cloud_key, glosses)
-        return cloud_key, glosses
-    return "", []
+    glosses = _cloud_glosses(
+        cloud_key, source, "vi", permit, lambda found: _store_cache(source, cloud_key, found)
+    )
+    return (cloud_key, glosses) if glosses else ("", [])
 
 
 def split_glosses(text: str) -> list:
@@ -468,11 +471,14 @@ def translate_sentence(text: str, source: str, native: str, *, permit=None) -> s
     cached = _phrase_get(source, native, cleaned)
     if cached:
         return cached
-    glosses = _cloud_glosses(cleaned, source, native, permit)
-    result = glosses[0] if glosses else ""
-    if result:
-        _phrase_put(source, native, cleaned, result)
-    return result
+    glosses = _cloud_glosses(
+        cleaned,
+        source,
+        native,
+        permit,
+        lambda found: _phrase_put(source, native, cleaned, found[0]),
+    )
+    return glosses[0] if glosses else ""
 
 
 def _phrase_path(source: str, native: str) -> str:
@@ -546,10 +552,9 @@ def lookup(word: str, source: str, native: str, *, permit=None) -> list:
     cached = _cached_glosses(path, keys)
     if cached:
         return cached
-    glosses = _cloud_glosses(keys[0], source, "vi", permit)
-    if glosses:
-        _store_cache(source, keys[0], glosses)
-    return glosses
+    return _cloud_glosses(
+        keys[0], source, "vi", permit, lambda found: _store_cache(source, keys[0], found)
+    )
 
 
 def _install_wikdict(source: str, report):
@@ -646,7 +651,14 @@ def _store_cache(source: str, word: str, glosses: list):
         connection.close()
 
 
-def _permission_error() -> OnlineLookupNeedsPermission:
+def permission_error(asked_by) -> DictionaryError:
+    """Why a lookup of ``asked_by`` (an ``online_translation.Context``) may not go on."""
+    if asked_by is not None and asked_by != online_translation.context():
+        return OnlineLookupOutdated(_msg(
+            "Tài khoản đang dùng đã thay đổi, nên app đã dừng lần dịch này. Hãy bấm lại.",
+            "The account in use has changed, so the app stopped this translation. "
+            "Please press the button again.",
+        ))
     return OnlineLookupNeedsPermission(_msg(
         "Không có sẵn trên máy này, và dịch trực tuyến đang tắt. Bạn có thể bật trong "
         "Cài đặt, hoặc tự gõ nghĩa của từ.",
@@ -655,8 +667,12 @@ def _permission_error() -> OnlineLookupNeedsPermission:
     ))
 
 
-def _cloud_glosses(word: str, source: str, native: str, permit) -> list:
-    """The only place that contacts MyMemory. Both conditions come before the URL exists."""
+def _cloud_glosses(word: str, source: str, native: str, permit, save) -> list:
+    """The only place that contacts MyMemory. Both conditions come before the URL exists.
+
+    ``save`` keeps a found answer on this computer. It runs only while the permit holds.
+    """
+    asked_by = permit.context if permit is not None else None
     if not ONLINE_LOOKUP_APPROVED:
         raise OnlineLookupUnavailable(_msg(
             "Không có sẵn trên máy này, và dịch trực tuyến tạm thời chưa dùng được. "
@@ -671,14 +687,19 @@ def _cloud_glosses(word: str, source: str, native: str, permit) -> list:
         _sending.add(key)
     try:
         if not online_translation.is_valid(permit):
-            raise _permission_error()
+            raise permission_error(asked_by)
+        permit.used = True
         glosses = _ask_mymemory(word, source, native)
     finally:
         with _sending_lock:
             _sending.discard(key)
-    if not online_translation.is_valid(permit):
-        raise _permission_error()  # taken back meanwhile: do not show or save the answer
-    return glosses
+    # A withdrawal or a sign-in cannot come between this check and the write.
+    with online_translation.holding(permit) as still_valid:
+        if still_valid:
+            if glosses:
+                save(glosses)
+            return glosses
+    raise permission_error(asked_by)
 
 
 def _ask_mymemory(word: str, source: str, native: str) -> list:

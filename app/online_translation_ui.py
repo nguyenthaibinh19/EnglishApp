@@ -68,6 +68,11 @@ def _paragraphs(who: str) -> tuple:
             "MyMemory also receives your IP address.",
         ),
         config.ui(
+            "MyMemory có thể lưu nội dung này trong thời gian dài và dùng để cải thiện dịch vụ "
+            "của họ.",
+            "MyMemory may keep this text for a long time and use it to improve its services.",
+        ),
+        config.ui(
             "Tránh gửi thông tin cá nhân hoặc nhạy cảm.",
             "Avoid sending personal or sensitive information.",
         ),
@@ -77,6 +82,12 @@ def _paragraphs(who: str) -> tuple:
             "You can withdraw this permission at any time in Settings. Your choice applies "
             f"only to {person} on this PC.",
         ),
+        config.ui(
+            "Khi bạn rút lại quyền, app ngừng gửi nội dung mới. Việc đó không xóa nội dung "
+            "MyMemory đã nhận và các bản dịch đã lưu trên máy này.",
+            "After you withdraw, the app sends nothing new. Withdrawing does not delete what "
+            "MyMemory has already received or the translations saved on this PC.",
+        ),
     )
 
 
@@ -84,15 +95,19 @@ def open_notice(parent: tk.Misc, on_done=None) -> tk.Toplevel:
     """Explain MyMemory and, when the provider is approved, ask for permission.
 
     ``on_done`` runs once after the learner closes the notice. Only the "allow" button
-    grants anything: closing the window or pressing Escape decides nothing.
+    grants anything: closing the window or pressing Escape decides nothing. The answer
+    counts only for the person and the sign-in that the notice was opened for.
     """
     root = parent.nametowidget(".")
+    asked = online_translation.context()
     current = getattr(root, "_online_notice", None)
     if current is not None and current.winfo_exists():
-        current.lift()
-        return current
+        if current._asked == asked:
+            current.lift()
+            return current
+        current._close()  # it asked somebody else
 
-    who = online_translation.owner()
+    who = asked.owner
     held = parent.grab_current()
     title = config.ui("Dịch trực tuyến với MyMemory", "Online translation with MyMemory")
     dialog = root._online_notice = ui_common.open_owned_popup(
@@ -135,6 +150,9 @@ def open_notice(parent: tk.Misc, on_done=None) -> tk.Toplevel:
             on_done()
 
     def answer(allowed: bool):
+        if online_translation.context() != asked:
+            close()
+            return
         try:
             online_translation.decide(who, allowed)
         except online_translation.OwnerChanged:
@@ -144,6 +162,8 @@ def open_notice(parent: tk.Misc, on_done=None) -> tk.Toplevel:
             problem.pack(anchor="w", pady=(10, 0))
             return
         close()
+
+    dialog._asked, dialog._close = asked, close
 
     # The two answers look the same and neither has the keyboard, so Enter chooses nothing.
     if dictionary.ONLINE_LOOKUP_APPROVED:
@@ -179,13 +199,23 @@ def open_notice(parent: tk.Misc, on_done=None) -> tk.Toplevel:
 def run_lookup(widget: tk.Misc, work, on_success, on_error, still_wanted=lambda: True):
     """Run ``work(permit)`` in the background. The first online lookup asks for permission.
 
-    ``work`` looks on this PC first. The permit belongs to this click: a later sign-in or
-    a withdrawal makes it worthless, and nothing is sent.
+    ``work`` looks on this PC first. The lookup belongs to the person and the sign-in of
+    this click. After a change of either, or a withdrawal, nothing is asked, sent or shown
+    for it. A result that was found on this PC needs no permission.
     """
+    asked_by = online_translation.context()
 
     def start(permit, may_ask: bool):
+        def succeeded(value):
+            if permit is not None and permit.used and not online_translation.is_valid(permit):
+                on_error(dictionary.permission_error(asked_by))
+            else:
+                on_success(value)
+
         def failed(error):
-            if (
+            if online_translation.context() != asked_by:
+                on_error(dictionary.permission_error(asked_by))
+            elif (
                 may_ask
                 and isinstance(error, dictionary.OnlineLookupNeedsPermission)
                 and online_translation.state() == online_translation.UNDECIDED
@@ -196,18 +226,20 @@ def run_lookup(widget: tk.Misc, work, on_success, on_error, still_wanted=lambda:
             else:
                 on_error(error)
 
-        ui_common.run_async(widget, lambda: work(permit), on_success, failed)
+        ui_common.run_async(widget, lambda: work(permit), succeeded, failed)
 
     def answered(error):
         if not widget.winfo_exists():
             return
-        permit = online_translation.permit()
+        permit = online_translation.permit(asked_by)
         if permit is not None and still_wanted():
             start(permit, False)
+        elif online_translation.context() != asked_by:
+            on_error(dictionary.permission_error(asked_by))
         else:
             on_error(error)
 
-    start(online_translation.permit(), True)
+    start(online_translation.permit(asked_by), True)
 
 
 # ---------- Settings ----------
