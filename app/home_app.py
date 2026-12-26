@@ -958,6 +958,13 @@ class FreeHome:
             corner_radius=10,
         ).pack(anchor="w")
 
+        # --- Online translation ---
+        import online_translation_ui
+
+        online_translation_ui.add_settings(
+            section(config.ui("Dịch trực tuyến", "Online translation"))
+        )
+
         # --- Fox ---
         fox = section(config.ui("Cáo nhắc từ", "Fox reminders"))
         fox_now = fox_reminder.read_settings()

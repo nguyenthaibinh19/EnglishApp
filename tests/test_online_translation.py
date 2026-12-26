@@ -1,0 +1,788 @@
+"""Online translation needs an approved provider (D3, still open) and the learner's own yes.
+
+Every test here replaces the network, so nothing real is contacted. The wire
+records each attempt, also one made on a worker thread or swallowed by a caller.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import socket
+import sqlite3
+import tkinter as tk
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+from tkinter import ttk
+
+import pytest
+
+import config
+import dictionary
+import language_setup
+import online_translation
+import online_translation_ui
+import ui_common
+import word_lookup_overlay
+
+APP = Path(dictionary.__file__).parent
+HOST = "api.mymemory.translated.net"
+LANGUAGES = ("nl", "en", "de", "fr", "es", "it", "pt")
+SENTENCE = "Ik fiets morgen naar mijn dokter in Utrecht."
+
+
+class Wire:
+    def __init__(self):
+        self.requests = []
+
+        self.meanwhile = lambda: None  # what happens while the answer is on its way
+
+    def urlopen(self, request, *_args, **_kwargs):
+        self.requests.append(getattr(request, "full_url", request))
+        self.meanwhile()
+        return io.BytesIO(
+            json.dumps({"responseData": {"translatedText": "xe đạp"}, "matches": []}).encode()
+        )
+
+    def connect(self, address, *_args, **_kwargs):
+        self.requests.append(address)
+        raise OSError("no network in this test")
+
+
+@pytest.fixture
+def wire(monkeypatch):
+    wire = Wire()
+    monkeypatch.setattr(urllib.request, "urlopen", wire.urlopen)
+    monkeypatch.setattr(socket, "create_connection", wire.connect)
+    return wire
+
+
+@pytest.fixture
+def data(tmp_path, monkeypatch):
+    (tmp_path / "settings.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(config, "SETTINGS_FILE", str(tmp_path / "settings.json"))
+    monkeypatch.setattr(config, "data_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(config, "LOCK_SCREEN", False)
+    monkeypatch.setattr(online_translation, "_withdrawn_unsaved", set())
+    config.reload()
+    config.save_language_choices("vi", ["nl"])
+    return tmp_path
+
+
+@pytest.fixture(params=["guest", "signed in"])
+def person(request, data):
+    if request.param == "signed in":
+        config.save_account("alice", "tok", user_id=1)
+        config.save_language_choices("vi", ["nl"])
+    assert bool(config.account_token()) == (request.param == "signed in")
+    return request.param
+
+
+@pytest.fixture
+def approved(monkeypatch):
+    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_APPROVED", True)
+
+
+@pytest.fixture
+def links(monkeypatch):
+    opened = []
+    monkeypatch.setattr(online_translation_ui.webbrowser, "open", opened.append)
+    return opened
+
+
+def allow(yes=True):
+    online_translation.decide(online_translation.owner(), yes)
+
+
+@pytest.fixture
+def root():
+    window = tk.Tk()
+    yield window
+    try:
+        window.destroy()
+    except tk.TclError:
+        pass
+
+
+def english_pack(source="nl"):
+    connection = sqlite3.connect(dictionary.pack_path(source, "en"))
+    connection.execute(
+        "CREATE TABLE simple_translation(written_rep TEXT, trans_list TEXT, max_score, rel_importance)"
+    )
+    connection.execute("INSERT INTO simple_translation VALUES ('fiets', 'bicycle | bike', 1, 1)")
+    connection.commit()
+    connection.close()
+
+
+@pytest.fixture
+def at_once(monkeypatch):
+    """Run the lookup worker inline: a real thread here can crash Tk on Linux."""
+
+    def run(_widget, work, on_success, on_error=None):
+        try:
+            value = work()
+        except Exception as error:  # noqa: BLE001 - as in run_async
+            on_error(error)
+        else:
+            on_success(value)
+
+    monkeypatch.setattr(ui_common, "run_async", run)
+
+
+def walk(widget):
+    yield widget
+    for child in widget.winfo_children():
+        yield from walk(child)
+
+
+def shown(widget) -> str:
+    found = []
+    for item in walk(widget):
+        try:
+            found.append(str(item.cget("text")))
+        except (tk.TclError, ValueError, AttributeError):
+            pass
+    return "\n".join(found)
+
+
+def notice(root):
+    window = getattr(root, "_online_notice", None)
+    return window if window is not None and window.winfo_exists() else None
+
+
+def press(widget, label):
+    for item in walk(widget):
+        if hasattr(item, "invoke"):
+            try:
+                if item.cget("text") == label:
+                    item.invoke()
+                    return
+            except (tk.TclError, ValueError):
+                pass
+    raise AssertionError(f"no button {label!r}")
+
+
+# ---------- What ships ----------
+
+
+def test_the_provider_ships_not_approved():
+    source = (APP / "dictionary.py").read_text(encoding="utf-8")
+    assert re.findall(r"^ONLINE_LOOKUP_APPROVED = .*$", source, re.M) == [
+        "ONLINE_LOOKUP_APPROVED = False"
+    ]
+    # No other product file may assign it.
+    for path in APP.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert path.name == "dictionary.py" or not re.search(
+            r"ONLINE_LOOKUP_APPROVED\s*=[^=]", text
+        ), path
+
+
+def test_one_function_knows_the_address():
+    for path in APP.rglob("*.py"):
+        count = path.read_text(encoding="utf-8").count(HOST)
+        assert count == (1 if path.name == "dictionary.py" else 0), path
+
+
+# ---------- Both conditions, every way in ----------
+
+
+CALLS = {
+    "word": lambda permit: dictionary.lookup("fiets", "nl", "vi", permit=permit),
+    "word with headword": lambda permit: dictionary.lookup_with_headword(
+        "fiets", "nl", "vi", permit=permit
+    ),
+    "sentence to Vietnamese": lambda permit: dictionary.translate_sentence(
+        SENTENCE, "nl", "vi", permit=permit
+    ),
+    "sentence to English": lambda permit: dictionary.translate_sentence(
+        SENTENCE, "nl", "en", permit=permit
+    ),
+}
+every_call = pytest.mark.parametrize("call", CALLS.values(), ids=CALLS.keys())
+
+
+@every_call
+@pytest.mark.parametrize("answer", [None, False, True], ids=["not asked", "no", "yes"])
+@pytest.mark.parametrize("provider", [False, True], ids=["not approved", "approved"])
+def test_only_both_conditions_together_send(call, answer, provider, person, wire, monkeypatch):
+    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_APPROVED", provider)
+    if answer is not None:
+        allow(answer)
+    if provider and answer:
+        call(online_translation.permit())
+        assert [urllib.parse.urlsplit(url).hostname for url in wire.requests] == [HOST]
+        call(online_translation.permit())  # saved now
+        assert len(wire.requests) == 1
+        return
+    expected = (
+        dictionary.OnlineLookupNeedsPermission if provider else dictionary.OnlineLookupUnavailable
+    )
+    for _ in range(3):
+        with pytest.raises(expected):
+            call(online_translation.permit())
+    assert wire.requests == []
+
+
+@every_call
+def test_a_call_without_a_click_sends_nothing(call, person, approved, wire):
+    """Code that brings no permit cannot send, also when the learner has allowed it."""
+    allow()
+    with pytest.raises(dictionary.OnlineLookupNeedsPermission):
+        call(None)
+    assert dictionary.learner_gloss("fiets", "nl") == ""
+    assert wire.requests == []
+
+
+def test_the_request_holds_what_the_notice_says(data, approved, wire):
+    allow()
+    dictionary.translate_sentence(SENTENCE, "nl", "vi", permit=online_translation.permit())
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(wire.requests[0]).query)
+    assert query == {"q": [SENTENCE], "langpair": ["nl|vi"]}
+
+
+# ---------- The choice ----------
+
+
+def saved(data) -> dict:
+    return json.loads((data / "settings.json").read_text(encoding="utf-8"))
+
+
+def write(data, **values):
+    payload = {**saved(data), **values}
+    (data / "settings.json").write_text(json.dumps(payload) + "\n", encoding="utf-8")
+
+
+def test_new_and_upgrading_learners_start_without_permission(person):
+    assert online_translation.state() == online_translation.UNDECIDED
+    assert online_translation.permit() is None
+
+
+def test_the_record_has_the_notice_version_and_the_time(person, data):
+    allow()
+    ((who, record),) = saved(data)[online_translation.SETTINGS_KEY].items()
+    assert who == ("guest" if person == "guest" else "account:1")
+    assert record["allowed"] is True
+    assert record["notice"] == online_translation.NOTICE_VERSION
+    assert datetime.fromisoformat(record["at"]).utcoffset().total_seconds() == 0
+
+
+def test_guest_and_accounts_choose_apart(data):
+    allow()
+    config.save_account("alice", "tok", user_id=1)
+    assert online_translation.state() == online_translation.UNDECIDED
+    allow(False)
+    config.save_account("bob", "tok", user_id=2)
+    assert online_translation.state() == online_translation.UNDECIDED
+    allow()
+    config.save_account("alice", "tok", user_id=1)
+    assert online_translation.state() == online_translation.OFF
+    config.clear_account()
+    assert online_translation.state() == online_translation.ALLOWED
+
+
+def test_an_account_without_a_known_id_cannot_allow(data):
+    config.save_account("alice", "tok")
+    assert online_translation.permit() is None
+    with pytest.raises(online_translation.OwnerChanged):
+        allow()
+
+
+GOOD = {"allowed": True, "notice": online_translation.NOTICE_VERSION, "at": "2026-12-26T10:00:00+00:00"}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        True,
+        "yes",
+        [],
+        {"guest": True},
+        {"guest": {}},
+        {"guest": {**GOOD, "allowed": "true"}},
+        {"guest": {**GOOD, "allowed": 1}},
+        {"guest": {**GOOD, "notice": online_translation.NOTICE_VERSION - 1}},
+        {"guest": {**GOOD, "notice": online_translation.NOTICE_VERSION + 1}},
+        {"guest": {**GOOD, "notice": True}},
+        {"guest": {**GOOD, "at": None}},
+        {"guest": {**GOOD, "at": "yesterday"}},
+        {"account:1": GOOD},
+    ],
+    ids=str,
+)
+def test_a_damaged_or_old_choice_is_no_permission(value, data, approved, wire):
+    write(data, online_translation={"guest": GOOD})
+    assert online_translation.permit()
+    write(data, online_translation=value)
+    assert online_translation.permit() is None
+    allow()  # a new clear answer repairs it
+    assert online_translation.permit()
+    assert wire.requests == []
+
+
+@pytest.mark.parametrize("content", ["{broken", "[]", ""])
+def test_a_damaged_settings_file_is_no_permission_and_stays(content, data, approved, wire):
+    allow()
+    before = online_translation.permit()
+    (data / "settings.json").write_text(content, encoding="utf-8")
+    assert online_translation.state() == online_translation.UNREADABLE
+    assert not online_translation.is_valid(before)
+    with pytest.raises(OSError):
+        allow()
+    assert online_translation.permit() is None
+    assert (data / "settings.json").read_text(encoding="utf-8") == content
+    assert wire.requests == []
+
+
+def test_taking_it_back_counts_when_saving_fails(data, monkeypatch):
+    allow()
+
+    def full(_payload):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(config, "_write_settings", full)
+    with pytest.raises(OSError):
+        allow(False)
+    assert saved(data)["online_translation"]["guest"]["allowed"] is True
+    assert online_translation.permit() is None
+
+
+def test_the_choice_is_never_sent_to_the_account(data, monkeypatch):
+    from account_local_store import AccountLocalStore
+    from account_prefs import preferences_dirty, sync_preferences_once
+    from test_native_language_switch import REMOTE, FakeServer
+
+    config.save_account("alice", "tok", user_id=1)
+    store = AccountLocalStore(1, data_root=str(data))
+    server = FakeServer(REMOTE, revision=1)
+    sync_preferences_once(store, server)
+    allow()
+    assert not preferences_dirty(store)
+    config.set_native("en")
+    sync_preferences_once(store, server)
+    store.close()
+    assert "online_translation" not in json.dumps(server.values)
+    assert online_translation.permit()  # and syncing does not remove it
+
+
+# ---------- Delayed requests ----------
+
+
+def withdraw():
+    allow(False)
+
+
+def withdraw_and_allow_again():
+    allow(False)
+    allow()
+
+
+def other_account():
+    config.save_account("bob", "tok", user_id=2)
+    allow()
+
+
+def there_and_back():
+    config.save_account("bob", "tok", user_id=2)
+    config.save_account("alice", "tok", user_id=1)
+
+
+CHANGES = [withdraw, withdraw_and_allow_again, other_account, there_and_back]
+
+
+@every_call
+@pytest.mark.parametrize("change", CHANGES)
+def test_a_waiting_request_is_not_sent_after_a_change(change, call, data, approved, wire):
+    config.save_account("alice", "tok", user_id=1)
+    allow()
+    permit = online_translation.permit()
+    change()
+    with pytest.raises(dictionary.OnlineLookupNeedsPermission):
+        call(permit)
+    assert wire.requests == []
+
+
+@every_call
+@pytest.mark.parametrize("change", CHANGES)
+def test_an_answer_after_a_change_is_dropped(change, call, data, approved, wire):
+    config.save_account("alice", "tok", user_id=1)
+    allow()
+    wire.meanwhile = change
+    with pytest.raises(dictionary.OnlineLookupNeedsPermission):
+        call(online_translation.permit())
+    assert not list(Path(dictionary.dict_dir()).glob("*.sqlite"))
+
+
+def test_a_second_click_does_not_send_again(data, approved, wire):
+    allow()
+    call = CALLS["word"]
+
+    def again():
+        with pytest.raises(dictionary.OnlineLookupBusy):
+            call(online_translation.permit())
+
+    wire.meanwhile = again
+    assert call(online_translation.permit()) == ["xe đạp"]
+    assert len(wire.requests) == 1
+
+
+def test_a_failed_request_can_be_tried_again(data, approved, wire):
+    allow()
+
+    def offline():
+        raise OSError("offline")
+
+    wire.meanwhile = offline
+    for expected in (1, 2):
+        with pytest.raises(dictionary.DictionaryError):
+            CALLS["word"](online_translation.permit())
+        assert len(wire.requests) == expected  # one for each click, no automatic retry
+
+
+# ---------- No automatic requests ----------
+
+
+@pytest.mark.parametrize("provider", [False, True], ids=["not approved", "approved"])
+@pytest.mark.parametrize("source", LANGUAGES)
+def test_no_sample_word_is_sent_for_a_language(source, provider, data, wire, monkeypatch):
+    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_APPROVED", provider)
+    allow()
+    progress = []
+    assert dictionary.is_ready(source, "vi")
+    dictionary.install(source, "vi", progress.append)
+    assert progress == [1]
+    assert wire.requests == []
+
+
+# ---------- Local lookup keeps working ----------
+
+
+def test_saved_words_and_sentences_still_open(person, wire):
+    dictionary._store_cache("nl", "fiets", ["xe đạp"])
+    dictionary._phrase_put("nl", "vi", SENTENCE, "Mai tôi đạp xe.")
+    dictionary._phrase_put("nl", "en", SENTENCE, "I cycle tomorrow.")
+    assert dictionary.lookup("de fietsen", "nl", "vi") == ["xe đạp"]
+    assert dictionary.lookup_with_headword("fiets", "nl", "vi") == ("fiets", ["xe đạp"])
+    assert dictionary.learner_gloss("fiets", "nl") == "xe đạp"
+    assert dictionary.translate_sentence(SENTENCE, "nl", "vi") == "Mai tôi đạp xe."
+    assert dictionary.translate_sentence(SENTENCE, "nl", "en") == "I cycle tomorrow."
+    assert wire.requests == []
+
+
+def test_the_english_dictionary_file_still_works(data, wire):
+    english_pack()
+    assert dictionary.lookup("fiets", "nl", "en") == ["bicycle", "bike"]
+    assert dictionary.lookup_with_headword("fiets", "nl", "en") == ("fiets", ["bicycle", "bike"])
+    assert dictionary.lookup("auto", "nl", "en") == []
+    assert wire.requests == []
+
+
+def test_a_removed_language_is_not_looked_up_again(data, wire):
+    """Removing a language still deletes its saved meanings, and adding it back sends nothing."""
+    dictionary._store_cache("nl", "fiets", ["xe đạp"])
+    dictionary._phrase_put("nl", "vi", SENTENCE, "Mai tôi đạp xe.")
+    dictionary.remove_language("nl")
+    assert not list(Path(dictionary.dict_dir()).iterdir())
+    dictionary.install("nl", "vi")
+    with pytest.raises(dictionary.OnlineLookupUnavailable):
+        dictionary.lookup("fiets", "nl", "vi")
+    assert wire.requests == []
+
+
+# ---------- The real screens ----------
+
+
+def test_first_setup_in_vietnamese_finishes_without_a_request(root, data, approved, wire):
+    (data / "settings.json").write_text("{}", encoding="utf-8")
+    config.reload()
+    seen = {}
+
+    def drive():
+        try:
+            press(root, "Tiếng Việt")
+            box = next(w for w in walk(root) if isinstance(w, ttk.Combobox))
+            box.set("Tiếng Hà Lan")
+            box.event_generate("<<ComboboxSelected>>")
+            root.update()
+            seen["text"] = shown(root)
+            press(root, "Bắt đầu")
+        except Exception as error:  # noqa: BLE001 - leave the main loop first
+            seen["error"] = error
+            root.quit()
+
+    root.after(200, drive)
+    assert language_setup.run(root) is True, seen.get("error")
+    assert config.study_codes() == ["nl"]
+    assert "App sẽ tải từ điển" not in seen["text"]
+    assert wire.requests == []
+
+
+def test_study_page_start_and_language_changes_send_nothing(
+    root, person, approved, wire, monkeypatch
+):
+    from main import StudyMasterApp
+
+    allow()
+    app = StudyMasterApp(root)
+    monkeypatch.setattr(
+        app, "_download_pairs", lambda pairs: pytest.fail(f"asked to download {pairs}")
+    )
+    app._ensure_missing_dictionaries()
+    app.add_var.set(next(v for v in app.add_box.cget("values") if "Đức" in str(v)))
+    app._on_add_language()
+    assert config.study_codes() == ["nl", "de"]
+    assert "các bản dịch của tiếng đó trên máy này bị xóa" in shown(app._shell)
+    app._remove_language("de")
+    assert "chưa có từ điển" not in app.warning_label.cget("text")
+    app.native_var.set("English")
+    monkeypatch.setattr(app, "_download_pairs", lambda _pairs: True)  # the WikDict file
+    app._on_native_selected()
+    assert "saved translations are deleted from this PC" in shown(app._shell)
+    app.native_var.set("Tiếng Việt")
+    app._on_native_selected()
+    assert wire.requests == []
+
+
+def listening(root):
+    return word_lookup_overlay.open_word_action_overlay(
+        root,
+        word="fiets",
+        x_root=10,
+        y_root=10,
+        language_code="nl",
+        native_code="vi",
+        sentence_provider=lambda: SENTENCE,
+    )
+
+
+ALLOW, LATER, OFF_TEXT = "Cho phép dịch trực tuyến", "Để sau", "dịch trực tuyến đang tắt"
+UNAVAILABLE = "dịch trực tuyến tạm thời chưa dùng được"
+BUTTONS = pytest.mark.parametrize("button", ["Dịch từ", "Dịch câu"])
+
+
+@BUTTONS
+def test_without_approval_the_app_explains_and_does_not_ask(root, person, wire, at_once, button):
+    pop = listening(root)
+    press(pop, button)
+    assert UNAVAILABLE in shown(pop)
+    assert notice(root) is None
+    assert wire.requests == []
+
+
+@BUTTONS
+def test_first_use_asks_and_then_translates(root, person, approved, wire, at_once, button):
+    pop = listening(root)
+    press(pop, button)
+    press(pop, button)  # a second click brings no second notice
+    assert sum(isinstance(w, tk.Toplevel) for w in walk(root)) == 1
+    assert online_translation.permit() is None and wire.requests == []
+    press(notice(root), ALLOW)
+    assert notice(root) is None
+    assert "xe đạp" in shown(pop)
+    assert len(wire.requests) == 1
+
+
+def escape(window):
+    window.event_generate("<Escape>")
+
+
+def close_box(window):
+    window.tk.call(window.protocol("WM_DELETE_WINDOW"))
+
+
+@pytest.mark.parametrize("leave", [escape, close_box])
+def test_closing_the_notice_decides_nothing(root, person, approved, wire, at_once, leave):
+    pop = listening(root)
+    press(pop, "Dịch từ")
+    root.update()
+    notice(root).focus_force()
+    leave(notice(root))
+    root.update()
+    assert notice(root) is None
+    assert online_translation.state() == online_translation.UNDECIDED
+    assert OFF_TEXT in shown(pop)
+    press(pop, "Dịch từ")
+    assert notice(root) is not None  # asked again at the next use
+    assert wire.requests == []
+
+
+def test_enter_alone_allows_nothing(root, data, approved, wire, at_once):
+    press(listening(root), "Dịch từ")
+    root.update()
+    notice(root).focus_force()
+    for key in ("<Return>", "<space>"):
+        notice(root).event_generate(key)
+    root.update()
+    assert notice(root) is not None
+    assert online_translation.permit() is None
+
+
+def test_not_now_is_remembered(root, person, approved, wire, at_once):
+    pop = listening(root)
+    press(pop, "Dịch câu")
+    press(notice(root), LATER)
+    assert online_translation.state() == online_translation.OFF
+    press(pop, "Dịch câu")
+    assert notice(root) is None
+    assert OFF_TEXT in shown(pop)
+    assert wire.requests == []
+
+
+def test_an_answer_after_an_account_change_grants_nothing(root, data, approved, wire, at_once):
+    pop = listening(root)
+    press(pop, "Dịch từ")
+    config.save_account("alice", "tok", user_id=1)
+    press(notice(root), ALLOW)
+    assert online_translation.permit() is None
+    config.clear_account()
+    assert online_translation.permit() is None
+    assert wire.requests == []
+
+
+def test_a_choice_that_cannot_be_saved_grants_nothing(
+    root, data, approved, wire, at_once, monkeypatch
+):
+    pop = listening(root)
+    press(pop, "Dịch từ")
+
+    def full(_payload):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(config, "_write_settings", full)
+    press(notice(root), ALLOW)
+    assert "Chưa lưu được lựa chọn" in shown(notice(root))
+    assert online_translation.permit() is None
+    assert wire.requests == []
+
+
+def test_a_locked_screen_shows_no_notice(root, data, approved, wire, at_once):
+    class Locked:
+        def locks_the_user(self):
+            return True
+
+    pop = listening(root)
+    root._screen_guard = Locked()
+    press(pop, "Dịch từ")
+    assert notice(root) is None
+    assert OFF_TEXT in shown(pop)
+    assert wire.requests == []
+
+
+def test_a_saved_translation_needs_no_permission(root, person, wire, at_once):
+    dictionary._store_cache("nl", "fiets", ["xe đạp"])
+    pop = listening(root)
+    press(pop, "Dịch từ")
+    assert "xe đạp" in shown(pop)
+    assert notice(root) is None and wire.requests == []
+
+
+@pytest.mark.parametrize("native", ["vi", "en"])
+@pytest.mark.parametrize("provider", [False, True], ids=["not approved", "approved"])
+def test_the_notice_says_what_it_must(root, data, links, native, provider, monkeypatch):
+    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_APPROVED", provider)
+    config.set_native(native)
+    window = online_translation_ui.open_notice(root)
+    text = shown(window)
+    for part in ("MyMemory", "IP", "LangStudyGuard") + (
+        ("cặp ngôn ngữ", "nhạy cảm", "Cài đặt")
+        if native == "vi"
+        else ("language pair", "sensitive", "Settings")
+    ):
+        assert part in text
+    allow_label = config.ui(ALLOW, "Allow online translation")
+    assert (allow_label in text) == provider
+    assert ("tạm thời chưa dùng được" in text or "temporarily unavailable" in text) != provider
+    press(
+        window,
+        config.ui("Chính sách quyền riêng tư của LangStudyGuard", "LangStudyGuard Privacy Policy"),
+    )
+    press(window, config.ui("Điều khoản của MyMemory", "MyMemory Terms"))
+    assert links == [
+        "https://langstudyguard.com/privacy",
+        "https://mymemory.translated.net/terms-and-conditions",
+    ]
+
+
+@pytest.mark.parametrize("button", ["Dịch từ", "Dịch câu", "Lưu từ"])
+@pytest.mark.parametrize("answer", ["unavailable", "no", "yes"])
+def test_reading_buttons(root, person, wire, at_once, button, answer, monkeypatch):
+    from progress import Progress
+    from test_reading_lemmatization import _make_minimal_reading_app
+    from vocab_store import VocabStore
+
+    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_APPROVED", answer != "unavailable")
+    folder = Path(config.data_dir())
+    store = VocabStore(str(folder / "vocab.json"))
+    app = _make_minimal_reading_app(root, store, Progress(str(folder / "progress.json")))
+    passage = tk.Text(root)
+    passage.insert("1.0", SENTENCE)
+    passage.pack()
+
+    def drive(pop):
+        press(pop, button)
+        if answer != "unavailable":
+            press(notice(root), ALLOW if answer == "yes" else LATER)
+        if answer == "yes":
+            assert "xe đạp" in shown(pop) + pop._meaning_var.get()
+        else:
+            assert (UNAVAILABLE if answer == "unavailable" else OFF_TEXT) in shown(pop)
+            # Typing the meaning is the way on, and it needs no network.
+            pop._meaning_var.set("xe đạp")
+        if button != "Lưu từ" or answer != "yes":
+            pop._meaning_var.set("xe đạp")
+            press(pop, "Lưu từ")
+        pop.destroy()
+
+    monkeypatch.setattr(root, "wait_window", drive)
+    app._open_word_popup(passage, "fiets", "1.3", "1.8", "1.4", 100, 100)
+    assert store.count() == 1
+    assert len(wire.requests) == (1 if answer == "yes" else 0)
+
+
+# ---------- Settings ----------
+
+
+def settings_page(root):
+    page = tk.Frame(root)
+    page.pack()
+    online_translation_ui.add_settings(page)
+    return page
+
+
+def box(page):
+    return next(w for w in walk(page) if type(w).__name__ == "CTkCheckBox")
+
+
+def test_settings_switch_goes_through_the_notice(root, person, approved, wire):
+    page = settings_page(root)
+    assert not box(page).get()
+    box(page).toggle()
+    assert online_translation.permit() is None and not box(page).get()
+    press(notice(root), ALLOW)
+    assert online_translation.permit() and box(page).get()
+    box(page).toggle()
+    assert online_translation.state() == online_translation.OFF and not box(page).get()
+    assert notice(root) is None
+    assert wire.requests == []
+
+
+def test_settings_without_approval_offer_no_switch_but_a_way_out(root, person, wire):
+    allow()
+    page = settings_page(root)
+    assert "tạm thời chưa dùng được" in shown(page)
+    assert not any(type(w).__name__ == "CTkCheckBox" for w in walk(page))
+    press(page, "Rút lại quyền")
+    assert online_translation.state() == online_translation.OFF
+    assert "Rút lại quyền" not in shown(page)
+
+
+def test_home_settings_have_the_section(root, person, wire):
+    from home_app import FreeHome
+
+    home = FreeHome(root)
+    home._open_settings()
+    assert "Dịch trực tuyến" in shown(home._settings_dialog).splitlines()
+    assert wire.requests == []
