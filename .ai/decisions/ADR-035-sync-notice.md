@@ -15,8 +15,13 @@ The Owner keeps account sync automatic, without a switch, and keeps the exact wr
 - While sync waits, changes stay in that account's own outbox on this PC. The status says "Not synced".
 - Settings can show the text again. This is not offered on a locked page, where a dialog could cover the emergency exit.
 - The first sign-in window offers **Use Guest**. The text sends learners to Guest, and until now the installed app could not start without an account. The choice is not saved: the next start asks again.
+- The sentence on online translation is the Tech Lead's approved wording of 2026-12-26, in both languages. It says that text is sent only with the learner's permission on this PC. That is true only with the permission check of PR #73, so **this text must not be released without it**. `VERSION` stays 1, because no earlier text was released.
 - [docs/SYNC_DATA_FIELDS.md](../../docs/SYNC_DATA_FIELDS.md) lists the fields. A test compares it with the real requests.
 
 ## Unchanged
 
 Database schemas, the server, the sync protocol, stored answers and history, AI requests and dictionary look-ups.
+
+## Found, not fixed here
+
+An answer longer than 500 characters blocks later sync. Older than this change: [backlog](../plans/BACKLOG-OVERSIZED-ANSWER-SYNC.md).

@@ -43,7 +43,7 @@ The current release includes:
 - AI sentence feedback and AI-generated reading exercises, called through the account server. The desktop build does not contain an API key.
 - Listening practice that uses compatible Windows voices already installed on the PC. A missing voice makes listening unavailable for that language only. The product does not claim that all seven languages have a voice on every computer, and it does not fall back to another language or to an online voice.
 - Local-first storage. Study remains possible without a network.
-- Account synchronization: an offline outbox, explicit conflict handling, and idempotent progress events. Guest data stays on the PC. Sync is automatic for a signed-in account with sync access and includes exact right and wrong vocabulary answers; [these fields are sent](docs/SYNC_DATA_FIELDS.md).
+- Account synchronization: an offline outbox, explicit conflict handling, and idempotent progress events. Guest data stays on the PC.
 - Optional screen lock. The learner can turn it on or off in Settings. It stays off until the learner confirms an emergency code on that computer. The code is protected with Windows DPAPI and is not shipped in the download.
 - Fox reminders. If the learner agrees, now and then a fox cycles along the top of the screen with a word from the learner's list. While this is on, closing the window leaves the app running behind an icon in the notification area.
 - One running copy at a time: opening the app again brings the open window forward.
