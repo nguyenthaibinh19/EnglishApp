@@ -39,13 +39,13 @@ Every item is **OPEN**. On 2026-12-26 the Owner authorized work for review on it
 | 1 | Information about automatic synchronization before sign-in | ADR-033 point 4 and its note of 2026-12-26. App and website |
 | 2 | Data minimization that keeps the Mistake Book on every device | ADR-033 points 5 to 9. Necessity assessment open |
 | 3 | Upload of answers that waited offline | Part of item 1. The answers are not to be removed (ADR-033 point 8) |
-| 4 | Local dictionary and sentence-translation cache, shared by everyone who uses the same Windows account | Online service: opt-in decided by the Owner on 2026-12-26, D3 stays open (PR #73, not merged). Cache: design to be proposed, **Owner decision needed before a release**; no automatic deletion |
+| 4 | Local dictionary and sentence-translation cache, shared by everyone who uses the same Windows account | Online service: opt-in decided by the Owner on 2026-12-26, D3 stays open (PR #73, not merged). Cache: the Owner decided on 2026-12-26 to keep it apart for each person, with a delete function (PR #75, in review, not merged). Old shared entries stay readable for everybody until a learner deletes them |
 | 5 | Controls to remove local data from a PC | Server erasure does not reach the PC |
 | 6 | Completeness of the GDPR access export | [GDPR_OPERATIONS.md](procedures/GDPR_OPERATIONS.md) Section 2.4 |
 | 7 | Notification and handling of GDPR requests | No alert today; weekly manual check |
-| 8 | Provider and international transfer verification | D3, D4, D8. Enquiries sent 2026-12-25, answers pending |
+| 8 | Provider and international transfer verification | D3, D4, D8. Enquiries sent 2026-12-25, answers pending. Zoho Mail chosen for D4, agreement pending |
 | 9 | Backup restoration and reconciliation of erased accounts | Procedure exists; not exercised on production |
-| 10 | Learning attempts with an oversized answer may block later synchronization | Fix without shortening or dropping the answer (ADR-022, ADR-033) |
+| 10 | A learning attempt with a text longer than 500 characters blocks later answers of that account on that PC | **P1 before the next desktop release** (Tech Lead, 2026-12-26). Own pull request. Nothing is lost on the PC. Fix without shortening or dropping the answer (ADR-022, ADR-033); a new server limit, schema or retention rule needs review first |
 | 11 | Account inactivity and retention periods | D5 and D6 decided by the Owner; to be carried out and checked |
 | 12 | Independent legal review | Includes D1 and D2 |
 

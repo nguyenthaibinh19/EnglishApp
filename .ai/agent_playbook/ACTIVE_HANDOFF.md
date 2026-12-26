@@ -20,7 +20,22 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 2. Active task and scope
 
-- **Documentation reconciliation (2026-12-25), pending Tech Lead review.** Documentation only: the canonical [deployment record](../deployment_state.md), the privacy decision matrix ([register](../plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md) Section 5) and [ADR-033](../decisions/ADR-033-automatic-sync-and-cross-device-mistakes.md). Further GDPR remediation and feature work wait for this review, except the two pull requests authorized on 2026-12-26 (Section 3).
+- **Documentation reconciliation (2026-12-25), pending Tech Lead review.** Documentation only: the canonical [deployment record](../deployment_state.md), the privacy decision matrix ([register](../plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md) Section 5) and [ADR-033](../decisions/ADR-033-automatic-sync-and-cross-device-mistakes.md). Further GDPR remediation and feature work wait for this review, except the pull requests listed below.
+- **Privacy pull requests, position of the Tech Lead review of 2026-12-26.** Overall result: changes requested. **None is merged, deployed or released.** Tested on Linux only. The heads move after the review, so read the live pull request before you act. Meaning of the words: [deployment_state.md](../deployment_state.md) Section 2.
+
+  | PR | What | Reviewed commit | Review result |
+  |---|---|---|---|
+  | #71 | This documentation | `07da28e9e399` | Changes requested, answered by the 2026-12-26 entries here |
+  | #72 | Sync notice before sign-in | `7e359e52082d` | Changes requested: bind the notice to one account and sign-in (F8), accept only a real version number (F9) |
+  | #73 | Online translation with permission | `ec52b22fc478` | Direction accepted. Legal assessment pending, D3 open |
+  | #74 | Backend contact addresses | `845b9624b014` | Source accepted. Deployment pending, needs the Owner |
+  | #75 | Saved translations apart for each person, on top of #73 | `e4195d3356d0` | Changes requested: old shared files after an account change (F6), late result after a deletion (F7) |
+
+  - **Two more pull requests are authorized:** answers longer than 500 characters that block later sync (P1), and a test-only one for unstable tests.
+  - **Unstable tests, not product faults:** `test_bridge_note_finished_exception_cleans_up_restores_parent_and_never_replays` fails now and then on `main` too. The new `test_sync_notice.py` of PR #72 has a Tk font lifetime problem. Do not disable them, retry until green, or count an unexplained failure as passed.
+  - **Before the next desktop release:** #72, #73 and #75 together, the fix for long answers, the website's MyMemory policy update (Web Agent), and tests on Windows with the packaged EXE.
+  - **Microsoft Store drafts #66 to #70 stay pending.** Accepted for later: `support@langstudyguard.com` as the report address, both the Startup and the online translation settings, the privacy link of PR #72, and submission notes that name MyMemory. Nothing is to be submitted.
+  - **After the authorized merges:** reconcile the documents of all these pull requests once more.
 - **Next, needs its own brief:** the engineering follow-up of the L1 privacy audit, listed in [roadmap.md](../roadmap.md), "Privacy follow-up". Items 1, 3 and the online part of 4 were authorized on 2026-12-26 in separate pull requests, for review only. The rest is not authorized to start. The detailed audit report stays outside this public repository.
   - **For the next agent:** do not remove typed answers or add a sync switch to simplify privacy work (ADR-033). Do not read the D1 and D2 approvals as approval of new processing or of keeping raw answers. Do not mark a finding closed without evidence.
 
@@ -74,7 +89,10 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 3. Latest Leader / Owner decisions
 
-- Owner (2026-12-26, later the same day): `MYMEMORY_ENABLED_WITH_EXPLICIT_USER_OPT_IN`. MyMemory may run while the provider's answer is pending, but only for users who agree themselves; the default is off. This replaces the instruction to keep it blocked. Legal assessment **PENDING**, D3 **OPEN**. Record: [register](../plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md) Section 5. Code: PR #73, not merged or released. The shared translation cache needs an Owner decision before a release.
+- Tech Lead (2026-12-26, review of PR #71 to #75): changes requested; results in Section 2. `MYMEMORY_ENABLED_WITH_EXPLICIT_USER_OPT_IN` is confirmed. No merge, release or deployment.
+- Owner (2026-12-26): saved translations are kept apart for each person, and learners can delete them. Old shared ones are not deleted automatically (PR #75).
+- Owner and Tech Lead (2026-12-26): the website is live with the Zoho Mail contact addresses. The Zoho agreement (D4) and the backend deployment are pending.
+- Owner (2026-12-26, later the same day): `MYMEMORY_ENABLED_WITH_EXPLICIT_USER_OPT_IN`. MyMemory may run while the provider's answer is pending, but only for users who agree themselves; the default is off. This replaces the instruction to keep it blocked. Legal assessment **PENDING**, D3 **OPEN**. Record: [register](../plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md) Section 5. Code: PR #73, not merged or released. The shared translation cache was left for the Owner to decide (decided the same day, see above).
 - Owner and Tech Lead (2026-12-26): after a further Tech Lead review, which is not an independent legal opinion:
   - D5, D6 and D7 were decided by the Owner on 2026-12-22. Terms: [register](../plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md) Section 5. Their operation still has to be checked. D3, D4 and D8 are open.
   - Confirmed again: automatic sync at sign-in without a switch, exact wrong answers on every device, no research data or analytics.
@@ -130,7 +148,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 6. Next permitted action
 
-**STOP for Tech Lead review of the documentation reconciliation draft PR.** Apart from the two pull requests authorized on 2026-12-26 (Section 3), privacy remediation starts only with its own brief.
+**STOP for Tech Lead review of the documentation reconciliation draft PR.** Apart from the pull requests listed in Section 2, privacy remediation starts only with its own brief.
 
 - Nothing is waiting to be deployed. PR #54 and PR #55 are live; do not deploy them again.
 - Desktop: v1.8.0 is released and no desktop task is active. Do not move the v1.7.0 or v1.8.0 tag or replace the published files.

@@ -1,6 +1,6 @@
 # Deployment state (canonical)
 
-> HOT. The only place that states what runs where. Other documents link here and do not repeat it. Last reconciled 2026-12-25 against `main` at `10ffbd8263a8`.
+> HOT. The only place that states what runs where. Other documents link here and do not repeat it. Last reconciled 2026-12-26 against `main` at `10ffbd8263a8`.
 > **No agent has production access.** "Owner-confirmed" means evidence from the Owner's own production sessions, passed on by the Owner and the Tech Lead. It was not checked independently.
 
 ## 1. Current state
@@ -15,11 +15,22 @@
 | Account-service log | Own journal namespace `language-guard`, `MaxRetentionSec=14day`, `MaxFileSec=1day` | Date not in the evidence | Owner-confirmed |
 | Public registration | **OPEN.** `PUBLIC_REGISTRATION_ENABLED=1`, Caddy signup gate removed | 2026-12-23 | Owner-confirmed |
 | Cloud Sync | **ON.** The monitor reported `sync_flag` `on-expected` and `sync_verify` `VERIFIED` | 2026-12-22 | Owner-confirmed |
-| Website | `langstudyguard-web` `b07f5c2f00cb85cfbdd4de6d6a78b64b7fda0451` (its PR #12). Deployment `20261224-162105-b07f5c2f00cb` | 2026-12-24 | Owner-confirmed |
+| Website | `langstudyguard-web` production `f73475fd392d4712e61d2f00cd13fc0c67f7eebc`. Deployment `20261226-201739-f73475fd392d`. Its `main` is `0cfbe7d4e08f040212bf870cc9cd0bfa9454f309`; the last merge there (its PR #20) is documentation only, so the difference is expected | 2026-12-26 | Confirmed by the Owner and the Tech Lead, including a check of the public site |
+| Public contact addresses | **Website:** `support@`, `privacy@` and `contact@langstudyguard.com` (Zoho Mail). **Backend: not changed yet.** The deployed backend still has the earlier personal address as the default reply address of code emails and in the answer to a data request; the website ignores that answer value. The change is PR [#74](https://github.com/nguyenthaibinh19/EnglishApp/pull/74), not merged or deployed | 2026-12-26 | Website: as above. Backend: source of the deployed commit; the live `EMAIL_REPLY_TO` setting is not recorded |
 
-The website offers the ZIP as a direct download; the file itself is still hosted on GitHub. Its changelog redirect points to [releases/latest](https://github.com/nguyenthaibinh19/EnglishApp/releases/latest). Registration stayed open during that static deployment.
+The website offers the ZIP as a direct download; the file itself is still hosted on GitHub. Its changelog redirect points to [releases/latest](https://github.com/nguyenthaibinh19/EnglishApp/releases/latest). Registration stayed open during the static deployment of 2026-12-24.
 
 ## 2. Separate states
+
+| Word | Means | Does **not** mean |
+|---|---|---|
+| IMPLEMENTED | The change exists on a branch | Tested or accepted |
+| TESTED | Named tests ran, with the platform stated | Tested on Windows or as a packaged EXE, unless it says so |
+| REVIEWED | The Tech Lead gave a result for a named commit | Merged. A later commit needs its own review |
+| MERGED | In `main` | Deployed or released |
+| DEPLOYED | Runs on the server | Released to desktop users |
+| RELEASED | A public desktop version contains it | That everybody has updated |
+| PRODUCTION VERIFIED | The live result was checked, with date and by whom | Legally assessed |
 
 A merged commit, a published desktop release and a deployed backend are **different facts**. None proves another.
 
@@ -33,7 +44,8 @@ A merged commit, a published desktop release and a deployed backend are **differ
 
 | Date | What | Evidence markers (Owner-confirmed) |
 |---|---|---|
-| 2026-12-24 | Website for v1.8.0, `b07f5c2f00cb` | `WEBSITE_V180_DEPLOY_OK` |
+| 2026-12-26 | Website, its PR #18 and PR #19: merged, deployed and publicly verified. Production is now `f73475fd392d`, deployment `20261226-201739-f73475fd392d` | No marker given. Confirmed by the Owner and the Tech Lead |
+| 2026-12-24 (superseded) | Website for v1.8.0, `b07f5c2f00cb85cfbdd4de6d6a78b64b7fda0451` (its PR #12), deployment `20261224-162105-b07f5c2f00cb` | `WEBSITE_V180_DEPLOY_OK` |
 | 2026-12-23 | Free Public Beta opened | `PUBLIC_REGISTRATION_ENABLED=1`, `CADDY_SIGNUP_GATE_REMOVED`, `FREE_PUBLIC_BETA_LIVE` |
 | 2026-12-23 | First scheduled clean-up: exit 0, `complete=true`, `errors={}`, 0 eligible rows | `AUTOMATIC_CLEANUP_ENABLED_OK` |
 | After the PR #55 deployment, exact time not in the evidence | First clean-up on production: 29 rows removed (1 password reset, 1 pending registration, 11 sessions, 16 authentication limits), 0 eligible left, accounts unchanged | `FIRST_PRODUCTION_CLEANUP_OK` |
@@ -60,7 +72,8 @@ A merged commit, a published desktop release and a deployed backend are **differ
 
 **Beta and website**
 - The evidence does not mention registration with real email delivery, the private smoke of the old plan, or the text of the live Privacy Notice.
-- The website repository was not opened for this record.
+- The website repository was not opened for this record, and no agent of this repository checked the public site.
+- The website still needs a MyMemory policy update before the next desktop release. That work belongs to the Web Agent.
 
 **Archive.** The PR #55 deployment also leaves a pre-upgrade archive. With verification on 2026-12-22, manual removal is due **2027-01-21**, like the PR #51 archive ([GDPR_OPERATIONS.md](procedures/GDPR_OPERATIONS.md) Section 5). The Owner confirms the date in the private log.
 
