@@ -69,6 +69,7 @@ Phases **1–14** established scheduler separation, language registry, AI abstra
 3. Resume 18B.9 only under a new Owner brief (Drive/OAuth/age provisioning still outstanding).
 4. Optional later product: dictionary enrichment, Reading Lab, Listening analytics (not mastery), website (Antigravity workspace).
 5. **Microsoft Store / MSIX compatibility** (future work, no brief yet). Examine what the app does itself today and a Store package may have to do differently: copying itself into place and updating from GitHub (`app/install.py`, `app/updater.py`), the Startup shortcut with `--lock` (ADR-023, ADR-029), the data folder and the move of existing data, one running copy per data folder, the full-screen lock against Store policy, and the notification icon that keeps the app running (ADR-030). Nothing here has been checked against the current Store rules.
+6. **Saved translations apart for each person** (backlog, no brief yet; **to resolve before MyMemory is enabled**, decision D3 open). Online word and sentence translations apart for each account and Guest, a function in Settings that clears them, and a safe migration of the present shared cache. [Proposed design](plans/D3-ONLINE-TRANSLATION.md).
 
 ## Long-term (directional)
 
