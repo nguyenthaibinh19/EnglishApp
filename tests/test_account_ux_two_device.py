@@ -6,6 +6,7 @@ across two data roots. Does not contact production or enable VPS sync.
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import socket
@@ -33,7 +34,7 @@ def _free_port() -> int:
 
 
 @pytest.fixture
-def sync_lab(tmp_path, monkeypatch):
+def sync_lab(window_thread, tmp_path, monkeypatch):
     """Localhost account+sync server with STUDY_SYNC_ENABLED=1 (lab only)."""
     import account_server
     import sync_http
@@ -86,6 +87,37 @@ def sync_lab(tmp_path, monkeypatch):
     httpd.server_close()
     stop_active()
     monkeypatch.setattr(account_store, "db_path", original_db_path)
+
+
+class _ClosedScreen:
+    """Holds itself, like a closed Tk screen. ``ended_in`` receives the thread that ends it."""
+
+    def __init__(self, ended_in):
+        self.itself = self
+        self.ended_in = ended_in
+
+    def __del__(self):
+        self.ended_in.append(threading.current_thread())
+
+
+def test_a_worker_never_ends_a_closed_screen_in_the_lab(sync_lab):
+    ended_in = []
+
+    def work():
+        _ClosedScreen(ended_in)
+        gc.set_threshold(1, 1, 1)  # an automatic collection is due now
+        [[] for _ in range(50)]
+
+    limits = gc.get_threshold()
+    worker = threading.Thread(target=work)
+    try:
+        worker.start()
+        worker.join()
+    finally:
+        gc.set_threshold(*limits)
+    assert ended_in == []
+    gc.collect()
+    assert ended_in == [threading.current_thread()]
 
 
 def _login_settings(path: Path, username: str, token: str, user_id: int):
