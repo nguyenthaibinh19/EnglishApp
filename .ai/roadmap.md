@@ -39,7 +39,7 @@ Every item is **OPEN**. On 2026-12-26 the Owner authorized work for review on it
 | 1 | Information about automatic synchronization before sign-in | ADR-033 point 4 and its note of 2026-12-26. App and website |
 | 2 | Data minimization that keeps the Mistake Book on every device | ADR-033 points 5 to 9. Necessity assessment open |
 | 3 | Upload of answers that waited offline | Part of item 1. The answers are not to be removed (ADR-033 point 8) |
-| 4 | Local dictionary and sentence-translation cache, shared by everyone who uses the same Windows account | D3 for the online service |
+| 4 | Local dictionary and sentence-translation cache, shared by everyone who uses the same Windows account | Online service: opt-in decided by the Owner on 2026-12-26, D3 stays open (PR #73, not merged). Cache: design to be proposed, **Owner decision needed before a release**; no automatic deletion |
 | 5 | Controls to remove local data from a PC | Server erasure does not reach the PC |
 | 6 | Completeness of the GDPR access export | [GDPR_OPERATIONS.md](procedures/GDPR_OPERATIONS.md) Section 2.4 |
 | 7 | Notification and handling of GDPR requests | No alert today; weekly manual check |

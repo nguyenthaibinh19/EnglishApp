@@ -74,6 +74,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 3. Latest Leader / Owner decisions
 
+- Owner (2026-12-26, later the same day): `MYMEMORY_ENABLED_WITH_EXPLICIT_USER_OPT_IN`. MyMemory may run while the provider's answer is pending, but only for users who agree themselves; the default is off. This replaces the instruction to keep it blocked. Legal assessment **PENDING**, D3 **OPEN**. Record: [register](../plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md) Section 5. Code: PR #73, not merged or released. The shared translation cache needs an Owner decision before a release.
 - Owner and Tech Lead (2026-12-26): after a further Tech Lead review, which is not an independent legal opinion:
   - D5, D6 and D7 were decided by the Owner on 2026-12-22. Terms: [register](../plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md) Section 5. Their operation still has to be checked. D3, D4 and D8 are open.
   - Confirmed again: automatic sync at sign-in without a switch, exact wrong answers on every device, no research data or analytics.
