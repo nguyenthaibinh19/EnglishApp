@@ -1,7 +1,7 @@
 """Has this learner allowed online translation on this PC?
 
-A request to MyMemory needs two things: the provider is approved
-(``dictionary.ONLINE_LOOKUP_APPROVED``, decision D3) and the learner has said yes here.
+A request to MyMemory needs two things: the app may use it at all
+(``dictionary.ONLINE_LOOKUP_ENABLED``) and the learner has said yes here.
 This module holds only the second one.
 
 The choice is kept in settings.json, apart for Guest and for each account. It is never

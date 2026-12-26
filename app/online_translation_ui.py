@@ -79,6 +79,10 @@ def _paragraphs(who: str) -> tuple:
             "Avoid sending personal or sensitive information.",
         ),
         config.ui(
+            "Bạn có thể từ chối và vẫn tiếp tục học offline.",
+            "You can say no and keep studying offline.",
+        ),
+        config.ui(
             "Bạn có thể rút lại quyền này bất cứ lúc nào trong Cài đặt. Lựa chọn chỉ áp dụng "
             f"cho {person} trên máy này.",
             "You can withdraw this permission at any time in Settings. Your choice applies "
@@ -95,7 +99,7 @@ def _paragraphs(who: str) -> tuple:
 
 
 def open_notice(parent: tk.Misc, on_done=None) -> tk.Toplevel:
-    """Explain MyMemory and, when the provider is approved, ask for permission.
+    """Explain MyMemory and, when it is switched on, ask for permission.
 
     ``on_done`` runs once after the learner closes the notice. Only the "allow" button
     grants anything: closing the window or pressing Escape decides nothing. The answer
@@ -118,7 +122,7 @@ def open_notice(parent: tk.Misc, on_done=None) -> tk.Toplevel:
     )
     frame = ui_foundation.ctk_dialog_body(dialog)
     ui_foundation.ctk_label(frame, title, size=18, weight="bold", wraplength=440).pack(anchor="w")
-    if not dictionary.ONLINE_LOOKUP_APPROVED:
+    if not dictionary.ONLINE_LOOKUP_ENABLED:
         ui_foundation.ctk_label(
             frame, _unavailable_text(), size=13, weight="bold", wraplength=440
         ).pack(anchor="w", pady=(10, 0))
@@ -169,7 +173,7 @@ def open_notice(parent: tk.Misc, on_done=None) -> tk.Toplevel:
     dialog._asked, dialog._close = asked, close
 
     # The two answers look the same and neither has the keyboard, so Enter chooses nothing.
-    if dictionary.ONLINE_LOOKUP_APPROVED:
+    if dictionary.ONLINE_LOOKUP_ENABLED:
         buttons = (
             (config.ui("Cho phép dịch trực tuyến", "Allow online translation"), lambda: answer(True)),
             (config.ui("Để sau", "Not now"), lambda: answer(False)),
@@ -277,14 +281,14 @@ def add_settings(parent: tk.Misc) -> None:
             child.destroy()
         state = online_translation.state()
         allowed = state == online_translation.ALLOWED
-        approved = dictionary.ONLINE_LOOKUP_APPROVED
+        enabled = dictionary.ONLINE_LOOKUP_ENABLED
 
         def note(text):
             ui_foundation.ctk_label(body, text, size=11, muted=True, wraplength=420).pack(
                 anchor="w", pady=(6, 0)
             )
 
-        if approved:
+        if enabled:
             chosen = tk.BooleanVar(value=allowed)
 
             def toggle():
@@ -319,7 +323,7 @@ def add_settings(parent: tk.Misc) -> None:
                 "separately for Guest and for each account.",
             )
         )
-        if allowed and not approved:
+        if allowed and not enabled:
             note(config.ui("Bạn đã cho phép trước đây.", "You gave permission earlier."))
             ui_foundation.ctk_secondary_button(
                 body,

@@ -1,4 +1,6 @@
-"""Online translation needs an approved provider (D3, still open) and the learner's own yes.
+"""Online translation needs a provider that is switched on and the learner's own yes.
+
+The provider is on in the source, so a test without ``switched_off`` runs what ships.
 
 Every test here replaces the network, so nothing real is contacted. The wire
 records each attempt, also one made on a worker thread or swallowed by a caller.
@@ -83,8 +85,8 @@ def person(request, data):
 
 
 @pytest.fixture
-def approved(monkeypatch):
-    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_APPROVED", True)
+def switched_off(monkeypatch):
+    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_ENABLED", False)
 
 
 @pytest.fixture
@@ -169,16 +171,17 @@ def press(widget, label):
 # ---------- What ships ----------
 
 
-def test_the_provider_ships_not_approved():
+def test_the_provider_ships_switched_on():
     source = (APP / "dictionary.py").read_text(encoding="utf-8")
-    assert re.findall(r"^ONLINE_LOOKUP_APPROVED = .*$", source, re.M) == [
-        "ONLINE_LOOKUP_APPROVED = False"
+    assert re.findall(r"^ONLINE_LOOKUP_ENABLED = .*$", source, re.M) == [
+        "ONLINE_LOOKUP_ENABLED = True"
     ]
+    assert dictionary.ONLINE_LOOKUP_ENABLED is True
     # No other product file may assign it.
     for path in APP.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         assert path.name == "dictionary.py" or not re.search(
-            r"ONLINE_LOOKUP_APPROVED\s*=[^=]", text
+            r"ONLINE_LOOKUP_ENABLED\s*=[^=]", text
         ), path
 
 
@@ -208,9 +211,9 @@ every_call = pytest.mark.parametrize("call", CALLS.values(), ids=CALLS.keys())
 
 @every_call
 @pytest.mark.parametrize("answer", [None, False, True], ids=["not asked", "no", "yes"])
-@pytest.mark.parametrize("provider", [False, True], ids=["not approved", "approved"])
+@pytest.mark.parametrize("provider", [False, True], ids=["switched off", "switched on"])
 def test_only_both_conditions_together_send(call, answer, provider, person, wire, monkeypatch):
-    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_APPROVED", provider)
+    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_ENABLED", provider)
     if answer is not None:
         allow(answer)
     if provider and answer:
@@ -229,7 +232,7 @@ def test_only_both_conditions_together_send(call, answer, provider, person, wire
 
 
 @every_call
-def test_a_call_without_a_click_sends_nothing(call, person, approved, wire):
+def test_a_call_without_a_click_sends_nothing(call, person, wire):
     """Code that brings no permit cannot send, also when the learner has allowed it."""
     allow()
     with pytest.raises(dictionary.OnlineLookupNeedsPermission):
@@ -238,7 +241,7 @@ def test_a_call_without_a_click_sends_nothing(call, person, approved, wire):
     assert wire.requests == []
 
 
-def test_the_request_holds_what_the_notice_says(data, approved, wire):
+def test_the_request_holds_what_the_notice_says(data, wire):
     allow()
     dictionary.translate_sentence(SENTENCE, "nl", "vi", permit=online_translation.permit())
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(wire.requests[0]).query)
@@ -314,7 +317,7 @@ GOOD = {"allowed": True, "notice": online_translation.NOTICE_VERSION, "at": "202
     ],
     ids=str,
 )
-def test_a_damaged_or_old_choice_is_no_permission(value, data, approved, wire):
+def test_a_damaged_or_old_choice_is_no_permission(value, data, wire):
     write(data, online_translation={"guest": GOOD})
     assert online_translation.permit()
     write(data, online_translation=value)
@@ -325,7 +328,7 @@ def test_a_damaged_or_old_choice_is_no_permission(value, data, approved, wire):
 
 
 @pytest.mark.parametrize("content", ["{broken", "[]", ""])
-def test_a_damaged_settings_file_is_no_permission_and_stays(content, data, approved, wire):
+def test_a_damaged_settings_file_is_no_permission_and_stays(content, data, wire):
     allow()
     before = online_translation.permit()
     (data / "settings.json").write_text(content, encoding="utf-8")
@@ -409,7 +412,7 @@ REFUSED = (dictionary.OnlineLookupNeedsPermission, dictionary.OnlineLookupOutdat
 
 @every_call
 @pytest.mark.parametrize("change", CHANGES)
-def test_a_waiting_request_is_not_sent_after_a_change(change, call, data, approved, wire):
+def test_a_waiting_request_is_not_sent_after_a_change(change, call, data, wire):
     config.save_account("alice", "tok", user_id=1)
     allow()
     permit = online_translation.permit()
@@ -421,7 +424,7 @@ def test_a_waiting_request_is_not_sent_after_a_change(change, call, data, approv
 
 @every_call
 @pytest.mark.parametrize("change", CHANGES)
-def test_an_answer_after_a_change_is_dropped(change, call, data, approved, wire):
+def test_an_answer_after_a_change_is_dropped(change, call, data, wire):
     config.save_account("alice", "tok", user_id=1)
     allow()
     wire.meanwhile = change
@@ -431,7 +434,7 @@ def test_an_answer_after_a_change_is_dropped(change, call, data, approved, wire)
 
 
 @every_call
-def test_a_withdrawal_waits_for_a_running_write(call, data, approved, wire, monkeypatch):
+def test_a_withdrawal_waits_for_a_running_write(call, data, wire, monkeypatch):
     """No answer is saved after ``decide`` has returned: the check and the write are one step."""
     allow()
     order = []
@@ -455,7 +458,7 @@ def test_a_withdrawal_waits_for_a_running_write(call, data, approved, wire, monk
     assert online_translation.state() == online_translation.OFF
 
 
-def test_a_second_click_does_not_send_again(data, approved, wire):
+def test_a_second_click_does_not_send_again(data, wire):
     allow()
     call = CALLS["word"]
 
@@ -468,7 +471,7 @@ def test_a_second_click_does_not_send_again(data, approved, wire):
     assert len(wire.requests) == 1
 
 
-def test_a_failed_request_can_be_tried_again(data, approved, wire):
+def test_a_failed_request_can_be_tried_again(data, wire):
     allow()
 
     def offline():
@@ -484,10 +487,10 @@ def test_a_failed_request_can_be_tried_again(data, approved, wire):
 # ---------- No automatic requests ----------
 
 
-@pytest.mark.parametrize("provider", [False, True], ids=["not approved", "approved"])
+@pytest.mark.parametrize("provider", [False, True], ids=["switched off", "switched on"])
 @pytest.mark.parametrize("source", LANGUAGES)
 def test_no_sample_word_is_sent_for_a_language(source, provider, data, wire, monkeypatch):
-    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_APPROVED", provider)
+    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_ENABLED", provider)
     allow()
     progress = []
     assert dictionary.is_ready(source, "vi")
@@ -526,7 +529,7 @@ def test_a_removed_language_is_not_looked_up_again(data, wire):
     dictionary.remove_language("nl")
     assert not list(Path(dictionary.dict_dir()).iterdir())
     dictionary.install("nl", "vi")
-    with pytest.raises(dictionary.OnlineLookupUnavailable):
+    with pytest.raises(dictionary.OnlineLookupNeedsPermission):
         dictionary.lookup("fiets", "nl", "vi")
     assert wire.requests == []
 
@@ -534,7 +537,7 @@ def test_a_removed_language_is_not_looked_up_again(data, wire):
 # ---------- The real screens ----------
 
 
-def test_first_setup_in_vietnamese_finishes_without_a_request(root, data, approved, wire):
+def test_first_setup_in_vietnamese_finishes_without_a_request(root, data, wire):
     (data / "settings.json").write_text("{}", encoding="utf-8")
     config.reload()
     seen = {}
@@ -560,7 +563,7 @@ def test_first_setup_in_vietnamese_finishes_without_a_request(root, data, approv
 
 
 def test_study_page_start_and_language_changes_send_nothing(
-    root, person, approved, wire, monkeypatch
+    root, person, wire, monkeypatch
 ):
     from main import StudyMasterApp
 
@@ -602,8 +605,13 @@ UNAVAILABLE = "dịch trực tuyến tạm thời chưa dùng được"
 BUTTONS = pytest.mark.parametrize("button", ["Dịch từ", "Dịch câu"])
 
 
+@pytest.mark.parametrize("answer", [None, False, True], ids=["not asked", "no", "yes"])
 @BUTTONS
-def test_without_approval_the_app_explains_and_does_not_ask(root, person, wire, at_once, button):
+def test_when_switched_off_the_app_explains_and_does_not_ask(
+    root, person, switched_off, wire, at_once, button, answer
+):
+    if answer is not None:
+        allow(answer)
     pop = listening(root)
     press(pop, button)
     assert UNAVAILABLE in shown(pop)
@@ -612,7 +620,7 @@ def test_without_approval_the_app_explains_and_does_not_ask(root, person, wire, 
 
 
 @BUTTONS
-def test_first_use_asks_and_then_translates(root, person, approved, wire, at_once, button):
+def test_first_use_asks_and_then_translates(root, person, wire, at_once, button):
     pop = listening(root)
     press(pop, button)
     press(pop, button)  # a second click brings no second notice
@@ -621,6 +629,47 @@ def test_first_use_asks_and_then_translates(root, person, approved, wire, at_onc
     press(notice(root), ALLOW)
     assert notice(root) is None
     assert "xe đạp" in shown(pop)
+    assert len(wire.requests) == 1
+
+
+@pytest.mark.parametrize("answer", [LATER, ALLOW])
+def test_an_update_from_1_8_0_asks_before_anything_is_sent(
+    root, person, data, wire, at_once, answer
+):
+    """1.8.0 looked up online without asking and wrote no choice. Nothing counts as a yes."""
+    assert online_translation.SETTINGS_KEY not in saved(data)
+    dictionary._store_cache("nl", "huis", ["ngôi nhà"])  # saved by 1.8.0
+
+    assert online_translation.state() == online_translation.UNDECIDED
+    assert dictionary.lookup("huis", "nl", "vi") == ["ngôi nhà"]
+    pop = listening(root)
+    press(pop, "Dịch từ")
+    assert notice(root) is not None and wire.requests == []
+    press(notice(root), answer)
+    assert len(wire.requests) == (answer == ALLOW)
+    press(pop, "Dịch câu")
+    assert notice(root) is None  # asked once
+    assert len(wire.requests) == (2 if answer == ALLOW else 0)
+
+
+@BUTTONS
+def test_after_a_withdrawal_nothing_is_sent_and_saved_results_stay(
+    root, person, wire, at_once, button
+):
+    pop = listening(root)
+    press(pop, button)
+    press(notice(root), ALLOW)
+    assert len(wire.requests) == 1
+    allow(False)
+    pop.destroy()
+    pop = listening(root)
+    press(pop, button)
+    assert "xe đạp" in shown(pop)  # from this PC
+    other = "Dịch câu" if button == "Dịch từ" else "Dịch từ"
+    for _ in range(3):
+        press(pop, other)
+        assert OFF_TEXT in shown(pop)
+    assert notice(root) is None
     assert len(wire.requests) == 1
 
 
@@ -633,7 +682,7 @@ def close_box(window):
 
 
 @pytest.mark.parametrize("leave", [escape, close_box])
-def test_closing_the_notice_decides_nothing(root, person, approved, wire, at_once, leave):
+def test_closing_the_notice_decides_nothing(root, person, wire, at_once, leave):
     pop = listening(root)
     press(pop, "Dịch từ")
     root.update()
@@ -648,7 +697,7 @@ def test_closing_the_notice_decides_nothing(root, person, approved, wire, at_onc
     assert wire.requests == []
 
 
-def test_enter_alone_allows_nothing(root, data, approved, wire, at_once):
+def test_enter_alone_allows_nothing(root, data, wire, at_once):
     press(listening(root), "Dịch từ")
     root.update()
     notice(root).focus_force()
@@ -659,7 +708,7 @@ def test_enter_alone_allows_nothing(root, data, approved, wire, at_once):
     assert online_translation.permit() is None
 
 
-def test_not_now_is_remembered(root, person, approved, wire, at_once):
+def test_not_now_is_remembered(root, person, wire, at_once):
     pop = listening(root)
     press(pop, "Dịch câu")
     press(notice(root), LATER)
@@ -670,7 +719,7 @@ def test_not_now_is_remembered(root, person, approved, wire, at_once):
     assert wire.requests == []
 
 
-def test_an_answer_after_an_account_change_grants_nothing(root, data, approved, wire, at_once):
+def test_an_answer_after_an_account_change_grants_nothing(root, data, wire, at_once):
     pop = listening(root)
     press(pop, "Dịch từ")
     config.save_account("alice", "tok", user_id=1)
@@ -682,7 +731,7 @@ def test_an_answer_after_an_account_change_grants_nothing(root, data, approved, 
 
 
 def test_a_choice_that_cannot_be_saved_grants_nothing(
-    root, data, approved, wire, at_once, monkeypatch
+    root, data, wire, at_once, monkeypatch
 ):
     pop = listening(root)
     press(pop, "Dịch từ")
@@ -697,7 +746,7 @@ def test_a_choice_that_cannot_be_saved_grants_nothing(
     assert wire.requests == []
 
 
-def test_a_locked_screen_shows_no_notice(root, data, approved, wire, at_once):
+def test_a_locked_screen_shows_no_notice(root, data, wire, at_once):
     class Locked:
         def locks_the_user(self):
             return True
@@ -734,16 +783,16 @@ APPROVED_EN = (
 
 
 @pytest.mark.parametrize("native", ["vi", "en"])
-@pytest.mark.parametrize("provider", [False, True], ids=["not approved", "approved"])
+@pytest.mark.parametrize("provider", [False, True], ids=["switched off", "switched on"])
 def test_the_notice_says_what_it_must(root, data, links, native, provider, monkeypatch):
-    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_APPROVED", provider)
+    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_ENABLED", provider)
     config.set_native(native)
     window = online_translation_ui.open_notice(root)
     text = shown(window)
     for part in ("MyMemory", "IP", "LangStudyGuard") + (
-        ("cặp ngôn ngữ", "nhạy cảm", "Cài đặt", *APPROVED_VI)
+        ("cặp ngôn ngữ", "nhạy cảm", "từ chối và vẫn tiếp tục học offline", "Cài đặt", *APPROVED_VI)
         if native == "vi"
-        else ("language pair", "sensitive", "Settings", *APPROVED_EN)
+        else ("language pair", "sensitive", "say no and keep studying offline", "Settings", *APPROVED_EN)
     ):
         assert part in text
     allow_label = config.ui(ALLOW, "Allow online translation")
@@ -767,7 +816,7 @@ def test_reading_buttons(root, person, wire, at_once, button, answer, monkeypatc
     from test_reading_lemmatization import _make_minimal_reading_app
     from vocab_store import VocabStore
 
-    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_APPROVED", answer != "unavailable")
+    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_ENABLED", answer != "unavailable")
     folder = Path(config.data_dir())
     store = VocabStore(str(folder / "vocab.json"))
     app = _make_minimal_reading_app(root, store, Progress(str(folder / "progress.json")))
@@ -854,7 +903,7 @@ OUTDATED = "Tài khoản đang dùng đã thay đổi"
 @next_one
 @BUTTONS
 def test_a_change_before_the_notice(
-    root, data, approved, wire, steps, before, after, theirs, button
+    root, data, wire, steps, before, after, theirs, button
 ):
     before()
     pop = listening(root)
@@ -874,7 +923,7 @@ def test_a_change_before_the_notice(
 @BUTTONS
 @pytest.mark.parametrize("answer", [ALLOW, LATER, None], ids=["allow", "not now", "close"])
 def test_a_change_while_the_notice_is_open(
-    root, data, approved, wire, steps, before, after, theirs, button, answer
+    root, data, wire, steps, before, after, theirs, button, answer
 ):
     before()
     pop = listening(root)
@@ -895,7 +944,7 @@ def test_a_change_while_the_notice_is_open(
 
 @pytest.mark.parametrize("had", [None, True], ids=["unasked", "allowed"])
 @BUTTONS
-def test_signing_in_again_to_the_same_account(root, data, approved, wire, steps, button, had):
+def test_signing_in_again_to_the_same_account(root, data, wire, steps, button, had):
     as_account("alice", 1, had)
     pop = listening(root)
     press(pop, button)
@@ -917,7 +966,7 @@ def test_signing_in_again_to_the_same_account(root, data, approved, wire, steps,
 
 
 def test_reading_does_not_use_the_next_persons_permission(
-    root, data, approved, wire, steps, monkeypatch
+    root, data, wire, steps, monkeypatch
 ):
     from progress import Progress
     from test_reading_lemmatization import _make_minimal_reading_app
@@ -946,7 +995,7 @@ def test_reading_does_not_use_the_next_persons_permission(
     assert wire.requests == []
 
 
-def test_a_new_person_gets_a_new_notice(root, data, approved, wire, steps):
+def test_a_new_person_gets_a_new_notice(root, data, wire, steps):
     pop = listening(root)
     press(pop, "Dịch từ")
     steps()
@@ -962,7 +1011,7 @@ def test_a_new_person_gets_a_new_notice(root, data, approved, wire, steps):
 @pytest.mark.parametrize("change", CHANGES)
 @BUTTONS
 def test_an_online_result_is_checked_again_before_it_is_shown(
-    root, data, approved, wire, steps, change, button
+    root, data, wire, steps, change, button
 ):
     as_account("alice", 1, True)
     pop = listening(root)
@@ -982,9 +1031,9 @@ def save_on_this_pc():
     dictionary._phrase_put("nl", "vi", SENTENCE, "xe đạp")
 
 
-@pytest.fixture(params=[False, True], ids=["not approved", "approved"])
+@pytest.fixture(params=[False, True], ids=["switched off", "switched on"])
 def either_provider(request, monkeypatch):
-    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_APPROVED", request.param)
+    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_ENABLED", request.param)
 
 
 @pytest.mark.parametrize("change", PERMISSION_CHANGES)
@@ -1060,7 +1109,7 @@ def box(page):
     return next(w for w in walk(page) if type(w).__name__ == "CTkCheckBox")
 
 
-def test_settings_switch_goes_through_the_notice(root, person, approved, wire):
+def test_settings_switch_goes_through_the_notice(root, person, wire):
     page = settings_page(root)
     assert not box(page).get()
     box(page).toggle()
@@ -1073,7 +1122,9 @@ def test_settings_switch_goes_through_the_notice(root, person, approved, wire):
     assert wire.requests == []
 
 
-def test_settings_without_approval_offer_no_switch_but_a_way_out(root, person, wire):
+def test_settings_when_switched_off_offer_no_switch_but_a_way_out(
+    root, person, switched_off, wire
+):
     allow()
     page = settings_page(root)
     assert "tạm thời chưa dùng được" in shown(page)

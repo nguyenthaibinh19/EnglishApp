@@ -4,7 +4,7 @@ Tiếng Anh: một file SQLite WikDict (CC BY-SA) cho đúng ngôn ngữ đang h
 Tiếng Việt: WikDict không có bản Việt, nên tra trực tuyến rồi lưu kết quả
 trên máy. Lần sau cùng một từ không cần gọi mạng nữa.
 
-Tra trực tuyến (MyMemory) cần hai điều kiện: ``ONLINE_LOOKUP_APPROVED`` và người học
+Tra trực tuyến (MyMemory) cần hai điều kiện: ``ONLINE_LOOKUP_ENABLED`` và người học
 đã cho phép (``online_translation``). App không tự tra trực tuyến khi không ai bấm nút.
 """
 
@@ -23,10 +23,11 @@ from text_utils import fold_accents, normalize, without_article, without_elision
 WIKIDICT_VERSION = "2_2026-06"
 _USER_AGENT = "LanguageGuard/1.0"
 
-# Provider approval. Decision D3 is open: until the Owner approves MyMemory, no word and
-# no sentence may leave this computer for it, whatever the learner has allowed. This is a
-# source constant on purpose: no setting, environment variable or account can turn it on.
-ONLINE_LOOKUP_APPROVED = False
+# May the app use MyMemory at all? The Owner decided on 2026-12-26 that it may, for learners
+# who have allowed it. That is about operation only: the legal assessment (decision D3) is
+# still pending. False stops every request, whatever the learner has allowed. This is a
+# source constant on purpose: no setting, environment variable or account can change it.
+ONLINE_LOOKUP_ENABLED = True
 
 _sending = set()  # online lookups on their way, so a second click does not send again
 _sending_lock = threading.Lock()
@@ -48,7 +49,7 @@ class DictionaryError(Exception):
 
 
 class OnlineLookupUnavailable(DictionaryError):
-    """Not saved on this computer, and the provider is not approved."""
+    """Not saved on this computer, and MyMemory is switched off for everybody."""
 
 
 class OnlineLookupNeedsPermission(DictionaryError):
@@ -673,7 +674,7 @@ def _cloud_glosses(word: str, source: str, native: str, permit, save) -> list:
     ``save`` keeps a found answer on this computer. It runs only while the permit holds.
     """
     asked_by = permit.context if permit is not None else None
-    if not ONLINE_LOOKUP_APPROVED:
+    if not ONLINE_LOOKUP_ENABLED:
         raise OnlineLookupUnavailable(_msg(
             "Không có sẵn trên máy này, và dịch trực tuyến tạm thời chưa dùng được. "
             "Bạn có thể tự gõ nghĩa của từ.",
