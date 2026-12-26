@@ -213,7 +213,7 @@ def run_lookup(widget: tk.Misc, work, on_success, on_error, still_wanted=lambda:
     this click: after a change of either, nothing is asked, sent or shown for it. After a
     withdrawal, only a result that was found on this PC is still shown.
     """
-    asked_by = online_translation.context()
+    asked_by, clicked = online_translation.context(), online_translation.moment()
 
     def start(permit, may_ask: bool):
         def succeeded(value):
@@ -243,7 +243,7 @@ def run_lookup(widget: tk.Misc, work, on_success, on_error, still_wanted=lambda:
     def answered(error):
         if not widget.winfo_exists():
             return
-        permit = online_translation.permit(asked_by)
+        permit = online_translation.permit(asked_by, clicked)
         if permit is not None and still_wanted():
             start(permit, False)
         elif online_translation.context() != asked_by:
@@ -251,7 +251,7 @@ def run_lookup(widget: tk.Misc, work, on_success, on_error, still_wanted=lambda:
         else:
             on_error(error)
 
-    start(online_translation.permit(asked_by), True)
+    start(online_translation.permit(asked_by, clicked), True)
 
 
 # ---------- Settings ----------
@@ -277,14 +277,14 @@ def add_settings(parent: tk.Misc) -> None:
             text = _not_saved_text(False)
         draw(text)
 
-    def clear(question: str, delete):
+    def clear(asked_by, question: str, delete):
         if not messagebox.askyesno(
             config.ui("Xóa bản dịch", "Delete translations"), question, parent=body
         ):
             return
         text = ""
         try:
-            delete()
+            delete(asked_by)
         except dictionary.DictionaryError:
             text = config.ui(
                 "Tài khoản đang dùng đã thay đổi, nên app chưa xóa gì.",
@@ -301,6 +301,7 @@ def add_settings(parent: tk.Misc) -> None:
         asked_by = online_translation.context()
         person = _person(asked_by.owner)
         clear(
+            asked_by,
             config.ui(
                 f"Xóa các bản dịch đã lưu của {person} trên máy này?\n\nTừ vựng và tiến độ học "
                 "vẫn còn. Bạn có thể không lấy lại được các bản dịch. Nội dung đã gửi cho "
@@ -309,11 +310,12 @@ def add_settings(parent: tk.Misc) -> None:
                 "progress stay. You may not be able to get the translations back. Text already "
                 "sent to MyMemory is not deleted.",
             ),
-            lambda: dictionary.clear_own_translations(asked_by),
+            dictionary.clear_own_translations,
         )
 
     def clear_shared():
         clear(
+            online_translation.context(),
             config.ui(
                 "Xóa các bản dịch từ phiên bản cũ cho mọi người dùng app trên máy này?\n\n"
                 "Từ vựng và tiến độ học vẫn còn. Có thể không lấy lại được các bản dịch. Nội "

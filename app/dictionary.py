@@ -92,7 +92,11 @@ def pack_path(source: str, native: str) -> str:
 # directly in ``dict_dir()`` for everybody. Nobody can tell who looked up what in those, so
 # they stay readable for everybody, are never written, and go only when a learner says so.
 
-_SHARED_ENDINGS = ("-vi.sqlite", ".phrases.sqlite")
+_SIDECARS = ("-journal", "-wal", "-shm")  # SQLite may leave these behind; they hold text too
+
+# {(owner, language)}: when that person last deleted these translations. A lookup that was
+# started earlier may still show its answer, but must not save it again.
+_deleted_at = {}
 
 
 def _words_file(source: str) -> str:
@@ -160,55 +164,83 @@ def _save(name: str, table: str, key: str, text: str, gloss: str):
         connection.close()
 
 
-def _files(folder: str, wanted=lambda _name: True) -> list:
-    if not folder or not os.path.isdir(folder):
+def _translation_files(folder: str, sources=None) -> list:
+    """``[database, sidecar, ...]`` for each saved translation file. Nothing else is listed."""
+    if not folder:
         return []
-    paths = [os.path.join(folder, name) for name in sorted(os.listdir(folder)) if wanted(name)]
-    return [path for path in paths if os.path.isfile(path)]
+    found = []
+    for source in languages.codes() if sources is None else sources:
+        for name in (
+            _words_file(source),
+            _phrases_file(source, "vi"),
+            _phrases_file(source, "en"),
+        ):
+            path = os.path.join(folder, name)
+            files = [path + ending for ending in ("", *_SIDECARS)]
+            files = [each for each in files if os.path.isfile(each)]
+            if files:
+                found.append(files)
+    return found
 
 
-def _shared_files() -> list:
-    # A journal is left behind when the app was stopped while writing. It holds text as well.
-    return _files(dict_dir(), lambda name: name.removesuffix("-journal").endswith(_SHARED_ENDINGS))
+def _delete(databases: list):
+    """Delete as many as possible, then raise the first problem.
 
-
-def _delete(paths: list):
-    """Delete as many as possible, then raise the first problem."""
+    The sidecars of a database that stays are kept: SQLite may need them to repair it.
+    """
     problem = None
-    for path in paths:
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            problem = problem or error
+    for files in databases:
+        for path in files:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                problem = problem or error
+                break
     if problem is not None:
         raise problem
 
 
 def has_own_translations() -> bool:
-    return bool(_files(_own_dir()))
+    return bool(_translation_files(_own_dir()))
 
 
 def has_shared_translations() -> bool:
-    return bool(_shared_files())
+    return bool(_translation_files(dict_dir()))
+
+
+@contextmanager
+def _still_asked_by(asked_by):
+    """No sign-in and no saving of an answer can come between this check and the deletion."""
+    with online_translation.no_changes():
+        if online_translation.context() != asked_by:
+            raise permission_error(asked_by)
+        yield
+
+
+def _delete_own(sources: list):
+    who = online_translation.owner()
+    now = online_translation.moment()
+    for source in sources:
+        _deleted_at[who, source] = now
+    _delete(_translation_files(_own_dir(), sources))
 
 
 def clear_own_translations(asked_by) -> None:
     """Delete what the person of ``asked_by`` (an ``online_translation.Context``) saved.
 
-    Raises ``OnlineLookupOutdated`` when somebody else is using the app now, and OSError
-    when a file could not be deleted.
+    Raises ``OnlineLookupOutdated``, and deletes nothing, when the person or the sign-in has
+    changed. Raises OSError when a file could not be deleted.
     """
-    with online_translation.no_changes():
-        if online_translation.context() != asked_by:
-            raise permission_error(asked_by)
-        _delete(_files(_own_dir()))
+    with _still_asked_by(asked_by):
+        _delete_own(languages.codes())
 
 
-def clear_shared_translations() -> None:
-    """Delete the translations of older versions, for everybody. Raises OSError."""
-    _delete(_shared_files())
+def clear_shared_translations(asked_by) -> None:
+    """Delete the translations of older versions, for everybody. Raises as above."""
+    with _still_asked_by(asked_by):
+        _delete(_translation_files(dict_dir()))
 
 
 def probe_word(source: str) -> str:
@@ -548,17 +580,17 @@ def remove_pack(source: str, native: str):
                 pass
 
 
-def remove_language(source: str):
-    """Delete the English file and this learner's saved translations of one language.
+def remove_language(source: str, asked_by):
+    """Delete the English file and the saved translations that ``asked_by`` has of a language.
 
     Translations of other people, and the shared ones of older versions, stay.
     """
     remove_pack(source, "en")
-    with online_translation.no_changes():
-        try:
-            _delete(_files(_own_dir(), lambda name: name.startswith(f"{source}-")))
-        except OSError:
-            pass
+    try:
+        with _still_asked_by(asked_by):
+            _delete_own([source])
+    except (OnlineLookupOutdated, OSError):
+        pass
 
 
 def translate_sentence(text: str, source: str, native: str, *, permit=None) -> str:
@@ -717,7 +749,8 @@ def permission_error(asked_by) -> DictionaryError:
 def _cloud_glosses(word: str, source: str, native: str, permit, save) -> list:
     """The only place that contacts MyMemory. Both conditions come before the URL exists.
 
-    ``save`` keeps a found answer on this computer. It runs only while the permit holds.
+    ``save`` keeps a found answer on this computer. It runs only while the permit holds and
+    the learner has not deleted these translations since the click.
     """
     asked_by = permit.context if permit is not None else None
     if not ONLINE_LOOKUP_ENABLED:
@@ -727,7 +760,9 @@ def _cloud_glosses(word: str, source: str, native: str, permit, save) -> list:
             "Not saved on this computer, and online translation is temporarily unavailable. "
             "You can type the meaning of the word yourself.",
         ))
-    key = (word, source, native)
+    # A click after a deletion is a new lookup, also while the older one is on its way.
+    owner = asked_by.owner if asked_by is not None else ""
+    key = (owner, _deleted_at.get((owner, source)), word, source, native)
     with _sending_lock:
         if key in _sending:
             raise OnlineLookupBusy(_msg("Đang dịch, bạn chờ một chút.", "Still translating."))
@@ -740,10 +775,10 @@ def _cloud_glosses(word: str, source: str, native: str, permit, save) -> list:
     finally:
         with _sending_lock:
             _sending.discard(key)
-    # A withdrawal or a sign-in cannot come between this check and the write.
+    # A withdrawal, a sign-in or a deletion cannot come between these checks and the write.
     with online_translation.holding(permit) as still_valid:
         if still_valid:
-            if glosses:
+            if glosses and permit.clicked > _deleted_at.get((owner, source), 0):
                 save(glosses)
             return glosses
     raise permission_error(asked_by)

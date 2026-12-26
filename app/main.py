@@ -25,6 +25,7 @@ import fox_companion
 import install
 import language_setup
 import languages
+import online_translation
 import setup_wizard
 import single_instance
 import street_scene
@@ -738,10 +739,11 @@ class StudyMasterApp:
         self._refresh_status()
 
     def _remove_language(self, code: str):
+        asked_by = online_translation.context()
         result = config.remove_study_code(code)
         # Another device may have added it again since, and then its files are needed.
         if result == config.LANGUAGE_REMOVED and code not in config.study_codes():
-            dictionary.remove_language(code)
+            dictionary.remove_language(code, asked_by)
             if code in config.study_codes():
                 self._ensure_dictionary([(code, config.native_code())])
         chosen = config.study_codes()

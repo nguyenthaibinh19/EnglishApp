@@ -446,7 +446,7 @@ def study_page(settings, monkeypatch):
     monkeypatch.setattr(main, "plan_for_language", lambda code: code)
     monkeypatch.setattr(main, "build_study_session", lambda plan: f"new session {plan}")
 
-    def delete(code):
+    def delete(code, _asked_by):
         assert not settings_lock_is_held()
         page.deleted.append(code)
 
@@ -526,7 +526,7 @@ def test_language_added_again_before_its_files_are_deleted(study_page, settings,
 def test_language_added_again_while_its_files_are_deleted(study_page, settings, monkeypatch):
     import dictionary
 
-    def delete(code):
+    def delete(code, _asked_by):
         study_page.deleted.append(code)
         in_thread(lambda: remote({"study_languages": ["nl", "de"]}))()
 

@@ -10,6 +10,7 @@ sent to an account. Everything that cannot be read as a clear yes counts as no.
 
 from __future__ import annotations
 
+import itertools
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -32,6 +33,9 @@ _revision = 0  # goes up with every decision, so an old permit cannot come back 
 _withdrawn_unsaved = set()  # taken back, but the file could not be written
 
 
+_moments = itertools.count(1)
+
+
 class OwnerChanged(Exception):
     """Another person is using the app than the one who was asked."""
 
@@ -50,6 +54,7 @@ class Permit:
 
     context: Context
     revision: int
+    clicked: int = field(compare=False)  # the ``moment`` of the click
     used: bool = field(default=False, compare=False)  # something was sent with it
 
 
@@ -59,6 +64,11 @@ def owner() -> str:
         return GUEST
     user_id = config.account_user_id()
     return f"account:{user_id}" if user_id > 0 else ""
+
+
+def moment() -> int:
+    """Goes up with every call. Tells whether a click came before or after a deletion."""
+    return next(_moments)
 
 
 def context() -> Context:
@@ -91,16 +101,19 @@ def _is_time(value) -> bool:
         return False
 
 
-def permit(asked_by: Context = None) -> Permit | None:
+def permit(asked_by: Context = None, clicked: int = None) -> Permit | None:
     """For the person who pressed the button, or None. Take it on that click.
 
     None as well when ``asked_by`` is no longer the person or the sign-in in use: the
-    permission of whoever came after must not serve that click.
+    permission of whoever came after must not serve that click. ``clicked`` is its
+    ``moment``, when the permit is taken later than the click.
     """
     now, revision = context(), _revision
     if asked_by is not None and asked_by != now:
         return None
-    return Permit(now, revision) if state(now.owner) == ALLOWED else None
+    if state(now.owner) != ALLOWED:
+        return None
+    return Permit(now, revision, moment() if clicked is None else clicked)
 
 
 def is_valid(given: Permit | None) -> bool:
