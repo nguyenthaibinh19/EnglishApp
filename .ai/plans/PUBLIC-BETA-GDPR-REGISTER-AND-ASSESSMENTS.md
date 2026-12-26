@@ -1,6 +1,6 @@
 # Public Beta GDPR register, legitimate-interest assessment and transfer checklist
 
-> Status: **Document accepted by the Tech Lead and merged (PR [#53](https://github.com/nguyenthaibinh19/EnglishApp/pull/53), 2026-12-22). D1 and D2 were approved by the Owner on 2026-12-22. Independent legal review is outstanding and D3–D8 are open** (Section 5). Not legal advice, not a certification, and not a claim that the service is compliant.
+> Status: **Document accepted by the Tech Lead and merged (PR [#53](https://github.com/nguyenthaibinh19/EnglishApp/pull/53), 2026-12-22). D1 and D2 were approved by the Owner on 2026-12-22. D5, D6 and D7 were decided by the Owner the same day; their operation still has to be checked. D3, D4 and D8 are open. There is no independent legal opinion on any of them** (Section 5). Not legal advice, not a certification, and not a claim that the service is compliant.
 > Checked against `main` at `8f044268a8d45305c624a22b11ac8fd704a3cb97` (`app/` and `deploy/` identical to what production ran then, `7994dc59f467`) on 2026-12-22. Production changed later that day: [deployment_state.md](../deployment_state.md). Retention, log and decision entries updated 2026-12-25 from Owner-confirmed evidence; the rest was not checked again. "Source" means read in this repository. "Owner" means stated by the Owner. Nothing here was observed on the live server.
 > This repository is public. The controller's name, signed agreements, account references, request logs and incident logs stay in the Owner's private compliance register.
 > How to act on a request, an incident or an old archive: [GDPR_OPERATIONS.md](../procedures/GDPR_OPERATIONS.md). Real retention behaviour and its gaps are also there (Section 1).
@@ -29,7 +29,7 @@ The Owner approved the legal bases below on 2026-12-22 (D1). **Independent legal
 | P7 | **Abuse protection** | Hashes of IP address, email, username or user ID, with time | (f) legitimate interest: security | Hetzner | Longest window 24 hours. Older rows removed by the daily clean-up |
 | P8 | **Service logs** | Time, method, path, status, error type. The app logs the proxy's address, not the visitor's. Caddy's own logs can hold IP addresses | (f) legitimate interest: security and fault finding | Hetzner | Account service log: 14 days. Older entries, other system logs and Caddy's own log: no period confirmed |
 | P9 | **Backups and pre-upgrade archives** | Copies of P1–P4 data | (f) legitimate interest, supporting Article 32 | Hetzner | 14 newest scheduled snapshots; archives removed by hand after 30 days |
-| P10 | **Data-subject requests** | Request type, status, time, user ID; emails and the private request log | (c) legal obligation | Hetzner; Google as the mailbox provider | Database row until erasure. Private log: decision D5 |
+| P10 | **Data-subject requests** | Request type, status, time, user ID; emails and the private request log | (c) legal obligation | Hetzner; Google as the mailbox provider | Database row until erasure. Private log: 24 months after closure (D5) |
 | P11 | **Erased-account identity records** | User ID and erasure times; short-lived hashed keys while an erasure is unfinished | (f) legitimate interest, Section 3.2 | Hetzner | Reviewed every 12 months |
 | P12 | **Research preference** | `research_opt_in` and time | (a) consent, if research ever starts | Hetzner | With the account. No analytics exist, so nothing is processed for research |
 
@@ -117,18 +117,20 @@ For Hetzner: confirm the `fsn1` location and the sub-processor list in the Owner
 
 ## 5. Decisions
 
-Position on 2026-12-25. An Owner approval is a decision of the controller. It is **not** an independent legal review, and it is not approval of processing identified later or of keeping raw answers.
+Position on 2026-12-26. An Owner approval or decision is a decision of the controller. It is **not** an independent legal review, and it is not approval of processing identified later or of keeping raw answers.
 
 | # | Decision | Status | What is recorded, and what is left |
 |---|---|---|---|
 | D1 | Legal bases in Section 2 and the 18+ assessment in 3.1 | **OWNER-APPROVED** 2026-12-22 | Left: independent legal review |
 | D2 | Minimal erased-account identity records (3.2) | **OWNER-APPROVED** 2026-12-22, with periodic review | Left: independent legal review of the ground after an erasure request. First review by 2027-12-22 |
-| D3 | MyMemory, WikDict and GitHub, which the Desktop app contacts directly | **OPEN** | Enquiry sent to MyMemory / Translated. Recommendation: name all three in the Privacy Notice and have the role question reviewed |
+| D3 | MyMemory, WikDict and GitHub, which the Desktop app contacts directly | **OPEN** | Enquiry sent to MyMemory / Translated, answer pending. On 2026-12-26 the Tech Lead asked for a separate proposal that blocks online word and sentence lookups until they are approved and keeps local lookup. It needs its own review; published v1.8.0 is unchanged. Recommendation: name all three in the Privacy Notice and have the role question reviewed |
 | D4 | Privacy mailbox. Today a personal Gmail address, so Google receives request emails and no agreement for it is recorded | **OPEN** | The Owner is considering a dedicated privacy mailbox with contractual safeguards |
-| D5 | How long to keep the private request and incident logs | **OPEN** | No Owner decision found. Proposal: 24 months after closure, without copies of exported data |
-| D6 | Unused accounts are kept without a limit | **OPEN** | No Owner decision found. Proposal: set a rule and publish it; no automatic deletion without a separate approval |
-| D7 | Existing accounts without an 18+ confirmation | **OPEN** | No Owner decision found. Proposal: the Owner confirms their age outside the product, or asks for a confirmation flow later |
+| D5 | How long to keep the private request and incident logs | **OWNER-DECIDED** 2026-12-22 | A minimal log, kept 24 months after closure. An exception needs a recorded reason. Left: check that the private log is kept and removed this way |
+| D6 | Unused accounts | **OWNER-DECIDED** 2026-12-22 | Manual review after 12 months without activity. The person is told at least 30 days before a planned deletion. No automatic deletion. Left: a tested way to find inactive accounts (the account database has no "last used" field), the message, and the first review |
+| D7 | Older accounts without an 18+ confirmation | **OWNER-DECIDED** 2026-12-22 | Handled separately, one by one. A confirmation is never recorded retroactively: the stored `0` stays until the person really confirms. Left: carry it out and record it privately |
 | D8 | Transfers, provider agreements, subprocessors and safeguards (Section 4) | **OPEN** | The recommendation was to finish this before registration opened. Registration opened on 2026-12-23 with it open. Enquiries sent to OpenAI and Resend |
 | D9 | Retention gaps in [GDPR_OPERATIONS.md](../procedures/GDPR_OPERATIONS.md) Section 1.3 | **TECHNICAL PART DEPLOYED** | History: deferred by the Owner on 2026-12-22, then authorized and deployed from the same day. Left: the residual points listed there |
+
+**Correction:** the 2026-12-25 version of this table listed D5, D6 and D7 as open because no record of the decision had been found. The Tech Lead's task file of 2026-12-26 supplied it.
 
 Engineering follow-up from the L1 privacy audit: [roadmap.md](../roadmap.md), "Privacy follow-up".

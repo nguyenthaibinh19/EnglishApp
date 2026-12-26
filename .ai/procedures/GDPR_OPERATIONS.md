@@ -51,7 +51,7 @@ So "14 days" and "24 hours" are clean-up rules that depend on later activity or 
 
 | Item | Covers | Technical part | Still open |
 |---|---|---|---|
-| **GDPR-RET-01** Clean-up of expired codes (OTP), sessions, rate-limit and quota rows | G1, G3, G4, G5 and the expired rows in G2; remedy A | **DEPLOYED.** First run removed 29 rows, 0 eligible left, accounts unchanged. Daily timer verified on 2026-12-23 | Legal review of the periods; inactive accounts (D6); `data_requests` rows and private logs (D5); no alert is recorded for a clean-up that stops |
+| **GDPR-RET-01** Clean-up of expired codes (OTP), sessions, rate-limit and quota rows | G1, G3, G4, G5 and the expired rows in G2; remedy A | **DEPLOYED.** First run removed 29 rows, 0 eligible left, accounts unchanged. Daily timer verified on 2026-12-23 | Legal review of the periods; carrying out D5 (private logs) and D6 (inactive accounts); `data_requests` rows; no alert is recorded for a clean-up that stops |
 | **GDPR-ERASE-01** Explicit SQLite `secure_delete` | G7; remedy B | **DEPLOYED** with PR #55 | No production erasure after the deployment is recorded. Older traces are not shown to be gone; no `VACUUM` was run (E1). Existing backups were not erased. A manual erasure does not check for unexpected triggers |
 | **GDPR-LOG-01** Operational log retention | G6; remedy C | **DEPLOYED.** Log privacy test passed, query strings excluded, 14 days for the account service, Caddy inspected | Older journal entries, other system logs, and a period for Caddy's operational and error log (L2) |
 
@@ -177,7 +177,7 @@ To undo: disable the timer **first**, then roll back the code. PR #51 has no `cl
 ### 2.2 Intake
 
 1. Requests arrive as a row in `data_requests` (from a signed-in user) or as an email. **The server sends the Owner no alert.** Check both at least weekly with the read-only query in the runbook, Section 6.
-2. Write each request in the **private request log**: reference, date received, route, type, user ID, deadline, identity check, actions, date closed. Do this first: erasure deletes the `data_requests` row, so this log is the only remaining proof.
+2. Write each request in the **private request log**: reference, date received, route, type, user ID, deadline, identity check, actions, date closed. Do this first: erasure deletes the `data_requests` row, so this log is the only remaining proof. Keep it minimal, without copies of exported data, and remove an entry 24 months after it is closed unless a reason to keep it is recorded (Owner decision D5).
 3. Confirm receipt.
 
 ### 2.3 Identity check
@@ -235,6 +235,10 @@ The EU "Digital Omnibus" proposal would change these breach rules. In October 20
 ## 4. Yearly check
 
 Every 12 months (registration opened on 2026-12-23; whether this check was done before it is not recorded): register and legal bases; both legitimate-interest assessments, including the erased-account review; provider and transfer checklist; Section 1 against the current code; open requests, breaches and archives.
+
+**Inactive accounts (Owner decision D6):** review by hand after 12 months without activity. If deletion is planned, tell the person at least 30 days before, and then use the erasure procedure in Section 2.5. Nothing is deleted automatically. A way to find these accounts has not been written or tested.
+
+**Older accounts without an 18+ confirmation (D7):** handle each one separately. Never set the confirmation for someone or backdate it.
 
 ## 5. Manual removal of pre-upgrade archives
 

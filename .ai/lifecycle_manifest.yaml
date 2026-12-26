@@ -219,7 +219,7 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
-  notes: 'Document accepted (PR #53); D1 and D2 Owner-approved, D3-D8 open, legal review outstanding'
+  notes: 'Document accepted (PR #53); D1/D2 approved and D5-D7 decided by the Owner, D3/D4/D8 open, no independent legal opinion'
 - path: procedures/AI_AGENT_WORKFLOW.md
   tier: WARM
   status: ACTIVE

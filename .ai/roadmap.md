@@ -17,7 +17,7 @@ Directional plan — **not** a rigid release commitment. HOT compact view (~8–
 | **P2: desktop memory growth** | **BACKLOG**, not started | CustomTkinter keeps each closed window with its whole screen in `ScalingTracker.window_widgets_dict`. Older than PR #59; needs its own PR |
 | **Free Public Beta** | **LIVE, registration OPEN** (Owner-confirmed, 2026-12-23) | Backend and website versions: [deployment_state.md](deployment_state.md). History of the launch steps: [runbook](procedures/PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md) Sections 3–4 |
 | **First maintenance release (PR [#54](https://github.com/nguyenthaibinh19/EnglishApp/pull/54), [#55](https://github.com/nguyenthaibinh19/EnglishApp/pull/55))** | **DEPLOYED** (Owner-confirmed, 2026-12-22) | Backup monitor, clean-up of expired rows, secure deletion, log privacy. Do not deploy again. Residual points: [GDPR_OPERATIONS.md](procedures/GDPR_OPERATIONS.md) Section 1.3 |
-| **Privacy follow-up of the L1 audit** | **OPEN, high priority, not started** | Needs the review of the documentation reconciliation first, then its own brief. List below |
+| **Privacy follow-up of the L1 audit** | **OPEN, high priority** | Items 1, 3 and the online part of 4 authorized for review on 2026-12-26, in two separate pull requests. The rest needs its own brief. List below |
 | **Cloud Sync product direction** | **DECIDED** (Owner, 2026-12-25), not implemented | Automatic sync, clear information before sign-in, exact mistakes on every device. [ADR-033](decisions/ADR-033-automatic-sync-and-cross-device-mistakes.md) |
 | **Reading Hybrid Lemmatization** | **MERGED & RELEASED in `v1.6.1`** (PR [#48](https://github.com/nguyenthaibinh19/EnglishApp/pull/48) `d1ab6b026a0b`) | Shipped desktop Tier 1 conservative offline lemmatizer & dictionary lookup + provenance-safe editable Save popup + ScreenGuard-safe overlay + account-bound explicit `AI refine` client/server contract. The server route is part of the backend set deployed since. |
 | **Phase 20.3A production RC** | **CLOSED** on main | `APP_20D3A_ARCHITECT_ACCEPTED_CLOSED`; PR [#45](https://github.com/nguyenthaibinh19/EnglishApp/pull/45) `81b53d7…`. [Plan](plans/PHASE-20.3-production-activation-checklist.md) |
@@ -32,11 +32,11 @@ Directional plan — **not** a rigid release commitment. HOT compact view (~8–
 
 ## Privacy follow-up (L1 audit, 2026-12-25)
 
-Every item is **OPEN** and none is authorized to start. This list is a public summary; the detailed report stays with the Owner. Legal decisions D1–D9: [register](plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md) Section 5.
+Every item is **OPEN**. On 2026-12-26 the Owner authorized work for review on items 1 and 3 (one pull request) and on the online part of item 4 (D3, another one). No other item is authorized to start. This list is a public summary; the detailed report stays with the Owner. Legal decisions D1–D9: [register](plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md) Section 5.
 
 | # | Item | Notes |
 |---|---|---|
-| 1 | Information about automatic synchronization before sign-in | ADR-033 point 4. App and website |
+| 1 | Information about automatic synchronization before sign-in | ADR-033 point 4 and its note of 2026-12-26. App and website |
 | 2 | Data minimization that keeps the Mistake Book on every device | ADR-033 points 5 to 9. Necessity assessment open |
 | 3 | Upload of answers that waited offline | Part of item 1. The answers are not to be removed (ADR-033 point 8) |
 | 4 | Local dictionary and sentence-translation cache, shared by everyone who uses the same Windows account | D3 for the online service |
@@ -46,7 +46,7 @@ Every item is **OPEN** and none is authorized to start. This list is a public su
 | 8 | Provider and international transfer verification | D3, D4, D8. Enquiries sent 2026-12-25, answers pending |
 | 9 | Backup restoration and reconciliation of erased accounts | Procedure exists; not exercised on production |
 | 10 | Learning attempts with an oversized answer may block later synchronization | Fix without shortening or dropping the answer (ADR-022, ADR-033) |
-| 11 | Account inactivity and retention periods | D6 |
+| 11 | Account inactivity and retention periods | D5 and D6 decided by the Owner; to be carried out and checked |
 | 12 | Independent legal review | Includes D1 and D2 |
 
 Not authorized: visitor analytics, IP-based visitor tracking, behavioural research collection, dataset export and any training pipeline.

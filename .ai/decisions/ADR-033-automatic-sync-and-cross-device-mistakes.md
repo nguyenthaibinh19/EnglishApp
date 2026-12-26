@@ -25,6 +25,8 @@ Leaving the text out would store less, but a learner on a second computer would 
 11. Cloud Sync data does not automatically become research, analytics or model-training data.
 12. Research stays a separate future purpose. It needs a documented lawful basis, suitable transparency, and a separate valid permission where one is needed.
 
+**Note, 2026-12-26 (Owner and Tech Lead), on points 1, 2, 4 and 5:** confirmed. The information is also shown when a saved session reopens, and the first time after an upgrade it comes before the next upload. It is information, not a consent checkbox. Postponing it or changing accounts must not lose waiting answers, and the emergency exit keeps working. The work is in its own pull request.
+
 ## What this is not
 
 This is a product direction. It is **not** a legal finding that Article 6(1)(b) GDPR covers every field or every retention period. The Owner's D1 approval of 2026-12-22 does not settle that either.
