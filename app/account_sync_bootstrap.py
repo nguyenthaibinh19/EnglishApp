@@ -19,6 +19,7 @@ def maybe_start_account_sync(
 
     No-op for guest. Never uploads machine-global guest files.
     Fail closed when environment identity forbids network writes.
+    Waits until this account has seen what is synced (``sync_notice``).
 
     Phase 20.3B note (F4 — behavior preserved, not redesigned):
     After successful authentication outside the guest-trial boundary
@@ -76,6 +77,12 @@ def maybe_start_account_sync(
         except Exception:
             return None
     if user_id < 1:
+        return None
+    import sync_notice
+
+    if sync_notice.due(user_id):
+        # The account's changes wait in its own database until the notice was shown.
+        stop_active()
         return None
     return start_for_session(
         user_id=user_id,

@@ -121,6 +121,9 @@ def pending_sync_summary() -> PendingSyncSummary:
         return PendingSyncSummary()
 
 
+NOTICE_STATE = "Signed in / Sync disabled until notice"
+
+
 @dataclass(frozen=True)
 class FriendlySync:
     """What the learner reads. Never more certain than the state behind it."""
@@ -171,8 +174,18 @@ def friendly_sync(label: str) -> FriendlySync:
         return FriendlySync(
             config.ui("Lưu trên máy này", "Saved on this PC"),
             config.ui(
-                "Đăng nhập nếu bạn muốn học trên nhiều máy.",
-                "Sign in to study on more than one PC.",
+                "Đăng nhập nếu bạn muốn học trên nhiều máy. "
+                "Khi đó dữ liệu học tự động đồng bộ với tài khoản.",
+                "Sign in to study on more than one PC. "
+                "Your study data then syncs to your account automatically.",
+            ),
+        )
+    if state == NOTICE_STATE.lower():
+        return FriendlySync(
+            config.ui("Chưa đồng bộ", "Not synced"),
+            config.ui(
+                "Đồng bộ đang chờ bạn đọc thông báo. Bài học vẫn lưu trên máy này.",
+                "Sync is waiting for you to read the notice. Your work is saved on this PC.",
             ),
         )
     return FriendlySync(
@@ -209,6 +222,10 @@ def describe_cloud_sync() -> tuple[str, str]:
 
         engine = active_engine()
         if engine is None:
+            import sync_notice
+
+            if sync_notice.due():
+                return NOTICE_STATE, "The sync notice has not been shown for this account yet."
             return (
                 "Signed in / Server Sync disabled",
                 config.ui(

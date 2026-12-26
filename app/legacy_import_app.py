@@ -153,9 +153,11 @@ class LegacyImportApp:
             att_card,
             config.ui(
                 "Bạn có thể chép thêm các câu trả lời cũ để app nhớ bạn đã học đến đâu. "
-                "Phần này được chọn riêng.",
+                "Các câu trả lời được chép nguyên văn, kể cả câu sai, rồi đồng bộ với tài "
+                "khoản. Phần này được chọn riêng.",
                 "You can also copy your past answers, so the app knows how far you got. "
-                "This is a separate choice.",
+                "They are copied exactly as you typed them, wrong ones too, and then sync to "
+                "your account. This is a separate choice.",
             ),
             size=12,
             muted=True,

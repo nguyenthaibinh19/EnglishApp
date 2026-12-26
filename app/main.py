@@ -946,8 +946,10 @@ class StudyMasterApp:
         if not config.ai_is_configured():
             if config.is_frozen():
                 warnings.append(config.ui(
-                    "Đăng nhập để AI chấm câu và viết bài đọc cho bạn.",
-                    "Sign in so the AI can check your sentences and write readings for you.",
+                    "Đăng nhập để AI chấm câu và viết bài đọc cho bạn. "
+                    "Khi đó dữ liệu học cũng tự động đồng bộ với tài khoản.",
+                    "Sign in so the AI can check your sentences and write readings for you. "
+                    "Your study data then also syncs to your account automatically.",
                 ))
             else:
                 warnings.append(config.ui(
@@ -2767,6 +2769,9 @@ def _run_window(root: tk.Tk, *, guest_trial: bool, allow_lock: bool):
             atexit.register(stop_active)
         except Exception:
             pass
+        import sync_notice
+
+        sync_notice.show_at_start(root)
 
     import emergency_credential
 

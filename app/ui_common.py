@@ -39,6 +39,20 @@ PAD_CARD = 16
 GAP_SECTION = 16
 
 
+def center_window(window: tk.Misc, width: int, height: int) -> None:
+    """At least this size, up to what the content needs and the screen has room for.
+
+    A page that ends in a street loses only the street on a small screen.
+    """
+    window.update_idletasks()
+    width = max(width, window.winfo_reqwidth())
+    height = max(height, window.winfo_reqheight())
+    height = min(height, window.winfo_screenheight() - 90)
+    x = max(0, (window.winfo_screenwidth() - width) // 2)
+    y = max(0, (window.winfo_screenheight() - height) // 2 - 20)
+    window.geometry(f"{width}x{height}+{x}+{y}")
+
+
 def reset_window(window: tk.Misc):
     """Gỡ giao diện cũ trước khi vẽ màn hình mới trên cùng một cửa sổ.
 

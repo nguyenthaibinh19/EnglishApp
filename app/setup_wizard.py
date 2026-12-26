@@ -9,10 +9,13 @@ from tkinter import ttk
 import account_client
 import config
 import street_scene
+import sync_notice
 import ui_common
 import ui_foundation
+import updater
 
 _ORIG_TTK_LABEL = ttk.Label
+_FORM_WIDTH, _TEXT_WIDTH = 620, 530
 
 
 def _env_banner(parent) -> None:
@@ -115,6 +118,7 @@ def _form(
     commit_session: bool = True,
     result_holder: dict = None,
     on_other_language=None,
+    on_guest=None,
 ):
     """Vẽ form đăng nhập. `on_success` chạy trên luồng giao diện sau khi có token.
 
@@ -139,14 +143,18 @@ def _form(
     ui_foundation.ctk_label(
         card,
         config.ui(
-            "Đăng nhập để lưu từ vựng vào tài khoản và dùng AI chấm câu, viết bài đọc.",
-            "Sign in to save your words to your account and use AI feedback and readings.",
+            "Đăng nhập để học trên nhiều máy và dùng AI chấm câu, viết bài đọc.",
+            "Sign in to study on more than one PC and use AI feedback and readings.",
         ),
         size=13,
         muted=True,
-        wraplength=390,
+        wraplength=_TEXT_WIDTH,
         justify="left",
-    ).pack(anchor="w", pady=(2, 18))
+    ).pack(anchor="w", pady=(2, 10))
+    # Above the fields, so that it is read before the sign-in starts the sync.
+    ui_foundation.ctk_label(card, sync_notice.text(), size=12, wraplength=_TEXT_WIDTH).pack(
+        anchor="w", pady=(0, 14)
+    )
 
     ui_foundation.ctk_label(
         card,
@@ -167,7 +175,12 @@ def _form(
     pass_entry.pack(fill=tk.X, pady=(4, 8))
 
     error_label = ui_foundation.ctk_label(
-        card, "", size=12, color=ui_foundation.COLOR_ERROR_TEXT, wraplength=390, justify="left"
+        card,
+        "",
+        size=12,
+        color=ui_foundation.COLOR_ERROR_TEXT,
+        wraplength=_TEXT_WIDTH,
+        justify="left",
     )
     error_label.pack(anchor="w", pady=(4, 8))
 
@@ -184,13 +197,22 @@ def _form(
             ),
             size=12,
             muted=True,
-            wraplength=390,
+            wraplength=_TEXT_WIDTH,
         ).pack(pady=(14, 0))
 
+    links = ctk.CTkFrame(card, fg_color="transparent", corner_radius=0)
+    links.pack(pady=(8, 0))
+    if on_guest is not None:
+        ui_foundation.ctk_text_button(
+            links, config.ui("Dùng chế độ Khách", "Use Guest"), on_guest
+        ).pack(side=tk.LEFT)
+    sync_notice.add_policy_link(
+        links, locked=updater.session_locked(parent.master), side=tk.LEFT
+    )
     if on_other_language is not None:
         ui_foundation.ctk_text_button(
-            card, config.ui("English", "Tiếng Việt"), on_other_language
-        ).pack(pady=(8, 0))
+            links, config.ui("English", "Tiếng Việt"), on_other_language
+        ).pack(side=tk.LEFT)
 
     def submit(_event=None):
         username = user_var.get().strip()
@@ -211,6 +233,7 @@ def _form(
 
         def ok(result):
             token, user_id = result
+            sync_notice.mark_seen(user_id)  # it is on this form
             if commit_session:
                 config.save_account(username, token, user_id=user_id)
                 try:
@@ -239,17 +262,8 @@ def _form(
     return card
 
 
-def _place(window, width, height):
-    window.update_idletasks()
-    width = max(width, window.winfo_reqwidth())
-    height = max(height, window.winfo_reqheight())
-    x = max(0, (window.winfo_screenwidth() - width) // 2)
-    y = max(0, (window.winfo_screenheight() - height) // 2)
-    window.geometry(f"{width}x{height}+{x}+{y}")
-
-
 def run(root: tk.Tk) -> bool:
-    """Hiện form đăng nhập. Trả về True nếu đã có phiên làm việc."""
+    """Hiện form đăng nhập. Trả về True nếu đã đăng nhập hoặc chọn chế độ Khách."""
     ui_common.reset_window(root)
     root.title(_window_title())
     root.resizable(False, False)
@@ -269,8 +283,8 @@ def run(root: tk.Tk) -> bool:
 
     def show_form():
         clear()
-        _form(root, success, on_other_language=other_language)
-        _place(root, 480, 500)
+        _form(root, success, on_other_language=other_language, on_guest=success)
+        ui_common.center_window(root, _FORM_WIDTH, 500)
 
     def other_language():
         config.choose_native_before_login("vi" if config.native_code() == "en" else "en")
@@ -280,7 +294,7 @@ def run(root: tk.Tk) -> bool:
         show_form()
     else:
         _ask_native(root, show_form)
-        _place(root, 480, 500)
+        ui_common.center_window(root, 480, 500)
     root.deiconify()
     root.protocol("WM_DELETE_WINDOW", root.quit)
     root.mainloop()
@@ -307,7 +321,7 @@ def ask(parent, *, commit_session: bool = True) -> bool:
         dialog.destroy()
 
     _form(dialog, success, commit_session=commit_session)
-    _place(dialog, 480, 500)
+    ui_common.center_window(dialog, _FORM_WIDTH, 500)
     dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
     dialog.grab_set()
     parent.wait_window(dialog)
@@ -338,7 +352,7 @@ def authenticate(parent):
         dialog.destroy()
 
     _form(dialog, success, commit_session=False, result_holder=holder)
-    _place(dialog, 480, 500)
+    ui_common.center_window(dialog, _FORM_WIDTH, 500)
     dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
     dialog.grab_set()
     parent.wait_window(dialog)
