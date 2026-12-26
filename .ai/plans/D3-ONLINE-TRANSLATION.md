@@ -39,7 +39,7 @@ No other translation service replaces MyMemory.
 - No clear yes means no: a damaged record, another notice version, an unknown account ID or an unreadable file. A damaged `settings.json` is left as it is.
 - A withdrawal counts at once. When it cannot be saved, it still counts until the app closes, and the learner is told.
 - Raise `online_translation.NOTICE_VERSION` when the notice changes in a way that needs a new yes. Version 2 added the retention and withdrawal sentences. Neither version was ever released, so the approved wording did not need version 3.
-- The Tech Lead approved the retention and withdrawal paragraphs as product text on 2026-12-26. They are used word for word, and the tests check them. **This is not a completed legal assessment**; that stays part of D3.
+- The Tech Lead approved the retention and withdrawal paragraphs as product text on 2026-12-26. They are used word for word, and the tests check them. On the same day the sentence about saying no and the setup sentence about typing or translating were approved too. **This is not a completed legal assessment**; that stays part of D3.
 
 ## The notice
 
@@ -64,7 +64,7 @@ A request that is already on its way cannot be called back.
 
 ## Saved translations belong to one person
 
-Owner decision, 2026-12-26: keep them apart, and let learners delete them. Implemented in a pull request on top of #73; not merged, not released. It must be in the release that contains #73.
+Owner decision, 2026-12-26: keep them apart, and let learners delete them. Implemented in a pull request on top of #73; not merged, not released. It must be in the release that contains #73. The Tech Lead's findings F6 (deletion of the shared files after an account change) and F7 (an answer that brought deleted translations back) of 2026-12-26 are corrected.
 
 | Files in `dicts/` | What | Who reads | Who writes |
 |---|---|---|---|
@@ -74,7 +74,9 @@ Owner decision, 2026-12-26: keep them apart, and let learners delete them. Imple
 
 - Nobody can tell who looked up what in the old files. So they are not given to an account, not copied and not deleted by the app itself.
 - Two people who look up the same text each send it, each with their own permission.
-- **Settings** deletes the translations of the person using the app, and separately the old shared ones, with a warning that this is for everybody on the PC. Both ask first. If the account changes while the question is open, nothing is deleted. A file that is in use is reported and can be tried again.
+- **Settings** deletes the translations of the person using the app, and separately the old shared ones, with a warning that this is for everybody on the PC. Both ask first, and both belong to the person and the sign-in that pressed the button: after any change nothing is deleted. That check and the deletion are one step under the settings lock. A file that is in use is reported and can be tried again.
+- **A deletion also counts for lookups that are under way.** A lookup keeps the moment of its click (`Permit.clicked`). When the learner has deleted these translations since, the answer is still shown but not saved. This holds for all translations and for the removal of one language, per person, and it does not touch the permission. No lock is held while the network is used.
+- Only the known file names are deleted, with their SQLite sidecars (`-journal`, `-wal`, `-shm`). The sidecars of a database that could not be deleted stay, because SQLite may need them.
 - **Removing a study language** deletes the English file and the learner's own translations of it. The old shared files and those of other people stay.
 - Sign-out and a withdrawal delete nothing, as the notice says.
 - After going back to 1.8.0, the old files work and the new folders are not read.
