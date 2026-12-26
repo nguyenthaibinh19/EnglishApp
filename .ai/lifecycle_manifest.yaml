@@ -323,7 +323,7 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
-  notes: 'Implemented and tested; not merged or deployed; D4 open'
+  notes: 'Accepted; not merged or deployed; D4 open'
 - path: plans/C-APP-AI-001-consumer-conformance.md
   tier: WARM
   status: HISTORICAL

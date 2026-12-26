@@ -1,6 +1,6 @@
 # Backend contact addresses: from a personal mailbox to LangStudyGuard mailboxes
 
-> Status 2026-12-26: **implemented and tested. Not reviewed, not merged, not deployed.** Production still gives the Owner's earlier personal address. Sections 3 and 4 prepare a deployment; they do not authorize one. Every production command is Owner-only.
+> Status 2026-12-26: **implemented, tested and accepted in the Tech Lead review. Not merged, not deployed.** The production backend still gives the Owner's earlier personal address. Sections 3 and 4 prepare a deployment; they do not authorize one. Every production command is Owner-only.
 
 ## 1. Who uses which address
 
@@ -27,7 +27,7 @@ Owner-confirmed on 2026-12-26: MX, SPF, DKIM, DMARC and MFA are set up, the thre
 
 Not touched: code generation, expiry, rate limits, sign-in, database schema, sending domain, providers, the deploy script, desktop screens. The desktop app on `main` shows no contact address, so no desktop release is needed.
 
-**Website:** the answer keeps the same fields. The live account page reads `contact` and shows it, with the earlier address as its own fallback (read from the public page, 2026-12-26). The live privacy, terms, account and login pages still contain the earlier address. That text belongs to `langstudyguard-web`.
+**Website:** the answer keeps the same fields. The live website already uses the three new addresses (its PRs 18 and 19, deployed 2026-12-26). On the public privacy, terms, account and login pages no earlier address was found, and the account page no longer uses `contact` from the answer (checked 2026-12-26). So the website shows the right address before this backend change is deployed. It showed the earlier address until that day.
 
 **Microsoft Store drafts:** `REPORT_ADDRESS` in `app/ai_notice.py` (PR #69) is still the earlier address. Change it in that PR before a Store build.
 
@@ -44,7 +44,7 @@ Not touched: code generation, expiry, rate limits, sign-in, database schema, sen
 **Before**
 
 1. Owner go-ahead for the deployment **and** for the `.env` line. Tech Lead review of the merged commit.
-2. `support@` and `privacy@` are read regularly. Keep reading the earlier mailbox: emails already sent, and the website until it is updated, still point to it.
+2. `support@` and `privacy@` are read regularly. Keep reading the earlier mailbox: emails already sent, and code emails until this is deployed, still point to it.
 3. Set the pins of [MONITORING_AND_PRIVACY_DEPLOY_RUNBOOK.md](../procedures/MONITORING_AND_PRIVACY_DEPLOY_RUNBOOK.md) Section 0 with these values, then use its blocks 2A to 2C. Its clean-up preview (2A) and "all six 503" check (2C) do not apply: registration is open, and `PUBLIC_REGISTRATION_ENABLED` must stay `1`.
 
 ```bash
@@ -134,6 +134,6 @@ Product commit `2d0afbf7682077bef111ef238b19d0d9de0bc3f3`, base `10ffbd8263a839d
 
 ## 6. Open
 
-- **D4 stays OPEN.** Moving the address does not settle it. The Zoho data processing agreement is waiting for a signature, and its scope has to be confirmed. Privacy requests contain personal data, so the recommendation is to have it signed before `privacy@` is deployed or published.
+- **D4 stays OPEN.** Moving the address does not settle it. The Zoho data processing agreement is waiting for a signature, and its scope has to be confirmed. Privacy requests contain personal data, and the website already publishes `privacy@`, so the agreement should be signed soon. The recommendation is to have it signed before this backend change is deployed.
 - **D8 stays OPEN.** Nothing here is a statement that the service complies with the GDPR.
 - After PR #71 is merged, update row P10 (mailbox provider) and D4 in the [register](PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md); that PR changes the same lines.

@@ -7,7 +7,7 @@
 
 ## 1. Controller and scope
 
-- **Controller:** the Owner, an independent developer in the Netherlands (full identity in the private register and, before launch, in the website Privacy Notice). Contact: `privacy@langstudyguard.com`, a Zoho Mail address since 2026-12-26 (Owner). The live backend and website still name the earlier personal address, so Google receives mail too. The Zoho agreement is not signed yet: D4 stays open ([migration](BACKEND-ZOHO-CONTACT-MIGRATION.md)).
+- **Controller:** the Owner, an independent developer in the Netherlands (full identity in the private register and, before launch, in the website Privacy Notice). Contact: `privacy@langstudyguard.com`, a Zoho Mail address since 2026-12-26 (Owner). The website already uses it. The live backend still names the earlier personal address until the migration is deployed, so Google can receive mail too. The Zoho agreement is not signed yet: D4 stays open ([migration](BACKEND-ZOHO-CONTACT-MIGRATION.md)).
 - **Service:** Free Public Beta, registration for people aged 18 or older. Registration has been **open** since 2026-12-23 (Owner-confirmed); it was closed when this document was accepted.
 - **People concerned:** registered users, people who started a registration, and people who write to the contact address.
 - **Hosting:** one Hetzner server in Falkenstein, Germany (`fsn1`) (Owner).
