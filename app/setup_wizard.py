@@ -7,6 +7,7 @@ import tkinter as tk
 from tkinter import ttk
 
 import account_client
+import account_session
 import config
 import street_scene
 import sync_notice
@@ -188,6 +189,7 @@ def _form(
         card, config.ui("Đăng nhập", "Sign in"), lambda: None, height=44
     )
     button.pack(fill=tk.X, pady=(4, 0))
+    opened_for = [account_session.session_stamp()]
     if not ui_foundation.environment_badge(config.environment_identity()):
         ui_foundation.ctk_label(
             card,
@@ -233,9 +235,24 @@ def _form(
 
         def ok(result):
             token, user_id = result
-            sync_notice.mark_seen(user_id)  # it is on this form
+            now = account_session.session_stamp()
+            if now != opened_for[0]:
+                # Do not replace that account. Pressing the button again is a new choice.
+                opened_for[0] = now
+                ui_foundation.set_widget_enabled(button, True)
+                error_label.configure(
+                    text=config.ui(
+                        "Tài khoản trên máy này vừa thay đổi. Nếu vẫn muốn đăng nhập, "
+                        "hãy bấm Đăng nhập lần nữa.",
+                        "The account on this PC has changed. To sign in anyway, "
+                        "press Sign in again.",
+                    )
+                )
+                return
             if commit_session:
                 config.save_account(username, token, user_id=user_id)
+            sync_notice.mark_seen(user_id)  # it is on this form
+            if commit_session:
                 try:
                     from account_sync_bootstrap import maybe_start_account_sync
 

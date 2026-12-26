@@ -162,7 +162,8 @@ def test_a_saved_session_sends_nothing_until_the_notice_was_read(lab):
     assert label == account_session.NOTICE_STATE
     assert "waiting for you to read" in account_session.friendly_sync(label).sentence
 
-    assert sync_notice._apply(sync_notice.CONTINUE, None)
+    opened_for = account_session.session_stamp()
+    assert sync_notice._apply(sync_notice.CONTINUE, None, opened_for) == sync_notice.CONTINUE
     lab.settle()
     assert lab.waiting() == 0
     assert [e["event"]["user_answer"] for e in lab.bodies(sync_http.SYNC_PROGRESS_ACCEPT)] == ANSWERS

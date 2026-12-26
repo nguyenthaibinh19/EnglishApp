@@ -65,7 +65,10 @@ def maybe_start_account_sync(
         try:
             import account_client
 
+            epoch = config.account_auth_epoch()
             info = account_client.session_user()
+            if config.account_auth_epoch() != epoch:
+                return None  # the answer is about an earlier sign-in
             user_id = int(info.get("user_id") or 0)
             if user_id > 0:
                 username = str(

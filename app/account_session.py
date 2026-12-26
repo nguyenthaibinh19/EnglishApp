@@ -78,6 +78,16 @@ def is_signed_in() -> bool:
     return _signed()
 
 
+def session_stamp() -> tuple:
+    """Who is signed in, and in which sign-in. Signing in again makes a new one.
+
+    A window that acts on an account takes it when it opens and compares it before it
+    acts, because the account can change while the window waits for the learner.
+    """
+    with config._settings_access():
+        return config.account_token(), config.account_user_id(), config.account_auth_epoch()
+
+
 def account_display_name() -> str:
     if not is_signed_in():
         return config.ui("Khách", "Guest")
@@ -317,7 +327,15 @@ def logout_session() -> None:
 
 
 def confirm_leave_account(parent) -> bool:
-    """Warn about pending unsynced changes before logout/switch. Returns True to proceed."""
+    """Warn about pending unsynced changes before logout/switch. Returns True to proceed.
+
+    A yes counts only for the sign-in that the question was about.
+    """
+    asked_for = session_stamp()
+    return _ask_to_leave(parent) and session_stamp() == asked_for
+
+
+def _ask_to_leave(parent) -> bool:
     from tkinter import messagebox
 
     summary = pending_sync_summary()

@@ -5,6 +5,9 @@ example before an update, is asked to read it once: until then
 ``account_sync_bootstrap`` starts no sync. The learner can also put it off. Nothing is
 lost then, because new work waits in the account's own database on this PC.
 
+A window belongs to the sign-in it was opened for (``account_session.session_stamp``).
+When the account has changed meanwhile, Continue and Sign out do nothing.
+
 This is information, not consent, so it has no checkbox and there is no sync switch.
 """
 
@@ -47,6 +50,7 @@ _EN = (
 )
 
 CONTINUE, LATER, GUEST = "continue", "later", "guest"
+OUTDATED = "outdated"  # the account changed while the window was open
 
 
 def text() -> str:
@@ -63,12 +67,15 @@ def due(user_id: int = None) -> bool:
         return False  # guest: there is no account to sync
     seen = config._read_settings().get(_SEEN_KEY)
     version = seen.get(str(user_id)) if isinstance(seen, dict) else None
-    return not (isinstance(version, int) and version >= VERSION)
+    # type(): JSON true is an int for isinstance, and equals 1.
+    return not (type(version) is int and version >= VERSION)
 
 
 def mark_seen(user_id: int) -> None:
+    if not due(user_id):
+        return  # guest, or read already, perhaps in a newer version of the app
     try:
-        with config.edit_settings() as payload:
+        with config.edit_readable_settings() as payload:
             seen = payload.get(_SEEN_KEY)
             seen = dict(seen) if isinstance(seen, dict) else {}
             seen[str(int(user_id))] = VERSION
@@ -143,26 +150,56 @@ def _page(parent: tk.Misc, finish, *, waiting: bool) -> None:
 # ---------- a session that was saved earlier ----------
 
 
-def _apply(choice: str, parent: tk.Misc) -> bool:
-    """Carry out a choice. False: the learner went back to the text."""
+def _apply(choice: str, parent: tk.Misc, opened_for: tuple) -> str | None:
+    """Carry out a choice for the sign-in that the window was opened for.
+
+    Returns the choice, OUTDATED when another sign-in is active now, or None when the
+    learner went back to the text.
+    """
     import account_session
 
+    def outdated() -> bool:
+        return account_session.session_stamp() != opened_for
+
     if choice == CONTINUE:
-        mark_seen(config.account_user_id())
+        # No sign-in can be saved between the comparison and the note.
+        with config._settings_access():
+            if outdated():
+                return OUTDATED
+            mark_seen(opened_for[1])
+        # Not under the lock: starting waits for the previous sync worker.
+        if outdated():
+            return OUTDATED
         account_session.start_sync_engine()
     elif choice == GUEST:
-        if not account_session.confirm_leave_account(parent):
-            return False
+        if outdated():
+            return OUTDATED
+        agreed = account_session.confirm_leave_account(parent)
+        if outdated():
+            return OUTDATED
+        if not agreed:
+            return None
         account_session.logout_session()
-    return True
+    return choice
 
 
 def show_at_start(root: tk.Tk) -> None:
-    """Before the first screen, on the app's own window. Closing it means Not now."""
+    """Before the first screen, on the app's own window. Closing it means Not now.
+
+    After an account change it comes again for the account that is signed in now.
+    """
     import account_session
 
-    if not account_session.is_signed_in() or not due():
-        return
+    while account_session.is_signed_in() and due():
+        if _show_once(root) != OUTDATED:
+            return
+
+
+def _show_once(root: tk.Tk) -> str:
+    import account_session
+
+    opened_for = account_session.session_stamp()
+    result = {"choice": LATER}
     ui_common.reset_window(root)
     root.title(ui_foundation.window_title(config.environment_identity()))
     root.resizable(False, False)
@@ -175,7 +212,9 @@ def show_at_start(root: tk.Tk) -> None:
     body.pack(fill=tk.BOTH, expand=True, padx=22, pady=20)
 
     def finish(choice: str) -> None:
-        if _apply(choice, root):
+        applied = _apply(choice, root, opened_for)
+        if applied is not None:
+            result["choice"] = applied
             root.quit()
 
     _page(body, finish, waiting=True)
@@ -183,18 +222,23 @@ def show_at_start(root: tk.Tk) -> None:
     root.deiconify()
     root.protocol("WM_DELETE_WINDOW", lambda: finish(LATER))
     root.mainloop()
+    return result["choice"]
 
 
 def open_dialog(parent: tk.Misc) -> str:
-    """The same text from the account panel. Returns what the learner chose."""
+    """The same text from the account panel. Returns what was done, or OUTDATED."""
+    import account_session
+
+    opened_for = account_session.session_stamp()
     dialog = ui_common.open_owned_popup(
         parent.winfo_toplevel(), title=config.ui("Về đồng bộ", "About sync")
     )
     result = {"choice": LATER}
 
     def finish(choice: str) -> None:
-        if _apply(choice, dialog):
-            result["choice"] = choice
+        applied = _apply(choice, dialog, opened_for)
+        if applied is not None:
+            result["choice"] = applied
             dialog.destroy()
 
     _page(ui_foundation.ctk_dialog_body(dialog), finish, waiting=due())
