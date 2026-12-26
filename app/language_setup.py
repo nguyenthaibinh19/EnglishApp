@@ -105,7 +105,10 @@ def run(root: tk.Tk) -> bool:
     ).pack(anchor="w")
     text(
         ui_foundation.ctk_label(second, "", size=14, muted=True, wraplength=520),
-        "Chọn một hoặc nhiều tiếng. App sẽ tải từ điển để bạn tra và học ngay trên máy.",
+        "Chọn một hoặc nhiều tiếng. App sẽ tải từ điển để bạn tra và học ngay trên máy."
+        if dictionary.ONLINE_LOOKUP_APPROVED
+        else "Chọn một hoặc nhiều tiếng. App chưa có sẵn từ điển tiếng Việt, "
+        "nên khi lưu từ mới bạn hãy tự gõ nghĩa.",
         "Pick one or more. The app downloads a dictionary so you can study on this PC.",
     ).pack(anchor="w", pady=(4, 20))
     text(

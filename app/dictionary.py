@@ -3,6 +3,8 @@
 Tiếng Anh: một file SQLite WikDict (CC BY-SA) cho đúng ngôn ngữ đang học.
 Tiếng Việt: WikDict không có bản Việt, nên tra trực tuyến rồi lưu kết quả
 trên máy. Lần sau cùng một từ không cần gọi mạng nữa.
+
+Tra trực tuyến (MyMemory) đang bị chặn: xem ``ONLINE_LOOKUP_APPROVED``.
 """
 
 import json
@@ -18,6 +20,12 @@ from text_utils import fold_accents, normalize, without_article, without_elision
 WIKIDICT_VERSION = "2_2026-06"
 _USER_AGENT = "LanguageGuard/1.0"
 
+# Decision D3 is open: until the Owner approves online lookups, no word and no
+# sentence may leave this computer for MyMemory. Lookups then use only what is
+# already saved here. This is a source constant on purpose: no setting,
+# environment variable or account can turn it on.
+ONLINE_LOOKUP_APPROVED = False
+
 # Đuôi hay gặp khi từ trong bài đã bị chia. Tra dạng gốc nếu dạng đủ không có.
 _SUFFIXES = {
     "nl": ("en", "e", "s", "t"),
@@ -32,6 +40,10 @@ _SUFFIXES = {
 
 class DictionaryError(Exception):
     pass
+
+
+class OnlineLookupBlocked(DictionaryError):
+    """Not saved on this computer, and online lookups are not approved."""
 
 
 def _msg(vi: str, en: str) -> str:
@@ -381,6 +393,8 @@ def lookup_wikdict(path: str, word: str, source: str) -> list:
 def is_ready(source: str, native: str) -> bool:
     if source == native:
         return True
+    if native == "vi" and not ONLINE_LOOKUP_APPROVED:
+        return True  # nothing to download, so never ask again at every start
     path = pack_path(source, native)
     if not os.path.isfile(path):
         return False
@@ -581,6 +595,9 @@ def _index_wikdict(path: str):
 
 
 def _install_vietnamese(source: str, report):
+    if not ONLINE_LOOKUP_APPROVED:
+        report(1)
+        return
     word = probe_word(source)
     if not word:
         raise DictionaryError(_msg(
@@ -637,6 +654,14 @@ def _store_cache(source: str, word: str, glosses: list):
 
 
 def _cloud_glosses(word: str, source: str, native: str) -> list:
+    """The only place that contacts MyMemory. The check comes before the URL exists."""
+    if not ONLINE_LOOKUP_APPROVED:
+        raise OnlineLookupBlocked(_msg(
+            "Không có sẵn trên máy này, và tra cứu trực tuyến đang tắt. "
+            "Bạn có thể tự gõ nghĩa của từ.",
+            "Not saved on this computer, and online lookup is off. "
+            "You can type the meaning of the word yourself.",
+        ))
     query = urllib.parse.urlencode({"q": word, "langpair": f"{source}|{native}"})
     url = "https://api.mymemory.translated.net/get?" + query
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})

@@ -443,7 +443,10 @@ class StudyMasterApp:
                 activities, "", size=12, muted=True, wraplength=780
             ),
             "Bấm Bỏ nếu bạn chưa muốn học một tiếng. Từ đã lưu vẫn còn, "
-            "chỉ từ điển phải tải lại khi bạn thêm lại tiếng đó.",
+            "chỉ từ điển phải tải lại khi bạn thêm lại tiếng đó."
+            if dictionary.ONLINE_LOOKUP_APPROVED
+            else "Bấm Bỏ nếu bạn chưa muốn học một tiếng. Từ đã lưu vẫn còn, nhưng "
+            "các nghĩa đã tra của tiếng đó bị xóa và hiện chưa tra lại được.",
             "Press Remove to pause a language. Your saved words stay. Only its "
             "dictionary has to be downloaded again when you add it back.",
         ).pack(anchor="w", pady=(12, 0))
