@@ -15,6 +15,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 
 import languages
 import online_translation
@@ -79,9 +80,135 @@ def dict_dir() -> str:
 
 
 def pack_path(source: str, native: str) -> str:
+    """The downloaded English file, or the Vietnamese meanings saved by older versions."""
     if native == "en":
         return os.path.join(dict_dir(), f"{source}-en.sqlite3")
-    return os.path.join(dict_dir(), f"{source}-vi.sqlite")
+    return os.path.join(dict_dir(), _words_file(source))
+
+
+# ---------- translations saved from the online service ----------
+#
+# Each account and Guest has its own folder. Versions up to 1.8.0 kept one set of files
+# directly in ``dict_dir()`` for everybody. Nobody can tell who looked up what in those, so
+# they stay readable for everybody, are never written, and go only when a learner says so.
+
+_SHARED_ENDINGS = ("-vi.sqlite", ".phrases.sqlite")
+
+
+def _words_file(source: str) -> str:
+    return f"{source}-vi.sqlite"
+
+
+def _phrases_file(source: str, native: str) -> str:
+    return f"{source}-{native}.phrases.sqlite"
+
+
+def _own_dir() -> str:
+    """The folder of the person using the app, or empty when the account is not known."""
+    who = online_translation.owner()
+    return os.path.join(dict_dir(), "people", who.replace(":", "-")) if who else ""
+
+
+@contextmanager
+def _open_saved(table: str, name: str):
+    """Read-only connections to the saved files called ``name``: the learner's own first."""
+    connections = []
+    try:
+        for folder in (_own_dir(), dict_dir()):
+            path = os.path.join(folder, name) if folder else ""
+            if not os.path.isfile(path):
+                continue
+            connection = sqlite3.connect(path)
+            connections.append(connection)
+            connection.execute("PRAGMA query_only = ON")
+            if not connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+            ).fetchone():
+                connections.pop().close()
+        yield connections
+    except sqlite3.Error as error:
+        raise DictionaryError(_msg(
+            f"Không đọc được từ điển đã lưu: {error}",
+            f"Couldn't read the saved dictionary: {error}",
+        )) from error
+    finally:
+        for connection in connections:
+            connection.close()
+
+
+def _saved_meaning(connections: list, word: str) -> str:
+    for connection in connections:
+        row = connection.execute("SELECT gloss FROM gloss WHERE word = ?", (word,)).fetchone()
+        if row and row[0]:
+            return row[0]
+    return ""
+
+
+def _save(name: str, table: str, key: str, text: str, gloss: str):
+    folder = _own_dir()
+    if not folder:
+        return
+    os.makedirs(folder, exist_ok=True)
+    connection = sqlite3.connect(os.path.join(folder, name))
+    try:
+        connection.execute(f"CREATE TABLE IF NOT EXISTS {table}({key} TEXT PRIMARY KEY, gloss TEXT)")
+        connection.execute(
+            f"INSERT OR REPLACE INTO {table}({key}, gloss) VALUES (?, ?)", (text, gloss)
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _files(folder: str, wanted=lambda _name: True) -> list:
+    if not folder or not os.path.isdir(folder):
+        return []
+    paths = [os.path.join(folder, name) for name in sorted(os.listdir(folder)) if wanted(name)]
+    return [path for path in paths if os.path.isfile(path)]
+
+
+def _shared_files() -> list:
+    # A journal is left behind when the app was stopped while writing. It holds text as well.
+    return _files(dict_dir(), lambda name: name.removesuffix("-journal").endswith(_SHARED_ENDINGS))
+
+
+def _delete(paths: list):
+    """Delete as many as possible, then raise the first problem."""
+    problem = None
+    for path in paths:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            problem = problem or error
+    if problem is not None:
+        raise problem
+
+
+def has_own_translations() -> bool:
+    return bool(_files(_own_dir()))
+
+
+def has_shared_translations() -> bool:
+    return bool(_shared_files())
+
+
+def clear_own_translations(asked_by) -> None:
+    """Delete what the person of ``asked_by`` (an ``online_translation.Context``) saved.
+
+    Raises ``OnlineLookupOutdated`` when somebody else is using the app now, and OSError
+    when a file could not be deleted.
+    """
+    with online_translation.no_changes():
+        if online_translation.context() != asked_by:
+            raise permission_error(asked_by)
+        _delete(_files(_own_dir()))
+
+
+def clear_shared_translations() -> None:
+    """Delete the translations of older versions, for everybody. Raises OSError."""
+    _delete(_shared_files())
 
 
 def probe_word(source: str) -> str:
@@ -159,24 +286,17 @@ def has_headword(word: str, source: str) -> bool:
         finally:
             if connection is not None:
                 connection.close()
-    vi_path = pack_path(source, "vi")
-    if os.path.isfile(vi_path):
-        connection = None
-        try:
-            connection = sqlite3.connect(vi_path)
-            for probe in probe_keys:
-                row = connection.execute(
-                    "SELECT 1 FROM gloss WHERE word = ? LIMIT 1",
-                    (probe,),
+    try:
+        with _open_saved("gloss", _words_file(source)) as saved:
+            return any(
+                connection.execute(
+                    "SELECT 1 FROM gloss WHERE word = ? LIMIT 1", (probe,)
                 ).fetchone()
-                if row is not None:
-                    return True
-        except sqlite3.Error:
-            pass
-        finally:
-            if connection is not None:
-                connection.close()
-    return False
+                for connection in saved
+                for probe in probe_keys
+            )
+    except DictionaryError:
+        return False
 
 
 def _direct_lookup_keys(word: str, source: str, *, extra_keys: list = None) -> list:
@@ -309,57 +429,33 @@ def lookup_with_headword(
     direct_keys = _direct_lookup_keys(word, source, extra_keys=extra_keys)
     if not direct_keys:
         return "", []
-    path = pack_path(source, "vi")
-    if os.path.isfile(path):
-        connection = None
+    with _open_saved("gloss", _words_file(source)) as saved:
+
+        def _query_vi(key: str) -> list:
+            return split_glosses(_saved_meaning(saved, key))[:6]
+
+        for key in direct_keys:
+            glosses = _query_vi(key)
+            if glosses:
+                return key, glosses
+
         try:
-            connection = sqlite3.connect(path)
-            connection.execute("CREATE TABLE IF NOT EXISTS gloss(word TEXT PRIMARY KEY, gloss TEXT)")
+            import lemmatizer
 
-            def _query_vi(key: str) -> list:
-                row = connection.execute(
-                    "SELECT gloss FROM gloss WHERE word = ?", (key,)
-                ).fetchone()
-                return split_glosses(row[0])[:6] if row and row[0] else []
+            def _vi_has_headword(cand: str, _lang: str) -> bool:
+                raw_c = str(cand or "").strip()
+                norm_c = normalize(raw_c)
+                probes = [raw_c, norm_c] if raw_c and raw_c != norm_c else [norm_c]
+                return any(p and _saved_meaning(saved, p) for p in probes)
 
-            for key in direct_keys:
-                glosses = _query_vi(key)
-                if glosses:
-                    return key, glosses
-
-            try:
-                import lemmatizer
-
-                def _vi_has_headword(cand: str, _lang: str) -> bool:
-                    raw_c = str(cand or "").strip()
-                    norm_c = normalize(raw_c)
-                    probes = [raw_c, norm_c] if raw_c and raw_c != norm_c else [norm_c]
-                    for p in probes:
-                        if p and connection.execute(
-                            "SELECT 1 FROM gloss WHERE word = ? LIMIT 1",
-                            (p,),
-                        ).fetchone() is not None:
-                            return True
-                    return False
-
-                resolved = lemmatizer.resolve_lemma(
-                    word, source, headword_exists=_vi_has_headword
-                )
-                if resolved.changed and resolved.lemma:
-                    for key in _direct_lookup_keys(resolved.lemma, source):
-                        glosses = _query_vi(key)
-                        if glosses:
-                            return key, glosses
-            except Exception:
-                pass
-        except sqlite3.Error as error:
-            raise DictionaryError(_msg(
-                f"Không đọc được từ điển đã lưu: {error}",
-                f"Couldn't read the saved dictionary: {error}",
-            )) from error
-        finally:
-            if connection is not None:
-                connection.close()
+            resolved = lemmatizer.resolve_lemma(word, source, headword_exists=_vi_has_headword)
+            if resolved.changed and resolved.lemma:
+                for key in _direct_lookup_keys(resolved.lemma, source):
+                    glosses = _query_vi(key)
+                    if glosses:
+                        return key, glosses
+        except Exception:
+            pass
     cloud_key = normalize(direct_keys[0])
     glosses = _cloud_glosses(
         cloud_key, source, "vi", permit, lambda found: _store_cache(source, cloud_key, found)
@@ -453,15 +549,16 @@ def remove_pack(source: str, native: str):
 
 
 def remove_language(source: str):
-    """Xóa mọi gói từ điển của một ngôn ngữ, cả bản tiếng Anh và bản tiếng Việt."""
-    for native in ("en", "vi"):
-        remove_pack(source, native)
-        phrase = _phrase_path(source, native)
-        if os.path.isfile(phrase):
-            try:
-                os.remove(phrase)
-            except OSError:
-                pass
+    """Delete the English file and this learner's saved translations of one language.
+
+    Translations of other people, and the shared ones of older versions, stay.
+    """
+    remove_pack(source, "en")
+    with online_translation.no_changes():
+        try:
+            _delete(_files(_own_dir(), lambda name: name.startswith(f"{source}-")))
+        except OSError:
+            pass
 
 
 def translate_sentence(text: str, source: str, native: str, *, permit=None) -> str:
@@ -482,35 +579,17 @@ def translate_sentence(text: str, source: str, native: str, *, permit=None) -> s
     return glosses[0] if glosses else ""
 
 
-def _phrase_path(source: str, native: str) -> str:
-    return os.path.join(dict_dir(), f"{source}-{native}.phrases.sqlite")
-
-
 def _phrase_get(source: str, native: str, text: str) -> str:
-    path = _phrase_path(source, native)
-    if not os.path.isfile(path):
-        return ""
-    connection = sqlite3.connect(path)
-    try:
-        connection.execute("CREATE TABLE IF NOT EXISTS phrase(text TEXT PRIMARY KEY, gloss TEXT)")
-        row = connection.execute("SELECT gloss FROM phrase WHERE text = ?", (text,)).fetchone()
-    finally:
-        connection.close()
-    return (row[0] if row else "") or ""
+    with _open_saved("phrase", _phrases_file(source, native)) as saved:
+        for connection in saved:
+            row = connection.execute("SELECT gloss FROM phrase WHERE text = ?", (text,)).fetchone()
+            if row and row[0]:
+                return row[0]
+    return ""
 
 
 def _phrase_put(source: str, native: str, text: str, gloss: str):
-    path = _phrase_path(source, native)
-    connection = sqlite3.connect(path)
-    try:
-        connection.execute("CREATE TABLE IF NOT EXISTS phrase(text TEXT PRIMARY KEY, gloss TEXT)")
-        connection.execute(
-            "INSERT OR REPLACE INTO phrase(text, gloss) VALUES (?, ?)",
-            (text, gloss),
-        )
-        connection.commit()
-    finally:
-        connection.close()
+    _save(_phrases_file(source, native), "phrase", "text", text, gloss)
 
 
 def learner_gloss(word: str, source: str = None) -> str:
@@ -549,10 +628,11 @@ def lookup(word: str, source: str, native: str, *, permit=None) -> list:
     if native != "vi":
         return []
 
-    path = pack_path(source, "vi")
-    cached = _cached_glosses(path, keys)
-    if cached:
-        return cached
+    with _open_saved("gloss", _words_file(source)) as saved:
+        for key in keys:
+            glosses = split_glosses(_saved_meaning(saved, key))[:6]
+            if glosses:
+                return glosses
     return _cloud_glosses(
         keys[0], source, "vi", permit, lambda found: _store_cache(source, keys[0], found)
     )
@@ -614,42 +694,8 @@ def _index_wikdict(path: str):
         connection.close()
 
 
-def _cached_glosses(path: str, keys: list) -> list:
-    if not path or not os.path.isfile(path) or not keys:
-        return []
-    connection = None
-    try:
-        connection = sqlite3.connect(path)
-        connection.execute("CREATE TABLE IF NOT EXISTS gloss(word TEXT PRIMARY KEY, gloss TEXT)")
-        for key in keys:
-            row = connection.execute(
-                "SELECT gloss FROM gloss WHERE word = ?", (key,)
-            ).fetchone()
-            if row and row[0]:
-                return split_glosses(row[0])[:6]
-    except sqlite3.Error as error:
-        raise DictionaryError(_msg(
-            f"Không đọc được từ điển đã lưu: {error}",
-            f"Couldn't read the saved dictionary: {error}",
-        )) from error
-    finally:
-        if connection is not None:
-            connection.close()
-    return []
-
-
 def _store_cache(source: str, word: str, glosses: list):
-    path = pack_path(source, "vi")
-    connection = sqlite3.connect(path)
-    try:
-        connection.execute("CREATE TABLE IF NOT EXISTS gloss(word TEXT PRIMARY KEY, gloss TEXT)")
-        connection.execute(
-            "INSERT OR REPLACE INTO gloss(word, gloss) VALUES (?, ?)",
-            (normalize(word), " | ".join(glosses)),
-        )
-        connection.commit()
-    finally:
-        connection.close()
+    _save(_words_file(source), "gloss", "word", normalize(word), " | ".join(glosses))
 
 
 def permission_error(asked_by) -> DictionaryError:

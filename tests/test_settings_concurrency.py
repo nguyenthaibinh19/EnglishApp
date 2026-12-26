@@ -559,7 +559,7 @@ def test_real_study_page_shows_what_was_saved(settings, tmp_path, monkeypatch):
         pytest.skip("No display for Tk.")
     monkeypatch.setattr(config, "LOCK_SCREEN", False)
     monkeypatch.setattr(dictionary, "is_ready", lambda *_args: True)
-    pack = tmp_path / "dicts" / "nl-vi.sqlite"
+    pack = tmp_path / "dicts" / "nl-en.sqlite3"
     pack.parent.mkdir()
     pack.write_bytes(b"synthetic")
     try:

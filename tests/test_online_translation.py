@@ -120,6 +120,20 @@ def english_pack(source="nl"):
     connection.close()
 
 
+def saved_by_1_8_0(word="fiets", meaning="xe đạp", sentence_too=True):
+    """The files that older versions kept for everybody on the PC."""
+    folder = Path(dictionary.dict_dir())
+    rows = [("nl-vi.sqlite", "gloss(word", word)]
+    if sentence_too:
+        rows.append(("nl-vi.phrases.sqlite", "phrase(text", SENTENCE))
+    for name, table, key in rows:
+        connection = sqlite3.connect(folder / name)
+        connection.execute(f"CREATE TABLE IF NOT EXISTS {table} TEXT PRIMARY KEY, gloss TEXT)")
+        connection.execute(f"INSERT INTO {table.split('(')[0]} VALUES (?, ?)", (key, meaning))
+        connection.commit()
+        connection.close()
+
+
 @pytest.fixture
 def at_once(monkeypatch):
     """Run the lookup worker inline: a real thread here can crash Tk on Linux."""
@@ -430,7 +444,7 @@ def test_an_answer_after_a_change_is_dropped(change, call, data, wire):
     wire.meanwhile = change
     with pytest.raises(REFUSED):
         call(online_translation.permit())
-    assert not list(Path(dictionary.dict_dir()).glob("*.sqlite"))
+    assert not list(Path(dictionary.dict_dir()).rglob("*.sqlite"))
 
 
 @every_call
@@ -502,6 +516,16 @@ def test_no_sample_word_is_sent_for_a_language(source, provider, data, wire, mon
 # ---------- Local lookup keeps working ----------
 
 
+def files_in_dicts() -> list:
+    folder = Path(dictionary.dict_dir())
+    return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+
+
+def save_as_this_person(meaning="xe đạp"):
+    dictionary._store_cache("nl", "fiets", [meaning])
+    dictionary._phrase_put("nl", "vi", SENTENCE, meaning)
+
+
 def test_saved_words_and_sentences_still_open(person, wire):
     dictionary._store_cache("nl", "fiets", ["xe đạp"])
     dictionary._phrase_put("nl", "vi", SENTENCE, "Mai tôi đạp xe.")
@@ -523,11 +547,11 @@ def test_the_english_dictionary_file_still_works(data, wire):
 
 
 def test_a_removed_language_is_not_looked_up_again(data, wire):
-    """Removing a language still deletes its saved meanings, and adding it back sends nothing."""
+    """Removing a language deletes the learner's meanings, and adding it back sends nothing."""
     dictionary._store_cache("nl", "fiets", ["xe đạp"])
     dictionary._phrase_put("nl", "vi", SENTENCE, "Mai tôi đạp xe.")
     dictionary.remove_language("nl")
-    assert not list(Path(dictionary.dict_dir()).iterdir())
+    assert not files_in_dicts()
     dictionary.install("nl", "vi")
     with pytest.raises(dictionary.OnlineLookupNeedsPermission):
         dictionary.lookup("fiets", "nl", "vi")
@@ -576,13 +600,13 @@ def test_study_page_start_and_language_changes_send_nothing(
     app.add_var.set(next(v for v in app.add_box.cget("values") if "Đức" in str(v)))
     app._on_add_language()
     assert config.study_codes() == ["nl", "de"]
-    assert "các bản dịch của tiếng đó trên máy này bị xóa" in shown(app._shell)
+    assert "các bản dịch của bạn cho tiếng đó trên máy này bị xóa" in shown(app._shell)
     app._remove_language("de")
     assert "chưa có từ điển" not in app.warning_label.cget("text")
     app.native_var.set("English")
     monkeypatch.setattr(app, "_download_pairs", lambda _pairs: True)  # the WikDict file
     app._on_native_selected()
-    assert "saved translations are deleted from this PC" in shown(app._shell)
+    assert "your saved translations are deleted from this PC" in shown(app._shell)
     app.native_var.set("Tiếng Việt")
     app._on_native_selected()
     assert wire.requests == []
@@ -638,7 +662,7 @@ def test_an_update_from_1_8_0_asks_before_anything_is_sent(
 ):
     """1.8.0 looked up online without asking and wrote no choice. Nothing counts as a yes."""
     assert online_translation.SETTINGS_KEY not in saved(data)
-    dictionary._store_cache("nl", "huis", ["ngôi nhà"])  # saved by 1.8.0
+    saved_by_1_8_0("huis", "ngôi nhà", sentence_too=False)
 
     assert online_translation.state() == online_translation.UNDECIDED
     assert dictionary.lookup("huis", "nl", "vi") == ["ngôi nhà"]
@@ -1026,11 +1050,6 @@ def test_an_online_result_is_checked_again_before_it_is_shown(
     assert notice(root) is None and len(wire.requests) == 1
 
 
-def save_on_this_pc():
-    dictionary._store_cache("nl", "fiets", ["xe đạp"])
-    dictionary._phrase_put("nl", "vi", SENTENCE, "xe đạp")
-
-
 @pytest.fixture(params=[False, True], ids=["switched off", "switched on"])
 def either_provider(request, monkeypatch):
     monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_ENABLED", request.param)
@@ -1042,7 +1061,7 @@ def test_a_saved_result_is_shown_after_a_withdrawal(
     root, person, either_provider, wire, steps, change, button
 ):
     allow()
-    save_on_this_pc()
+    save_as_this_person()
     pop = listening(root)
     press(pop, button)
     steps()
@@ -1074,7 +1093,7 @@ IDENTITY_CASES = {
 def test_a_saved_result_is_not_shown_to_the_next_person(
     root, data, either_provider, wire, steps, asks, change, moment, button
 ):
-    save_on_this_pc()
+    saved_by_1_8_0()  # everybody may read these, so the next click finds them again
     asks()
     pop = listening(root)
     press(pop, button)
@@ -1140,4 +1159,256 @@ def test_home_settings_have_the_section(root, person, wire):
     home = FreeHome(root)
     home._open_settings()
     assert "Dịch trực tuyến" in shown(home._settings_dialog).splitlines()
+    assert wire.requests == []
+
+
+# ---------- Saved translations belong to one person ----------
+
+
+PEOPLE = {
+    "guest": as_guest,
+    "alice": lambda: as_account("alice", 1),
+    "bob": lambda: as_account("bob", 2),
+}
+
+
+def found() -> set:
+    """What the person using the app finds without a permission."""
+    results = set()
+    for name, call in CALLS.items():
+        if name == "sentence to English":
+            continue
+        try:
+            value = call(None)
+        except dictionary.OnlineLookupNeedsPermission:
+            value = ""
+        results.add(str(value))
+    return results
+
+
+NOTHING = {""}
+
+
+@pytest.mark.parametrize("saver", PEOPLE)
+def test_nobody_finds_what_another_person_saved(saver, data, wire):
+    PEOPLE[saver]()
+    save_as_this_person(saver)
+    for name, sign_in in PEOPLE.items():
+        sign_in()
+        if name == saver:
+            assert all(saver in value for value in found())
+            assert dictionary.has_headword("fiets", "nl")
+            assert dictionary.learner_gloss("fiets", "nl") == saver
+        else:
+            assert found() == NOTHING
+            assert not dictionary.has_headword("fiets", "nl")
+            assert dictionary.learner_gloss("fiets", "nl") == ""
+            assert not dictionary.has_own_translations()
+    assert wire.requests == []
+
+
+def test_an_online_answer_goes_into_the_folder_of_the_person(person, wire):
+    allow()
+    for call in CALLS.values():
+        call(online_translation.permit())
+    folder = "people/guest" if person == "guest" else "people/account-1"
+    assert files_in_dicts() == [
+        f"{folder}/nl-en.phrases.sqlite",
+        f"{folder}/nl-vi.phrases.sqlite",
+        f"{folder}/nl-vi.sqlite",
+    ]
+
+
+def test_an_account_without_a_known_id_reads_the_old_files_only(data, wire):
+    saved_by_1_8_0()
+    as_guest()
+    save_as_this_person("của Khách")
+    config.save_account("alice", "tok")
+    assert dictionary.lookup("fiets", "nl", "vi") == ["xe đạp"]
+    save_as_this_person("không ai")
+    assert not any("alice" in name or "account" in name for name in files_in_dicts())
+    assert dictionary.lookup("fiets", "nl", "vi") == ["xe đạp"]
+
+
+def shared_files(data) -> dict:
+    return {path.name: path.read_bytes() for path in (data / "dicts").glob("*.sqlite")}
+
+
+def test_the_old_files_are_read_by_everybody_and_never_changed(data, wire):
+    saved_by_1_8_0()
+    before = shared_files(data)
+    assert len(before) == 2
+    for name, sign_in in PEOPLE.items():
+        sign_in()
+        assert all("xe đạp" in value for value in found())
+        assert dictionary.has_headword("fiets", "nl")
+        save_as_this_person(name)
+        assert all(name in value for value in found())  # the learner's own comes first
+        dictionary.remove_language("nl")
+        assert all("xe đạp" in value for value in found())
+    assert shared_files(data) == before
+    assert wire.requests == []
+
+
+def test_an_exact_old_word_comes_before_a_guessed_own_one(data):
+    dictionary._store_cache("nl", "fiets", ["của tôi"])
+    saved_by_1_8_0("fietsen", "đi xe đạp")
+    assert dictionary.lookup_with_headword("fietsen", "nl", "vi") == ("fietsen", ["đi xe đạp"])
+    assert dictionary.lookup("fietsen", "nl", "vi") == ["đi xe đạp"]
+
+
+def test_removing_a_language_keeps_what_others_saved(data, wire):
+    as_guest()
+    save_as_this_person("của Khách")
+    as_account("alice", 1)
+    save_as_this_person("của alice")
+    dictionary._store_cache("de", "Haus", ["ngôi nhà"])
+    dictionary.remove_language("nl")
+    assert found() == NOTHING
+    assert dictionary.lookup("Haus", "de", "vi") == ["ngôi nhà"]
+    as_guest()
+    assert all("của Khách" in value for value in found())
+
+
+@pytest.mark.parametrize("content", [b"", b"broken" * 200])
+def test_a_damaged_own_file_can_be_deleted(content, data):
+    save_as_this_person()
+    file = data / "dicts" / "people" / "guest" / "nl-vi.sqlite"
+    file.write_bytes(content)
+    assert dictionary.has_headword("fiets", "nl") is False
+    with pytest.raises(dictionary.DictionaryError):
+        dictionary.lookup("fiets", "nl", "vi")
+    dictionary.clear_own_translations(online_translation.context())
+    assert files_in_dicts() == []
+
+
+OWN, OLD = "Xóa bản dịch của tôi", "Xóa bản dịch cũ"
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """The confirmation: ``questions`` were shown, ``answer()`` is what the learner does."""
+
+    class Asked:
+        questions = []
+        answer = staticmethod(lambda: True)
+
+    asked = Asked()
+    asked.questions = []
+
+    def askyesno(_title, question, **_options):
+        asked.questions.append(question)
+        return asked.answer()
+
+    monkeypatch.setattr(online_translation_ui.messagebox, "askyesno", askyesno)
+    return asked
+
+
+def test_settings_offer_only_what_can_be_deleted(root, person):
+    assert OWN not in shown(settings_page(root)) and OLD not in shown(settings_page(root))
+    save_as_this_person()
+    page = settings_page(root)
+    assert OWN in shown(page) and OLD not in shown(page)
+    dictionary.clear_own_translations(online_translation.context())
+    saved_by_1_8_0()
+    page = settings_page(root)
+    assert OWN not in shown(page) and OLD in shown(page)
+
+
+@pytest.mark.parametrize("provider", [False, True], ids=["switched off", "switched on"])
+def test_deleting_my_translations(root, person, wire, asked, provider, monkeypatch):
+    monkeypatch.setattr(dictionary, "ONLINE_LOOKUP_ENABLED", provider)
+    english_pack()
+    saved_by_1_8_0()
+    old = files_in_dicts()
+    save_as_this_person("của tôi")
+    allow()
+    page = settings_page(root)
+
+    asked.answer = lambda: False
+    press(page, OWN)
+    assert all("của tôi" in value for value in found_offline())
+
+    asked.answer = lambda: True
+    press(page, OWN)
+    assert len(asked.questions) == 2
+    assert ("chế độ Khách" if person == "guest" else "tài khoản này") in asked.questions[-1]
+    assert files_in_dicts() == old
+    assert OWN not in shown(page) and OLD in shown(page)
+    assert online_translation.state() == online_translation.ALLOWED  # another matter
+    assert wire.requests == []
+
+
+def found_offline() -> list:
+    return [str(call(None)) for name, call in CALLS.items() if name != "sentence to English"]
+
+
+def test_deleting_the_old_translations_keeps_everything_else(root, person, wire, asked):
+    english_pack()
+    saved_by_1_8_0()
+    (Path(dictionary.dict_dir()) / "nl-vi.phrases.sqlite-journal").write_bytes(b"left behind")
+    save_as_this_person("của tôi")
+    page = settings_page(root)
+    asked.answer = lambda: False
+    press(page, OLD)
+    assert dictionary.has_shared_translations()
+    asked.answer = lambda: True
+    press(page, OLD)
+    assert "mọi người dùng app trên máy này" in asked.questions[-1]
+    assert not dictionary.has_shared_translations() and OLD not in shown(page)
+    assert "nl-en.sqlite3" in files_in_dicts()
+    assert not any("journal" in name for name in files_in_dicts())
+    assert all("của tôi" in value for value in found_offline())
+    assert wire.requests == []
+
+
+@pytest.mark.parametrize("change", [other_account, signed_out, same_account_again])
+def test_a_change_while_the_question_is_open_deletes_nothing(root, data, asked, change):
+    for sign_in in PEOPLE.values():
+        sign_in()
+        save_as_this_person()
+    as_account("alice", 1)
+    before = files_in_dicts()
+    page = settings_page(root)
+    asked.answer = lambda: change() or True
+    press(page, OWN)
+    assert files_in_dicts() == before
+    assert "chưa xóa gì" in shown(page)
+
+
+@pytest.mark.parametrize("button", [OWN, OLD])
+def test_a_file_that_cannot_be_deleted_is_reported(root, data, asked, button, monkeypatch):
+    save_as_this_person()
+    saved_by_1_8_0()
+    page = settings_page(root)
+    remove = dictionary.os.remove
+
+    def in_use(path):
+        if path.endswith("phrases.sqlite"):
+            raise PermissionError("in use")
+        remove(path)
+
+    monkeypatch.setattr(dictionary.os, "remove", in_use)
+    press(page, button)
+    assert "Chưa xóa được hết" in shown(page)
+    assert button in shown(page)  # to try again
+    monkeypatch.setattr(dictionary.os, "remove", remove)
+    press(page, button)
+    assert "Chưa xóa được hết" not in shown(page) and button not in shown(page)
+
+
+def test_a_result_of_ones_own_is_not_shown_to_the_next_person(root, data, wire, steps):
+    as_account("alice", 1)
+    save_as_this_person()
+    pop = listening(root)
+    press(pop, "Dịch câu")
+    steps()
+    as_account("bob", 2)
+    steps()
+    assert "xe đạp" not in shown(pop) and OUTDATED in shown(pop)
+    press(pop, "Dịch câu")
+    steps()
+    steps()
+    assert "xe đạp" not in shown(pop)
+    assert notice(root) is not None  # bob has to decide, and nothing was sent
     assert wire.requests == []

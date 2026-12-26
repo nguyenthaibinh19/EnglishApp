@@ -443,11 +443,13 @@ class StudyMasterApp:
                 activities, "", size=12, muted=True, wraplength=780
             ),
             "Bấm Bỏ nếu bạn chưa muốn học một tiếng. Từ đã lưu và tiến độ vẫn còn. "
-            "Từ điển và các bản dịch của tiếng đó trên máy này bị xóa. Các bản dịch "
-            "có thể không lấy lại được.",
+            "Từ điển và các bản dịch của bạn cho tiếng đó trên máy này bị xóa. Các bản "
+            "dịch có thể không lấy lại được. Bản dịch từ phiên bản cũ vẫn còn, bạn có thể "
+            "xóa trong Cài đặt.",
             "Press Remove to pause a language. Your saved words and progress stay. Its "
-            "dictionary and saved translations are deleted from this PC. You may not be "
-            "able to get the translations back.",
+            "dictionary and your saved translations are deleted from this PC. You may not "
+            "be able to get the translations back. Translations of older versions stay; "
+            "you can delete them in Settings.",
         ).pack(anchor="w", pady=(12, 0))
 
         self._build_language_rows()
@@ -936,9 +938,9 @@ class StudyMasterApp:
                 name = config.language_name(code)
                 warnings.append(config.ui(
                     f"{name} chưa có từ điển. Bấm Bỏ rồi thêm lại để tải. "
-                    "Các bản dịch đã lưu của tiếng đó sẽ bị xóa.",
+                    "Các bản dịch bạn đã lưu cho tiếng đó sẽ bị xóa.",
                     f"{name} has no dictionary yet. Press Remove, then add it again to download. "
-                    "Its saved translations will be deleted.",
+                    "Your saved translations for it will be deleted.",
                 ))
             count = open_study_data(code).vocab.count()
             if count == 0:

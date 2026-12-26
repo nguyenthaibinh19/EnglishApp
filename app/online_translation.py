@@ -114,8 +114,15 @@ def holding(given: Permit | None):
 
     For a short local write only: the settings lock is held.
     """
-    with config._settings_access():
+    with no_changes():
         yield is_valid(given)
+
+
+@contextmanager
+def no_changes():
+    """Until the block ends, no sign-in, sign-out or decision can be saved."""
+    with config._settings_access():
+        yield
 
 
 def decide(who: str, allowed: bool) -> None:
