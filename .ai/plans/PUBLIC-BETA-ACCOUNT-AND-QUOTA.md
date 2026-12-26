@@ -96,7 +96,7 @@ All return `401 {"error": "Hãy đăng nhập lại."}` if token is missing, exp
 | `/api/logout` | `POST` | `{}` | `{"ok": true}` | `401` |
 | `/api/password` | `POST` | `{"current_password": str, "new_password": str (>=10 chars)}` | `{"ok": true, "token": "<new replacement token>"}` | `400`; `401`; `429` (`10/15m` per `user_id`) |
 | `/api/preferences/consent` | `POST` | `{"research_opt_in": bool}` | `{"ok": true, "research_opt_in": bool, "research_opt_in_updated_at": str}` | `400`; `401` |
-| `/api/account/data-request` | `POST` | `{"request_type": "access" \| "deletion"}` | `{"ok": true, "request_id": int, "request_type": str, "status": "received", "created_at": str, "contact": "mrbin12192003@gmail.com"}` | `400`; `401`; `429` (`5/24h` per `user_id`) |
+| `/api/account/data-request` | `POST` | `{"request_type": "access" \| "deletion"}` | `{"ok": true, "request_id": int, "request_type": str, "status": "received", "created_at": str, "contact": "privacy@langstudyguard.com"}` (the earlier address until the [contact migration](BACKEND-ZOHO-CONTACT-MIGRATION.md) is deployed) | `400`; `401`; `429` (`5/24h` per `user_id`) |
 | `/api/grade`, `/api/reading`, `/api/listening`, `/api/enrich`, `/api/lemmatize` | `POST` | Existing AI payloads | Existing AI JSON (served by `gpt-6-luna`, `store=False` on official OpenAI) | `400` (empty `/api/grade` `{}` returns `400` with 0 quota); `401`; `403` (`ai_enabled=0`); `429` (`ai_quota.db` / `lemmatize_quota.db`); `503` (`AI_EMERGENCY_DISABLE=1` / DB error) |
 | `/api/sync/*` | `POST` | Existing Sync payloads (strict `Authorization: Bearer`) | Existing Sync JSON | `401`; `403` (`sync_enabled=0`); `404` (`STUDY_SYNC_ENABLED != 1`) |
 
