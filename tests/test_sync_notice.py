@@ -448,6 +448,20 @@ def test_the_words_the_tech_lead_approved():
         assert all(word in text for word in words)
 
 
+def test_the_approved_sentence_on_online_translation():
+    """Word for word from the Tech Lead's decision of 2026-12-26."""
+    assert (
+        "Dịch trực tuyến hoạt động độc lập với Đồng bộ. Nội dung chỉ được gửi đến nhà cung cấp "
+        "dịch khi dịch vụ khả dụng và bạn đã cho phép trên thiết bị này."
+    ) in sync_notice._VI
+    assert (
+        "Online translation works independently of sync. Text is sent to the translation provider "
+        "only when the service is available and you have given permission on this device."
+    ) in sync_notice._EN
+    assert "Tra cứu trực tuyến" not in sync_notice._VI
+    assert "Online lookups" not in sync_notice._EN
+
+
 @pytest.mark.parametrize("native, policy", [("vi", "Chính sách quyền riêng tư"), ("en", "Privacy Policy")])
 @pytest.mark.parametrize("window", ["start", "ask", "authenticate"])
 def test_every_sign_in_shows_it_before_the_button(root, monkeypatch, native, policy, window):

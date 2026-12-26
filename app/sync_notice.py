@@ -21,6 +21,9 @@ import ui_foundation
 # Raise this when the text changes in a way that every learner has to read again.
 VERSION = 1
 
+# The sentence on online translation is true only with the permission check of PR #73
+# (decision D3). Do not release this text without it.
+
 PRIVACY_URL = "https://langstudyguard.com/privacy"
 _SEEN_KEY = "sync_notice_seen"  # settings.json: {account id: version that was read}
 
@@ -29,16 +32,18 @@ _VI = (
     "đồng bộ từ vựng, ghi chú, tiến độ, tùy chọn học và lịch sử làm bài từ vựng, kể cả "
     "nguyên văn câu trả lời đúng và sai. Nhờ vậy bạn có thể xem lại lỗi trên máy khác. "
     "Dữ liệu đang chờ có thể được gửi khi có mạng trở lại. Để học trên máy mà không đồng bộ "
-    "tài khoản, hãy dùng chế độ Khách. Tra cứu trực tuyến vẫn có thể gửi nội dung cho bên "
-    "cung cấp. Tránh nhập thông tin cá nhân hoặc nhạy cảm."
+    "tài khoản, hãy dùng chế độ Khách. Dịch trực tuyến hoạt động độc lập với Đồng bộ. Nội "
+    "dung chỉ được gửi đến nhà cung cấp dịch khi dịch vụ khả dụng và bạn đã cho phép trên "
+    "thiết bị này. Tránh nhập thông tin cá nhân hoặc nhạy cảm."
 )
 _EN = (
     "When you sign in to the Windows app with sync access, your vocabulary, notes, progress, "
     "study preferences and vocabulary attempt history sync automatically, including your "
     "exact right and wrong answers. This lets you review mistakes on another device. Pending "
     "changes can upload when you reconnect. Use Guest to study locally without account sync. "
-    "Online lookups can still send text to a provider. Avoid entering personal or sensitive "
-    "information."
+    "Online translation works independently of sync. Text is sent to the translation provider "
+    "only when the service is available and you have given permission on this device. Avoid "
+    "entering personal or sensitive information."
 )
 
 CONTINUE, LATER, GUEST = "continue", "later", "guest"
