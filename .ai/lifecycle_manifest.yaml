@@ -526,6 +526,11 @@ entries:
   status: ACTIVE
   strategy: maintained_reference
   notes: 'Merged via PR #73 and #75, not released; D3 open'
+- path: plans/DESKTOP-v1.8.1-RELEASE.md
+  tier: WARM
+  status: ACTIVE
+  strategy: maintained_reference
+  notes: 'Candidate, PR #83, in review; not released'
 - path: plans/DESKTOP-v1.8.0-RELEASE.md
   tier: WARM
   status: ACTIVE
@@ -548,7 +553,7 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
-  notes: 'PR #80 merged, not released; PR #82 (order) in review'
+  notes: 'Merged via PR #80 and #82, not released'
 - path: plans/PHASE-18D.3-final-v1.5.0-release.md
   tier: WARM
   status: HISTORICAL

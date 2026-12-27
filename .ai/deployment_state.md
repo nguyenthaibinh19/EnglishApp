@@ -1,13 +1,13 @@
 # Deployment state (canonical)
 
-> HOT. The only place that states what runs where. Other documents link here and do not repeat it. Last reconciled 2026-12-27 against `main` at `50da5405d8d1`. **Nothing was deployed or released since 2026-12-26.**
+> HOT. The only place that states what runs where. Other documents link here and do not repeat it. Last reconciled 2026-12-27 against `main` at `8bd3b28be4e9`. **Nothing was deployed or released since 2026-12-26.**
 > **No agent has production access.** "Owner-confirmed" means evidence from the Owner's own production sessions, passed on by the Owner and the Tech Lead. It was not checked independently.
 
 ## 1. Current state
 
 | Item | State | Date | Provenance |
 |---|---|---|---|
-| Repository `main` | `50da5405d8d1ccbb1a6d1e35cec2ebbc615ef9dc` when this record was made (PR #71 to #78 merged). It holds desktop changes that are **not released** and the backend change of PR #74 that is **not deployed** | 2026-12-27 | Git |
+| Repository `main` | `8bd3b28be4e9cd84b9ef3598c1bc182d4acc269b` when this record was made (PR #71 to #82 merged). It holds desktop changes that are **not released** and the backend change of PR #74 that is **not deployed**. The v1.8.1 candidate (PR #83) is not in it | 2026-12-27 | Git |
 | Public desktop release | **v1.8.0**, stable, tag and merge `683d5efbe92245bd2b7283f83d6cf597b4e023e9`. [Release](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.8.0), [record](plans/DESKTOP-v1.8.0-RELEASE.md) | 2026-12-24 | GitHub |
 | **Deployed backend source** | **`0dc048a8448ce2c6fa1bf2461ddea11dab4304a5`** (PR [#55](https://github.com/nguyenthaibinh19/EnglishApp/pull/55), approved HEAD `086382415b577407b442703d4dc30e126975907b`). Deployment `20261222-210514-GGwjP4` | 2026-12-22 | Owner-confirmed |
 | **Deployed monitoring source** | PR [#54](https://github.com/nguyenthaibinh19/EnglishApp/pull/54), approved HEAD `cc4270922b3503f1f786d977193097c811693aaa`, merge `b0eb3f22dbd7b24547eae373f0eba0299d20769f`. `HEALTH_SYNC_EXPECTED=on` in both health units | 2026-12-22 | Owner-confirmed |
