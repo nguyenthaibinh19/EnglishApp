@@ -201,7 +201,7 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
-  notes: 'Proposed, PR #72 in review'
+  notes: 'Accepted; merged via PR #72, not released'
 - path: decisions/ADR-030-fox-reminder.md
   tier: WARM
   status: ACTIVE
@@ -347,7 +347,7 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
-  notes: 'Accepted; not merged or deployed; D4 open'
+  notes: 'Accepted; merged via PR #74, not deployed; D4 open'
 - path: plans/C-APP-AI-001-consumer-conformance.md
   tier: WARM
   status: HISTORICAL
@@ -525,6 +525,7 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
+  notes: 'Merged via PR #73 and #75, not released; D3 open'
 - path: plans/DESKTOP-v1.8.0-RELEASE.md
   tier: WARM
   status: ACTIVE
@@ -535,9 +536,14 @@ entries:
   strategy: maintained_reference
 - path: plans/BACKLOG-OVERSIZED-ANSWER-SYNC.md
   tier: WARM
+  status: HISTORICAL
+  strategy: maintained_reference
+  notes: 'Problem record; corrected by PR #76'
+- path: plans/OVERSIZED-ANSWER-SYNC.md
+  tier: WARM
   status: ACTIVE
   strategy: maintained_reference
-  notes: 'Open bug, not started; Tech Lead decides before the next desktop release'
+  notes: 'Merged via PR #76, not released'
 - path: plans/PHASE-18D.3-final-v1.5.0-release.md
   tier: WARM
   status: HISTORICAL

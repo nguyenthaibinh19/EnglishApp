@@ -45,6 +45,8 @@ Guest study sends none of this. Nothing is sent before the learner has seen the 
 
 Introduction, multiple choice, missing letters, guided typing, sentence practice, reading and listening do not create this request.
 
+**Exception, answers over 500 characters.** When the answer, the correct answer, the word or the question has more than 500 characters (Unicode code points), the app does not send that answer. It is not shortened or deleted: it stays in full on this PC, does not reach other PCs, and does not count in the account's progress. The account card then says "Partly synced" and names the word. An answer that the server refuses as invalid (HTTP 400) also stays, and is tried again when sync starts the next time. Everything else goes on syncing ([details](../.ai/plans/OVERSIZED-ANSWER-SYNC.md)).
+
 ## Study preferences: `preferences/put`
 
 | Field | Purpose | Kept |

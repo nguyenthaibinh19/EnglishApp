@@ -1,13 +1,13 @@
 # Deployment state (canonical)
 
-> HOT. The only place that states what runs where. Other documents link here and do not repeat it. Last reconciled 2026-12-26 against `main` at `10ffbd8263a8`.
+> HOT. The only place that states what runs where. Other documents link here and do not repeat it. Last reconciled 2026-12-27 against `main` at `50da5405d8d1`. **Nothing was deployed or released since 2026-12-26.**
 > **No agent has production access.** "Owner-confirmed" means evidence from the Owner's own production sessions, passed on by the Owner and the Tech Lead. It was not checked independently.
 
 ## 1. Current state
 
 | Item | State | Date | Provenance |
 |---|---|---|---|
-| Repository `main` | `10ffbd8263a839d10c6270acaaca6dd1a7b7ce0b` when this record was made. Later commits do not change any row below | 2026-12-24 | Git |
+| Repository `main` | `50da5405d8d1ccbb1a6d1e35cec2ebbc615ef9dc` when this record was made (PR #71 to #78 merged). It holds desktop changes that are **not released** and the backend change of PR #74 that is **not deployed** | 2026-12-27 | Git |
 | Public desktop release | **v1.8.0**, stable, tag and merge `683d5efbe92245bd2b7283f83d6cf597b4e023e9`. [Release](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.8.0), [record](plans/DESKTOP-v1.8.0-RELEASE.md) | 2026-12-24 | GitHub |
 | **Deployed backend source** | **`0dc048a8448ce2c6fa1bf2461ddea11dab4304a5`** (PR [#55](https://github.com/nguyenthaibinh19/EnglishApp/pull/55), approved HEAD `086382415b577407b442703d4dc30e126975907b`). Deployment `20261222-210514-GGwjP4` | 2026-12-22 | Owner-confirmed |
 | **Deployed monitoring source** | PR [#54](https://github.com/nguyenthaibinh19/EnglishApp/pull/54), approved HEAD `cc4270922b3503f1f786d977193097c811693aaa`, merge `b0eb3f22dbd7b24547eae373f0eba0299d20769f`. `HEALTH_SYNC_EXPECTED=on` in both health units | 2026-12-22 | Owner-confirmed |
@@ -16,7 +16,7 @@
 | Public registration | **OPEN.** `PUBLIC_REGISTRATION_ENABLED=1`, Caddy signup gate removed | 2026-12-23 | Owner-confirmed |
 | Cloud Sync | **ON.** The monitor reported `sync_flag` `on-expected` and `sync_verify` `VERIFIED` | 2026-12-22 | Owner-confirmed |
 | Website | `langstudyguard-web` production `f73475fd392d4712e61d2f00cd13fc0c67f7eebc`. Deployment `20261226-201739-f73475fd392d`. Its `main` is `0cfbe7d4e08f040212bf870cc9cd0bfa9454f309`; the last merge there (its PR #20) is documentation only, so the difference is expected | 2026-12-26 | Confirmed by the Owner and the Tech Lead, including a check of the public site |
-| Public contact addresses | **Website:** `support@`, `privacy@` and `contact@langstudyguard.com` (Zoho Mail). **Backend: not changed yet.** The deployed backend still has the earlier personal address as the default reply address of code emails and in the answer to a data request; the website ignores that answer value. The change is PR [#74](https://github.com/nguyenthaibinh19/EnglishApp/pull/74), not merged or deployed | 2026-12-26 | Website: as above. Backend: source of the deployed commit; the live `EMAIL_REPLY_TO` setting is not recorded |
+| Public contact addresses | **Website:** `support@`, `privacy@` and `contact@langstudyguard.com` (Zoho Mail). **Backend: not changed yet.** The deployed backend still has the earlier personal address as the default reply address of code emails and in the answer to a data request; the website ignores that answer value. The change is PR [#74](https://github.com/nguyenthaibinh19/EnglishApp/pull/74), **merged on 2026-12-27, not deployed** | 2026-12-26 | Website: as above. Backend: source of the deployed commit; the live `EMAIL_REPLY_TO` setting is not recorded |
 
 The website offers the ZIP as a direct download; the file itself is still hosted on GitHub. Its changelog redirect points to [releases/latest](https://github.com/nguyenthaibinh19/EnglishApp/releases/latest). Registration stayed open during the static deployment of 2026-12-24.
 
@@ -35,7 +35,7 @@ The website offers the ZIP as a direct download; the file itself is still hosted
 A merged commit, a published desktop release and a deployed backend are **different facts**. None proves another.
 
 - Desktop v1.7.0 and v1.8.0 did not deploy a backend. The deployed backend is older than `main`, and that is expected.
-- `app/config.py` belongs to the 15-file backend set **and** to the desktop app, and it changed after `0dc048a8448c`. So "backend files on `main`" and "deployed backend" are not identical today. The other 14 backend files, the monitoring files and `deploy/` are unchanged (checked with Git, 2026-12-25). This difference alone is no reason to deploy.
+- `app/config.py` belongs to the 15-file backend set **and** to the desktop app, and it changed after `0dc048a8448c`. So "backend files on `main`" and "deployed backend" are not identical today. Since PR #74, `account_server.py`, `email_sender.py` and `deploy/hetzner/server.env.example` differ too. The other 12 backend files are unchanged (checked with Git, 2026-12-27). Deploying needs the Owner.
 - **PR #54 and PR #55 are deployed. Do not recommend deploying them again.** `7994dc59f467` is history.
 - A backend deployment does not install timers, log settings or the health collector. Each has its own step.
 - Only an Owner-confirmed production session, or direct evidence from the server, changes Section 1. Add a line to Section 3 at the same time.
