@@ -11,6 +11,7 @@ from typing import Callable, Optional
 
 import config
 import dictionary
+import online_translation_ui
 import ui_common
 import ui_foundation
 
@@ -124,8 +125,12 @@ def open_word_action_overlay(
             if not closed["done"]:
                 _set_result(str(error))
 
-        ui_common.run_async(
-            pop, lambda: dictionary.lookup(word, source, native), show, failed
+        online_translation_ui.run_lookup(
+            pop,
+            lambda permit: dictionary.lookup(word, source, native, permit=permit),
+            show,
+            failed,
+            lambda: not closed["done"],
         )
 
     def translate_sentence():
@@ -162,11 +167,12 @@ def open_word_action_overlay(
             if not closed["done"]:
                 _set_result(str(error))
 
-        ui_common.run_async(
+        online_translation_ui.run_lookup(
             pop,
-            lambda: dictionary.translate_sentence(sentence, source, native),
+            lambda permit: dictionary.translate_sentence(sentence, source, native, permit=permit),
             show,
             failed,
+            lambda: not closed["done"],
         )
 
     def save_word():

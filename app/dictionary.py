@@ -3,20 +3,34 @@
 Tiếng Anh: một file SQLite WikDict (CC BY-SA) cho đúng ngôn ngữ đang học.
 Tiếng Việt: WikDict không có bản Việt, nên tra trực tuyến rồi lưu kết quả
 trên máy. Lần sau cùng một từ không cần gọi mạng nữa.
+
+Tra trực tuyến (MyMemory) cần hai điều kiện: ``ONLINE_LOOKUP_ENABLED`` và người học
+đã cho phép (``online_translation``). App không tự tra trực tuyến khi không ai bấm nút.
 """
 
 import json
 import os
 import sqlite3
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 
 import languages
+import online_translation
 from text_utils import fold_accents, normalize, without_article, without_elision
 
 WIKIDICT_VERSION = "2_2026-06"
 _USER_AGENT = "LanguageGuard/1.0"
+
+# May the app use MyMemory at all? The Owner decided on 2026-12-26 that it may, for learners
+# who have allowed it. That is about operation only: the legal assessment (decision D3) is
+# still pending. False stops every request, whatever the learner has allowed. This is a
+# source constant on purpose: no setting, environment variable or account can change it.
+ONLINE_LOOKUP_ENABLED = True
+
+_sending = set()  # online lookups on their way, so a second click does not send again
+_sending_lock = threading.Lock()
 
 # Đuôi hay gặp khi từ trong bài đã bị chia. Tra dạng gốc nếu dạng đủ không có.
 _SUFFIXES = {
@@ -32,6 +46,22 @@ _SUFFIXES = {
 
 class DictionaryError(Exception):
     pass
+
+
+class OnlineLookupUnavailable(DictionaryError):
+    """Not saved on this computer, and MyMemory is switched off for everybody."""
+
+
+class OnlineLookupNeedsPermission(DictionaryError):
+    """Not saved on this computer, and this learner has not allowed online lookups."""
+
+
+class OnlineLookupOutdated(DictionaryError):
+    """Another person or another sign-in is in use than when the button was pressed."""
+
+
+class OnlineLookupBusy(DictionaryError):
+    """The same text is already on its way."""
 
 
 def _msg(vi: str, en: str) -> str:
@@ -261,7 +291,7 @@ def lookup_wikdict_with_headword(
 
 
 def lookup_with_headword(
-    word: str, source: str, native: str, *, extra_keys: list = None
+    word: str, source: str, native: str, *, extra_keys: list = None, permit=None
 ) -> tuple[str, list]:
     """Conservative ``lookup()`` returning ``(matched_headword, glosses)``."""
     if not word or source == native:
@@ -331,11 +361,10 @@ def lookup_with_headword(
             if connection is not None:
                 connection.close()
     cloud_key = normalize(direct_keys[0])
-    glosses = _cloud_glosses(cloud_key, source, "vi")
-    if glosses:
-        _store_cache(source, cloud_key, glosses)
-        return cloud_key, glosses
-    return "", []
+    glosses = _cloud_glosses(
+        cloud_key, source, "vi", permit, lambda found: _store_cache(source, cloud_key, found)
+    )
+    return (cloud_key, glosses) if glosses else ("", [])
 
 
 def split_glosses(text: str) -> list:
@@ -381,6 +410,8 @@ def lookup_wikdict(path: str, word: str, source: str) -> list:
 def is_ready(source: str, native: str) -> bool:
     if source == native:
         return True
+    if native == "vi":
+        return True  # there is no Vietnamese file to download
     path = pack_path(source, native)
     if not os.path.isfile(path):
         return False
@@ -388,9 +419,7 @@ def is_ready(source: str, native: str) -> bool:
     if not word:
         return False
     try:
-        if native == "en":
-            return bool(lookup_wikdict(path, word, source))
-        return bool(_cached_glosses(path, [word]))
+        return bool(lookup_wikdict(path, word, source))
     except DictionaryError:
         return False
 
@@ -405,7 +434,7 @@ def install(source: str, native: str, on_progress=None):
         _install_wikdict(source, report)
         return
     if native == "vi":
-        _install_vietnamese(source, report)
+        report(1)  # nothing to download, and no sample word is looked up
         return
     raise DictionaryError(_msg(
         "Chỉ dịch được sang tiếng Việt hoặc tiếng Anh.",
@@ -435,7 +464,7 @@ def remove_language(source: str):
                 pass
 
 
-def translate_sentence(text: str, source: str, native: str) -> str:
+def translate_sentence(text: str, source: str, native: str, *, permit=None) -> str:
     """Dịch một câu sang ngôn ngữ gốc. Kết quả được lưu để lần sau không gọi mạng."""
     cleaned = " ".join((text or "").split())
     if len(cleaned) < 2 or source == native:
@@ -443,11 +472,14 @@ def translate_sentence(text: str, source: str, native: str) -> str:
     cached = _phrase_get(source, native, cleaned)
     if cached:
         return cached
-    glosses = _cloud_glosses(cleaned, source, native)
-    result = glosses[0] if glosses else ""
-    if result:
-        _phrase_put(source, native, cleaned, result)
-    return result
+    glosses = _cloud_glosses(
+        cleaned,
+        source,
+        native,
+        permit,
+        lambda found: _phrase_put(source, native, cleaned, found[0]),
+    )
+    return glosses[0] if glosses else ""
 
 
 def _phrase_path(source: str, native: str) -> str:
@@ -496,8 +528,11 @@ def learner_gloss(word: str, source: str = None) -> str:
     return glosses[0] if glosses else ""
 
 
-def lookup(word: str, source: str, native: str) -> list:
-    """Tra một từ. Tiếng Anh đọc file đã tải. Tiếng Việt dùng bản lưu, thiếu thì gọi mạng."""
+def lookup(word: str, source: str, native: str, *, permit=None) -> list:
+    """Tra một từ. Tiếng Anh đọc file đã tải. Tiếng Việt dùng bản lưu, thiếu thì gọi mạng.
+
+    Chỉ gọi mạng khi có ``permit`` lấy từ ``online_translation.permit()`` lúc người học bấm.
+    """
     if not word or source == native:
         return []
     keys = lookup_keys(word, source)
@@ -518,10 +553,9 @@ def lookup(word: str, source: str, native: str) -> list:
     cached = _cached_glosses(path, keys)
     if cached:
         return cached
-    glosses = _cloud_glosses(keys[0], source, "vi")
-    if glosses:
-        _store_cache(source, keys[0], glosses)
-    return glosses
+    return _cloud_glosses(
+        keys[0], source, "vi", permit, lambda found: _store_cache(source, keys[0], found)
+    )
 
 
 def _install_wikdict(source: str, report):
@@ -580,24 +614,6 @@ def _index_wikdict(path: str):
         connection.close()
 
 
-def _install_vietnamese(source: str, report):
-    word = probe_word(source)
-    if not word:
-        raise DictionaryError(_msg(
-            "Không có từ mẫu để kiểm tra từ điển.",
-            "There is no sample word to check this dictionary.",
-        ))
-    report(0.3)
-    glosses = _cloud_glosses(word, source, "vi")
-    if not glosses:
-        raise DictionaryError(_msg(
-            f"Không tra được từ mẫu “{word}” sang tiếng Việt.",
-            f"Couldn't translate the sample word “{word}” into Vietnamese.",
-        ))
-    _store_cache(source, word, glosses)
-    report(1)
-
-
 def _cached_glosses(path: str, keys: list) -> list:
     if not path or not os.path.isfile(path) or not keys:
         return []
@@ -636,7 +652,58 @@ def _store_cache(source: str, word: str, glosses: list):
         connection.close()
 
 
-def _cloud_glosses(word: str, source: str, native: str) -> list:
+def permission_error(asked_by) -> DictionaryError:
+    """Why a lookup of ``asked_by`` (an ``online_translation.Context``) may not go on."""
+    if asked_by is not None and asked_by != online_translation.context():
+        return OnlineLookupOutdated(_msg(
+            "Tài khoản đang dùng đã thay đổi, nên app đã dừng lần dịch này. Hãy bấm lại.",
+            "The account in use has changed, so the app stopped this translation. "
+            "Please press the button again.",
+        ))
+    return OnlineLookupNeedsPermission(_msg(
+        "Không có sẵn trên máy này, và dịch trực tuyến đang tắt. Bạn có thể bật trong "
+        "Cài đặt, hoặc tự gõ nghĩa của từ.",
+        "Not saved on this computer, and online translation is off. You can turn it on in "
+        "Settings, or type the meaning of the word yourself.",
+    ))
+
+
+def _cloud_glosses(word: str, source: str, native: str, permit, save) -> list:
+    """The only place that contacts MyMemory. Both conditions come before the URL exists.
+
+    ``save`` keeps a found answer on this computer. It runs only while the permit holds.
+    """
+    asked_by = permit.context if permit is not None else None
+    if not ONLINE_LOOKUP_ENABLED:
+        raise OnlineLookupUnavailable(_msg(
+            "Không có sẵn trên máy này, và dịch trực tuyến tạm thời chưa dùng được. "
+            "Bạn có thể tự gõ nghĩa của từ.",
+            "Not saved on this computer, and online translation is temporarily unavailable. "
+            "You can type the meaning of the word yourself.",
+        ))
+    key = (word, source, native)
+    with _sending_lock:
+        if key in _sending:
+            raise OnlineLookupBusy(_msg("Đang dịch, bạn chờ một chút.", "Still translating."))
+        _sending.add(key)
+    try:
+        if not online_translation.is_valid(permit):
+            raise permission_error(asked_by)
+        permit.used = True
+        glosses = _ask_mymemory(word, source, native)
+    finally:
+        with _sending_lock:
+            _sending.discard(key)
+    # A withdrawal or a sign-in cannot come between this check and the write.
+    with online_translation.holding(permit) as still_valid:
+        if still_valid:
+            if glosses:
+                save(glosses)
+            return glosses
+    raise permission_error(asked_by)
+
+
+def _ask_mymemory(word: str, source: str, native: str) -> list:
     query = urllib.parse.urlencode({"q": word, "langpair": f"{source}|{native}"})
     url = "https://api.mymemory.translated.net/get?" + query
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})

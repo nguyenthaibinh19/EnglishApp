@@ -442,10 +442,12 @@ class StudyMasterApp:
             ui_foundation.ctk_label(
                 activities, "", size=12, muted=True, wraplength=780
             ),
-            "Bấm Bỏ nếu bạn chưa muốn học một tiếng. Từ đã lưu vẫn còn, "
-            "chỉ từ điển phải tải lại khi bạn thêm lại tiếng đó.",
-            "Press Remove to pause a language. Your saved words stay. Only its "
-            "dictionary has to be downloaded again when you add it back.",
+            "Bấm Bỏ nếu bạn chưa muốn học một tiếng. Từ đã lưu và tiến độ vẫn còn. "
+            "Từ điển và các bản dịch của tiếng đó trên máy này bị xóa. Các bản dịch "
+            "có thể không lấy lại được.",
+            "Press Remove to pause a language. Your saved words and progress stay. Its "
+            "dictionary and saved translations are deleted from this PC. You may not be "
+            "able to get the translations back.",
         ).pack(anchor="w", pady=(12, 0))
 
         self._build_language_rows()
@@ -933,8 +935,10 @@ class StudyMasterApp:
             if code != native and not dictionary.is_ready(code, native):
                 name = config.language_name(code)
                 warnings.append(config.ui(
-                    f"{name} chưa có từ điển. Bấm Bỏ rồi thêm lại để tải.",
-                    f"{name} has no dictionary yet. Press Remove, then add it again to download.",
+                    f"{name} chưa có từ điển. Bấm Bỏ rồi thêm lại để tải. "
+                    "Các bản dịch đã lưu của tiếng đó sẽ bị xóa.",
+                    f"{name} has no dictionary yet. Press Remove, then add it again to download. "
+                    "Its saved translations will be deleted.",
                 ))
             count = open_study_data(code).vocab.count()
             if count == 0:
