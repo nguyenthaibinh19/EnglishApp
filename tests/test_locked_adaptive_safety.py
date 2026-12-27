@@ -1068,12 +1068,17 @@ def test_real_incomplete_recovery_restores_parent_screenguard_via_scheduled_call
 # 12. Exception-safe terminal finalization (A: bridge raises, C: repeats, D: parent)
 # ============================================================================
 
+@pytest.mark.parametrize("kind", adaptive_vocabulary.ACTIVE_EXERCISES)
 def test_bridge_note_finished_exception_cleans_up_restores_parent_and_never_replays(
-    monkeypatch, tmp_path, tk_root
+    monkeypatch, tmp_path, tk_root, kind
 ):
     from main import StudyMasterApp
 
     _isolate_studymaster(monkeypatch, tmp_path / "bridge-boom")
+    # The app picks a kind at random. Every kind has to end the same way.
+    monkeypatch.setattr(
+        adaptive_vocabulary, "choose_exercise_kind", lambda *_args, **_kwargs: kind
+    )
     monkeypatch.setattr(
         ui_common,
         "ScreenGuard",
@@ -1119,10 +1124,13 @@ def test_bridge_note_finished_exception_cleans_up_restores_parent_and_never_repl
 
         # Complete the single planned word to reach the completion screen.
         card = child_app.session.current_card()
+        assert card.kind == kind
         if card.kind == "multiple_choice":
             child_app.shell.exercise._select(card.correct_index)
         elif card.kind == "missing_letters":
-            for entry, ch in zip(child_app.shell.exercise.inputs, card.missing_chars):
+            hidden = [ch for ch, shown in zip(card.reveal_word, card.mask) if shown == "_"]
+            assert len(hidden) == len(child_app.shell.exercise.inputs)
+            for entry, ch in zip(child_app.shell.exercise.inputs, hidden):
                 entry.insert(0, ch)
         else:
             child_app.shell.exercise.entry.insert(0, card.reveal_word)

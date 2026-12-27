@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import sys
 from pathlib import Path
@@ -75,3 +76,19 @@ def vocab_file(tmp_path: Path) -> Path:
 @pytest.fixture
 def empty_progress_file(tmp_path: Path) -> Path:
     return tmp_path / "progress.json"
+
+
+@pytest.fixture
+def window_thread():
+    """End Tk objects only on the test thread, as the app does while its window is open.
+
+    For tests that run a server or a sync worker in this process. If one of their threads
+    collects a closed screen, from this test or an earlier file, its fonts wait for a Tk
+    event loop that no test runs, and that thread stands still. Request this before the
+    fixture that starts the thread, so that it ends after the thread has stopped.
+    """
+    import tk_lifetime
+
+    gc.collect()
+    with tk_lifetime.window_collection():
+        yield
