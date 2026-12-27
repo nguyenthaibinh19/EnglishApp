@@ -161,7 +161,7 @@ A local attempt is covered when its outbox row is acknowledged and the confirmed
 
 An attempt is also covered when its `server_seq` is not greater than the confirmed `last_server_seq` for that vocabulary. The server folds in `server_seq` order, so confirmed already contains it. This matters when a download brings an attempt of this PC before its acknowledgement arrives. Its outbox row stays `pending` and is sent again. The attempt that confirmed names as `last_event_id` is covered for the same reason; versions up to v1.8.0 did not store `server_seq` for it. A missing `server_seq` or the local order alone never proves that an attempt was accepted.
 
-An upload success says how many attempts confirmed contains, not which ones. The client therefore uploads one attempt at a time in outbox order. Do not upload in parallel without a new decision here. Cases and limits: [SYNCED-ANSWER-COUNTING.md](../plans/SYNCED-ANSWER-COUNTING.md).
+An upload success says how many attempts confirmed contains, not which ones. The client therefore uploads one attempt at a time in outbox order. Do not upload in parallel without a new decision here. Local commit order is the order of the outbox IDs, never of `occurred_at`. Cases and limits: [SYNCED-ANSWER-COUNTING.md](../plans/SYNCED-ANSWER-COUNTING.md).
 
 Up to v1.8.0 the desktop app compared the acknowledged version the wrong way round and counted covered attempts twice. Opening an account rebuilds the provisional rows that this left behind, from confirmed and the uncovered attempts. Attempts, answers, the outbox and confirmed are not changed.
 

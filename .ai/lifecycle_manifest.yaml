@@ -548,7 +548,7 @@ entries:
   tier: WARM
   status: ACTIVE
   strategy: maintained_reference
-  notes: 'PR #80, in review, not merged'
+  notes: 'PR #80 merged, not released; PR #82 (order) in review'
 - path: plans/PHASE-18D.3-final-v1.5.0-release.md
   tier: WARM
   status: HISTORICAL

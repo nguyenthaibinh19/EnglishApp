@@ -2492,32 +2492,52 @@ class AccountLocalStore:
             raise AccountLocalConflict("Equal state_version with different last_event_id.")
 
     def _repair_provisional(self) -> None:
-        """Rebuild words whose stored statistics count an answer twice.
+        """Correct stored statistics that versions up to 1.8.0 got wrong.
 
-        Versions up to 1.8.0 stored such rows. They are found by their contents and not
-        by a "done" mark, because going back to an older version can write them again.
+        They counted answers twice, or added waiting answers in the order of the PC's
+        clock. The first shows in the total. The second is only possible where that order
+        differs from the order of saving. There is no "done" mark, because going back to
+        an older version can write such rows again.
         """
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 words = self._conn.execute(
                     f"""
-                    SELECT p.language_code, p.vocab_id, u.answers
+                    SELECT p.*, u.answers
                     FROM progress_provisional p
-                    JOIN progress_confirmed c
+                    LEFT JOIN progress_confirmed c
                       ON c.language_code = p.language_code AND c.vocab_id = p.vocab_id
                     LEFT JOIN (
-                        SELECT a.language_code, a.vocab_id, COUNT(*) AS answers
-                        {_UNCOVERED_ATTEMPTS}
-                        GROUP BY a.language_code, a.vocab_id
+                        SELECT language_code, vocab_id, COUNT(*) AS answers,
+                               -- Imports were already added in the order of saving.
+                               MAX(clock_went_back) AND NOT MAX(imported) AS reordered
+                        FROM (
+                            SELECT a.language_code, a.vocab_id,
+                                   a.source = 'legacy_import' AS imported,
+                                   COALESCE(
+                                       (a.occurred_at, a.event_id) < (
+                                           LAG(a.occurred_at) OVER saved,
+                                           LAG(a.event_id) OVER saved
+                                       ),
+                                       0
+                                   ) AS clock_went_back
+                            {_UNCOVERED_ATTEMPTS}
+                            WINDOW saved AS (
+                                PARTITION BY a.language_code, a.vocab_id ORDER BY o.id
+                            )
+                        )
+                        GROUP BY language_code, vocab_id
                     ) u ON u.language_code = p.language_code AND u.vocab_id = p.vocab_id
-                    WHERE p.seen != c.seen + COALESCE(u.answers, 0)
+                    WHERE p.seen != c.seen + COALESCE(u.answers, 0) OR u.reordered
                     """
                 ).fetchall()
                 for word in words:
                     key = (word["language_code"], word["vocab_id"])
                     if word["answers"]:
-                        self._rebuild_provisional_unlocked(*key)
+                        stats = self._fold_provisional_unlocked(*key)
+                        if any(word[name] != value for name, value in stats.items()):
+                            self._store_provisional_unlocked(*key, stats)
                         continue
                     # Nothing waits, so confirmed is the result. A rebuild reads the whole
                     # outbox, which takes too long for every word of a large account.
@@ -2538,6 +2558,11 @@ class AccountLocalStore:
                 raise
 
     def _rebuild_provisional_unlocked(self, language_code: str, vocab_id: str) -> None:
+        stats = self._fold_provisional_unlocked(language_code, vocab_id)
+        self._store_provisional_unlocked(language_code, vocab_id, stats)
+
+    def _fold_provisional_unlocked(self, language_code: str, vocab_id: str) -> Dict[str, Any]:
+        """Confirmed progress of one word plus the answers that it does not contain."""
         confirmed = self._conn.execute(
             "SELECT * FROM progress_confirmed WHERE language_code = ? AND vocab_id = ?",
             (language_code, vocab_id),
@@ -2567,7 +2592,7 @@ class AccountLocalStore:
                 SELECT a.*, o.id AS outbox_id, o.created_at AS outbox_created_at
                 {_UNCOVERED_ATTEMPTS}
                   AND o.language_code = ? AND o.vocab_id = ?
-                ORDER BY a.occurred_at ASC, a.event_id ASC
+                ORDER BY o.id ASC
                 """,
                 (language_code, vocab_id),
             ).fetchall()
@@ -2592,13 +2617,11 @@ class AccountLocalStore:
                 or str(row["event_id"]) in legacy_ids
             )
 
-        # Live study stays ordered by occurred_at and uses that device clock
-        # as the stand-in for received_at. A guest import keeps occurred_at as
-        # evidence, but the pending fold follows outbox order and the enqueue
-        # clock. Upload uses that same outbox order, and the server anchors
-        # due_at to received_at rather than the guest timestamp.
-        if any(_legacy_pending(row) for row in uncovered):
-            uncovered.sort(key=lambda row: int(row["outbox_id"]))
+        # The outbox ID is the local commit order (ADR-022): it only grows, it is given in
+        # the transaction that saves the answer, and the upload follows it. The clock of
+        # the PC can go back, so it only gives the time of each review. A guest import keeps
+        # occurred_at as evidence and is reviewed at its enqueue time, because the server
+        # anchors due_at to received_at rather than the guest timestamp.
         overtaken = self._overtaken_unlocked(confirmed, uncovered)
         for attempt in uncovered:
             mastered = bool(int(attempt["mastered"]))
@@ -2617,7 +2640,11 @@ class AccountLocalStore:
             else:
                 reviewed_at = parse_utc(attempt["occurred_at"]) or utc_now()
             apply_review_to_stats(stats, mastered=mastered, reviewed_at=reviewed_at)
+        return stats
 
+    def _store_provisional_unlocked(
+        self, language_code: str, vocab_id: str, stats: Dict[str, Any]
+    ) -> None:
         self._conn.execute(
             """
             INSERT INTO progress_provisional (
