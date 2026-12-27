@@ -52,6 +52,8 @@ OUTBOX_KIND_PROGRESS = "progress"
 # (ADR-022). Confirmed contains an answer when the acknowledged state_version is not
 # newer than its own, or when the server accepted the answer no later than the last one
 # in it. The second rule covers an answer that was downloaded before its acknowledgement.
+# Versions up to 1.8.0 did not store server_seq for such an answer, but confirmed names
+# it when it is the last one. No server_seq alone never means that it was accepted.
 _UNCOVERED_ATTEMPTS = f"""
     FROM learning_attempts a
     JOIN outbox o ON o.event_id = a.event_id AND o.kind = '{OUTBOX_KIND_PROGRESS}'
@@ -61,7 +63,7 @@ _UNCOVERED_ATTEMPTS = f"""
             o.state = '{OUTBOX_ACKED}'
         AND COALESCE(o.ack_state_version, 0) BETWEEN 1 AND COALESCE(c.state_version, 0)
       )
-      AND NOT COALESCE(a.server_seq <= c.last_server_seq, 0)
+      AND NOT COALESCE(a.server_seq <= c.last_server_seq OR a.event_id = c.last_event_id, 0)
 """
 
 

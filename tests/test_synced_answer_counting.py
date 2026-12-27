@@ -6,7 +6,11 @@ clock that only the test moves.
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -14,12 +18,21 @@ import account_local_store
 import srs
 import sync_store
 from account_local_store import OUTBOX_KIND_PROGRESS, STATUS_PARTIAL, STATUS_SYNCED
+from account_sync_engine import AccountSyncEngine
 from test_legacy_attempt_ledger import _import, _line
 from test_oversized_answer_sync import BOOM, HUIS, LONG, OFFLINE_URL, PC, lab  # noqa: F401
 
 LADDER = (1, 3, 7, 14, 30)
 COUNTS = ("seen", "correct", "wrong", "streak")
 SCHEDULE = ("interval_days", "due_at")
+
+# The real store of the released v1.8.0, an unchanged copy of its Git blob.
+V180_FILE = Path(__file__).parent / "fixtures" / "v1_8_0" / "account_local_store.py"
+V180_BLOB = "3459b8af15e02d4cb1ab5d5a9e3200ebf1f30355"
+_spec = importlib.util.spec_from_file_location("account_local_store_v1_8_0", V180_FILE)
+v180 = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = v180
+_spec.loader.exec_module(v180)
 
 
 class Clock:
@@ -39,6 +52,7 @@ def clock(monkeypatch):
     clock = Clock()
     monkeypatch.setattr(srs, "utc_now", clock)  # the server
     monkeypatch.setattr(account_local_store, "utc_now", clock)  # the PC
+    monkeypatch.setattr(v180, "utc_now", clock)
     return clock
 
 
@@ -87,34 +101,52 @@ def answer(pc, clock, mastered=True, *, sync=True, **changes):
     return mastered, at
 
 
-def counted_by_v180(pc, word=HUIS):
-    """Rebuild one word with the selection of v1.8.0, as an installed app stored it."""
-    store = pc.store
-    version = store.confirmed_progress("nl", word)["state_version"]
-    stats = in_account(pc, word)
-    for row in store._conn.execute(
-        """
-        SELECT a.mastered, a.occurred_at FROM learning_attempts a
-        JOIN outbox o ON o.event_id = a.event_id AND o.kind = 'progress'
-        WHERE a.vocab_id = ? AND (o.state = 'pending' OR o.ack_state_version < ?)
-        ORDER BY a.occurred_at, a.event_id
-        """,
-        (word, version),
-    ).fetchall():
-        stats["seen"] += 1
-        stats["correct" if row["mastered"] else "wrong"] += 1
-        stats["streak"] = stats["streak"] + 1 if row["mastered"] else 0
-        srs.apply_review_to_stats(
-            stats, mastered=bool(row["mastered"]), reviewed_at=srs.parse_utc(row["occurred_at"])
-        )
-    store._conn.execute(
-        "UPDATE progress_provisional SET "
-        + ", ".join(f"{name} = :{name}" for name in stats)
-        + " WHERE vocab_id = :word",
-        {**stats, "word": word},
-    )
-    store._conn.commit()
-    return stats
+class V180Engine:
+    """The order of requests of v1.8.0: upload what waits, oldest first, then download."""
+
+    _pull_progress = AccountSyncEngine._pull_progress
+
+    def __init__(self, store, client):
+        self.store, self.client = store, client
+
+    def sync_once(self):
+        for item in self.store.pending_outbox(OUTBOX_KIND_PROGRESS):
+            self.store.acknowledge_progress_upload(
+                item["event_id"], self.client.accept_progress(item["payload"])
+            )
+        self._pull_progress()
+
+    def stop(self):
+        self.store.close()
+
+
+class V180PC(PC):
+    """A PC with the store of v1.8.0. It can open the database of another PC object."""
+
+    def start(self):
+        super().start()
+        self.engine.stop()
+        self.store = v180.AccountLocalStore(self.store.user_id, data_root=self.root)
+        self.engine = V180Engine(self.store, self.client)
+        self.lab.engines.append(self.engine)
+
+
+def change_version(pc, kind, *, offline=True):
+    """Close the app and open the same database with another version."""
+    pc.engine.stop()
+    changed = kind(pc.lab, Path(pc.root).name, pc.user)
+    if offline:
+        changed.client.base_url = OFFLINE_URL
+    return changed
+
+
+def reconnect(pc):
+    pc.client.base_url = pc.lab.base
+
+
+def lose_reply(pc):
+    """The server accepts the oldest waiting answer, and the reply does not arrive."""
+    pc.client.accept_progress(pc.store.pending_outbox(OUTBOX_KIND_PROGRESS)[0]["payload"])
 
 
 def everything_except_the_projection(store):
@@ -186,18 +218,83 @@ def test_a_partly_uploaded_queue_counts_each_answer_once(pc, clock, monkeypatch)
 # --- replies in another order ---
 
 
-def test_acknowledgements_that_repeat_or_arrive_out_of_order(pc, clock):
-    history = [answer(pc, clock, sync=False) for _ in range(4)]
+def test_each_acknowledgement_in_upload_order_and_repeats(pc, clock):
+    history = [answer(pc, clock, ok, sync=False) for ok in (True, False, True, True)]
     waiting = pc.store.pending_outbox(OUTBOX_KIND_PROGRESS)
+    received = clock.tick()
     replies = [(item["event_id"], pc.client.accept_progress(item["payload"])) for item in waiting]
-    final = expected(*[(True, clock.now)] * 4)
-
-    pc.store.acknowledge_progress_upload(*replies[2])
-    assert in_account(pc)["seen"] == 3  # answers 1 to 3
-    for reply in (replies[3], replies[0], replies[1], *replies, replies[0]):
+    accepted = [(ok, received) for ok, _ in history]
+    for count, reply in enumerate(replies, start=1):
         pc.store.acknowledge_progress_upload(*reply)
-    assert shown(pc) == in_account(pc) == final
-    assert len(history) == final["seen"]
+        for repeated in replies[:count]:
+            pc.store.acknowledge_progress_upload(*repeated)
+            assert in_account(pc) == expected(*accepted[:count])
+            assert shown(pc) == expected(*accepted[:count], *history[count:])
+
+
+def test_an_acknowledgement_that_overtakes_others_does_not_say_what_it_contains(lab, clock):  # noqa: F811
+    """Two histories give this PC the same data, so no local rule can be right for both.
+
+    The app does not get here: it uploads one answer at a time, in outbox order.
+    """
+    shown_now, after_download = [], []
+    for user, others in (("alice", 0), ("bob", 2)):
+        pc, other = PC(lab, "pc", user), PC(lab, "other", user)
+        clock.now = datetime(2026, 3, 1, 9, 0, tzinfo=timezone.utc)
+        own = [answer(pc, clock, sync=False) for _ in range(4)]
+        waiting = pc.store.pending_outbox(OUTBOX_KIND_PROGRESS)
+        for item in waiting[: 2 - others]:
+            pc.client.accept_progress(item["payload"])  # contained in the third reply
+        for _ in range(others):
+            other.answer(verdict="exact")  # or contained: two answers of another PC
+        other.engine.sync_once()
+        reply = pc.client.accept_progress(waiting[2]["payload"])
+        pc.store.acknowledge_progress_upload(waiting[2]["event_id"], reply)
+        assert in_account(pc)["seen"] == 3
+        shown_now.append(shown(pc))
+
+        pc.engine._pull_progress()  # says which answers the account contains
+        after_download.append(shown(pc))
+        if not others:
+            assert shown(pc) == expected(*[(True, clock.now)] * 3, own[3])
+        pc.engine.sync_once()
+        assert shown(pc) == in_account(pc)
+    assert shown_now[0] == shown_now[1]
+    assert [state["seen"] for state in shown_now] == [6, 6]
+    assert [state["seen"] for state in after_download] == [4, 6]
+
+
+def test_two_running_copies_of_the_app_never_acknowledge_out_of_order(lab, clock):  # noqa: F811
+    """The second copy runs a whole sync between the server's answer and the first reply."""
+    first, second = PC(lab, "pc", "alice"), PC(lab, "pc", "alice")
+    for word in (HUIS, HUIS, BOOM, HUIS, HUIS):
+        answer(first, clock, sync=False, word=word)
+    acknowledged = []
+    for copy in (first, second):
+        original = copy.store.acknowledge_progress_upload
+
+        def acknowledge(event_id, body, original=original):
+            original(event_id, body)
+            acknowledged.append(event_id)
+            waiting = {i["event_id"] for i in first.store.pending_outbox(OUTBOX_KIND_PROGRESS)}
+            order = [row[0] for row in first.outbox()]
+            assert not waiting & set(order[: order.index(event_id)])
+            check_against_history(lab, first, HUIS)
+
+        copy.store.acknowledge_progress_upload = acknowledge
+    accept = first.client.accept_progress
+
+    def slow_reply(event):
+        body = accept(event)
+        second.engine._pull_progress()  # downloaded before its acknowledgement
+        check_against_history(lab, first, HUIS)
+        second.engine._push_progress()
+        return body
+
+    first.client.accept_progress = slow_reply
+    first.engine.sync_once()
+    assert len(acknowledged) > 5
+    assert shown(first)["seen"] == in_account(first)["seen"] == 4
 
 
 def test_an_answer_that_is_downloaded_before_its_acknowledgement(pc, clock):
@@ -222,6 +319,35 @@ def test_an_acknowledgement_without_progress_keeps_the_answer_until_the_download
     assert shown(pc) == expected(*history)
     pc.engine._pull_progress()
     assert shown(pc) == in_account(pc) == expected(*history)
+
+
+# --- the PC's clock is set back between two answers (ADR-022, separate from the above) ---
+
+
+@pytest.mark.parametrize("verdicts", [(True, False), (False, True), (True, True, False, True)])
+def test_a_clock_that_goes_back_does_not_matter_once_synced(pc, clock, verdicts):
+    for ok in verdicts:
+        answer(pc, clock, ok, sync=False)
+        clock.tick(hours=-2)
+    assert [shown(pc)[name] for name in COUNTS[:3]] == [
+        len(verdicts), sum(verdicts), len(verdicts) - sum(verdicts)
+    ]
+    received = clock.tick()
+    pc.engine.sync_once()
+    assert shown(pc) == in_account(pc) == expected(*[(ok, received) for ok in verdicts])
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Known: waiting answers are ordered by occurred_at, ADR-022 says local commit order",
+)
+@pytest.mark.parametrize("verdicts", [(True, False), (False, True), (True, True, False, True)])
+def test_waiting_answers_follow_the_order_in_which_they_were_saved(pc, clock, verdicts):
+    history = []
+    for ok in verdicts:
+        history.append(answer(pc, clock, ok, sync=False))
+        clock.tick(hours=-2)
+    assert shown(pc)["streak"] == expected(*history)["streak"]
 
 
 # --- other PCs and accounts ---
@@ -300,40 +426,137 @@ def test_an_edited_or_deleted_word_keeps_its_counts(pc, clock):
     assert shown(pc) == in_account(pc) == expected(*history)
 
 
-# --- statistics that an installed version already stored ---
+# --- databases written by the real v1.8.0 ---
 
 
-def test_opening_the_account_repairs_stored_statistics(pc, clock):
-    history = [answer(pc, clock) for _ in range(4)]
-    other_word = answer(pc, clock, word=BOOM)
-    wrong = counted_by_v180(pc)
+def test_the_v180_store_is_the_released_one():
+    content = V180_FILE.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha1(b"blob %d\0" % len(content) + content).hexdigest() == V180_BLOB
+
+
+@pytest.fixture
+def old(lab, clock):  # noqa: F811
+    return V180PC(lab, "pc", "alice")
+
+
+def test_opening_the_account_repairs_stored_statistics(old, clock):
+    history = [answer(old, clock) for _ in range(4)]
+    other_word = answer(old, clock, word=BOOM)
+    wrong = shown(old)
     assert (wrong["seen"], wrong["streak"], wrong["interval_days"]) == (7, 7, 30)
-    pc.client.base_url = OFFLINE_URL
-    before = everything_except_the_projection(pc.store)
+    before = everything_except_the_projection(old.store)
 
-    pc.restart()  # no sync
+    pc = change_version(old, PC)
     assert shown(pc) == in_account(pc) == expected(*history)
     assert shown(pc, BOOM) == expected(other_word)
     assert everything_except_the_projection(pc.store) == before
-
-
-def test_the_repair_keeps_waiting_and_held_answers(pc, clock):
-    history = [answer(pc, clock) for _ in range(3)]
-    answer(pc, clock, False, text=LONG)
-    history += [answer(pc, clock), answer(pc, clock, sync=False)]
-    right = {**expected(*history), "seen": 6, "wrong": 1}
-    assert shown(pc) == right
-    assert counted_by_v180(pc) != right
     pc.restart()
-    assert shown(pc) == right
+    assert shown(pc) == expected(*history)
 
 
-def test_the_repair_runs_again_after_going_back_to_an_older_version(pc, clock):
-    history = [answer(pc, clock) for _ in range(3)]
-    for _ in range(2):
-        assert counted_by_v180(pc) != expected(*history)
+def test_the_repair_keeps_waiting_and_held_answers(old, clock):
+    history = [answer(old, clock) for _ in range(3)]
+    answer(old, clock, False, sync=False, text=LONG)
+    waiting = answer(old, clock, sync=False)
+    assert shown(old)["seen"] == 7
+    pc = change_version(old, PC)
+    assert shown(pc) == expected(*history, (False, waiting[1]), waiting)
+
+    reconnect(pc)
+    pc.engine.sync_once()
+    account = expected(*history, waiting)
+    assert in_account(pc) == account
+    assert shown(pc) == {**account, "seen": 5, "wrong": 1}
+
+
+@pytest.mark.parametrize("earlier", [0, 1, 3])
+@pytest.mark.parametrize("ok", [True, False])
+def test_an_answer_that_v180_downloaded_before_its_acknowledgement(old, clock, earlier, ok):
+    """Tech Lead review F1: repaired offline, although its server_seq is unknown."""
+    history = [answer(old, clock) for _ in range(earlier)]
+    history.append(answer(old, clock, ok, sync=False))
+    lose_reply(old)
+    old.engine._pull_progress()
+    row = old.store.list_attempts("nl")[-1]
+    assert row["server_seq"] is None
+    assert shown(old)["seen"] > len(history)
+    before = everything_except_the_projection(old.store)
+
+    pc = change_version(old, PC)
+    for _ in range(3):
+        assert shown(pc) == in_account(pc) == expected(*history)
+        assert everything_except_the_projection(pc.store) == before
         pc.restart()
+        pc.client.base_url = OFFLINE_URL
+    assert len(pc.store.pending_outbox(OUTBOX_KIND_PROGRESS)) == 1  # still sent again
+
+    reconnect(pc)
+    pc.engine.sync_once()
+    assert pc.store.pending_outbox(OUTBOX_KIND_PROGRESS) == []
+    assert shown(pc) == in_account(pc) == expected(*history)
+    assert len(pc.lab.on_server()) == len(history)
+
+
+def test_unsynced_answers_of_v180_stay_after_a_lost_acknowledgement(old, clock):
+    history = [answer(old, clock, sync=False)]
+    lose_reply(old)
+    old.engine._pull_progress()
+    history += [answer(old, clock, ok, sync=False) for ok in (False, True)]
+    pc = change_version(old, PC)
+    assert shown(pc) == expected(*history)
+    history.append(answer(pc, clock, sync=False))
+    assert shown(pc) == expected(*history)
+    assert len(pc.store.pending_outbox(OUTBOX_KIND_PROGRESS)) == 4
+
+    reconnect(pc)
+    now = clock.tick()
+    pc.engine.sync_once()
+    assert shown(pc) == in_account(pc)
+    assert shown(pc) == expected(history[0], *[(ok, now) for ok, _ in history[1:]])
+
+
+def test_an_unsynced_answer_without_server_seq_is_never_taken_as_accepted(old, clock):
+    history = [answer(old, clock), answer(old, clock, sync=False)]
+    pc = change_version(old, PC)
+    assert [row["server_seq"] for row in pc.store.list_attempts("nl")] == [1, None]
+    assert shown(pc) == expected(*history)
+    assert in_account(pc) == expected(history[0])
+
+
+def test_what_v180_did_not_record_is_corrected_by_the_next_sync(lab, old, clock):  # noqa: F811
+    """Known limit: another PC's later answer hides that the first one was accepted.
+
+    Confirmed names only the last answer that it contains, and v1.8.0 did not note
+    that it had downloaded its own. Until the next sync it still counts as waiting.
+    """
+    history = [answer(old, clock, sync=False)]
+    lose_reply(old)
+    history.append(answer(PC(lab, "other", "alice"), clock))
+    old.engine._pull_progress()
+    pc = change_version(old, PC)
+    assert in_account(pc) == expected(*history)
+    assert shown(pc)["seen"] == 3
+
+    reconnect(pc)
+    pc.engine.sync_once()
+    assert shown(pc) == in_account(pc) == expected(*history)
+
+
+def test_going_back_to_v180_and_updating_again(old, clock):
+    history = [answer(old, clock) for _ in range(3)]
+    pc = old
+    for _ in range(2):
+        pc = change_version(pc, PC, offline=False)
         assert shown(pc) == expected(*history)
+        history.append(answer(pc, clock))
+        assert shown(pc) == expected(*history)
+        pc = change_version(pc, V180PC, offline=False)
+        history.append(answer(pc, clock, sync=False))
+        lose_reply(pc)
+        pc.engine._pull_progress()
+        assert shown(pc)["seen"] > len(history)
+    pc = change_version(pc, PC)
+    assert shown(pc) == in_account(pc) == expected(*history)
 
 
 def test_opening_an_account_with_right_statistics_writes_no_projection(pc, clock):
