@@ -42,7 +42,7 @@ ADR-022 lists an over-long answer under "Conflict / Action required". This keeps
 
 ## Known limits
 
-- **Older bug, needs its own fix and review:** `_rebuild_provisional_unlocked` in `app/account_local_store.py` counts an uploaded answer again when the account has a newer one for the same word (`o.ack_state_version < confirmed_version`; ADR-022 defines the opposite). On `main` at `10ffbd8`, four correct answers to one word, each synced, give 7 answers and streak 7 on that PC and 4 and 4 in the account, so the word comes back too late. This change neither causes nor corrects it. **P1 before the next desktop release** (Tech Lead, 2026-12-27), in its own pull request.
+- An older bug found here, uploaded answers counted twice in the local statistics, is corrected separately: see [SYNCED-ANSWER-COUNTING.md](SYNCED-ANSWER-COUNTING.md).
 - Found by reading the code, not fixed here: a *vocabulary* upload that the server refuses (for example a saved word over 32 KB) also ends the round.
 - How many learners have such an answer is not known. No production data was looked at.
 
