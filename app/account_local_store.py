@@ -48,6 +48,22 @@ OUTBOX_KIND_VOCAB_PUT = "vocab_put"
 OUTBOX_KIND_VOCAB_DELETE = "vocab_delete"
 OUTBOX_KIND_PROGRESS = "progress"
 
+# Answers of this PC that the confirmed progress of their word does not contain yet
+# (ADR-022). Confirmed contains an answer when the acknowledged state_version is not
+# newer than its own, or when the server accepted the answer no later than the last one
+# in it. The second rule covers an answer that was downloaded before its acknowledgement.
+_UNCOVERED_ATTEMPTS = f"""
+    FROM learning_attempts a
+    JOIN outbox o ON o.event_id = a.event_id AND o.kind = '{OUTBOX_KIND_PROGRESS}'
+    LEFT JOIN progress_confirmed c
+      ON c.language_code = a.language_code AND c.vocab_id = a.vocab_id
+    WHERE NOT (
+            o.state = '{OUTBOX_ACKED}'
+        AND COALESCE(o.ack_state_version, 0) BETWEEN 1 AND COALESCE(c.state_version, 0)
+      )
+      AND NOT COALESCE(a.server_seq <= c.last_server_seq, 0)
+"""
+
 
 class AccountLocalError(Exception):
     """Base local account-store error."""
@@ -309,6 +325,7 @@ class AccountLocalStore:
         self._lock = threading.RLock()
         self._refused_progress: set[str] = set()
         self._conn = connect(self.user_id, data_root)
+        self._repair_provisional()
 
     def close(self) -> None:
         with self._lock:
@@ -1953,15 +1970,15 @@ class AccountLocalStore:
                         "SELECT * FROM learning_attempts WHERE event_id = ?",
                         (event_id,),
                     ).fetchone()
-                    if existing is not None:
-                        if not _attempt_body_matches(existing, event):
-                            self._record_conflict_unlocked(
-                                "progress_event",
-                                f"event_id body mismatch: {event_id}",
-                            )
-                            raise AccountLocalConflict("Progress event body conflict.")
-                    else:
-                        self._upsert_attempt_from_server_unlocked(event)
+                    if existing is not None and not _attempt_body_matches(existing, event):
+                        self._record_conflict_unlocked(
+                            "progress_event",
+                            f"event_id body mismatch: {event_id}",
+                        )
+                        raise AccountLocalConflict("Progress event body conflict.")
+                    # An answer of this PC gets its server_seq here, also when its
+                    # acknowledgement was lost.
+                    self._upsert_attempt_from_server_unlocked(event)
                     self._apply_confirmed_snapshot_unlocked(progress_after, event=event)
                     touched.append(
                         (
@@ -2472,6 +2489,52 @@ class AccountLocalStore:
             )
             raise AccountLocalConflict("Equal state_version with different last_event_id.")
 
+    def _repair_provisional(self) -> None:
+        """Rebuild words whose stored statistics count an answer twice.
+
+        Versions up to 1.8.0 stored such rows. They are found by their contents and not
+        by a "done" mark, because going back to an older version can write them again.
+        """
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                words = self._conn.execute(
+                    f"""
+                    SELECT p.language_code, p.vocab_id, u.answers
+                    FROM progress_provisional p
+                    JOIN progress_confirmed c
+                      ON c.language_code = p.language_code AND c.vocab_id = p.vocab_id
+                    LEFT JOIN (
+                        SELECT a.language_code, a.vocab_id, COUNT(*) AS answers
+                        {_UNCOVERED_ATTEMPTS}
+                        GROUP BY a.language_code, a.vocab_id
+                    ) u ON u.language_code = p.language_code AND u.vocab_id = p.vocab_id
+                    WHERE p.seen != c.seen + COALESCE(u.answers, 0)
+                    """
+                ).fetchall()
+                for word in words:
+                    key = (word["language_code"], word["vocab_id"])
+                    if word["answers"]:
+                        self._rebuild_provisional_unlocked(*key)
+                        continue
+                    # Nothing waits, so confirmed is the result. A rebuild reads the whole
+                    # outbox, which takes too long for every word of a large account.
+                    self._conn.execute(
+                        """
+                        UPDATE progress_provisional
+                        SET (seen, correct, wrong, streak, interval_days, due_at) = (
+                            SELECT seen, correct, wrong, streak, interval_days, due_at
+                            FROM progress_confirmed WHERE language_code = ? AND vocab_id = ?
+                        )
+                        WHERE language_code = ? AND vocab_id = ?
+                        """,
+                        (*key, *key),
+                    )
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
     def _rebuild_provisional_unlocked(self, language_code: str, vocab_id: str) -> None:
         confirmed = self._conn.execute(
             "SELECT * FROM progress_confirmed WHERE language_code = ? AND vocab_id = ?",
@@ -2486,7 +2549,6 @@ class AccountLocalStore:
                 "interval_days": 0,
                 "due_at": to_utc_iso(utc_now()),
             }
-            confirmed_version = 0
         else:
             stats = {
                 "seen": int(confirmed["seen"]),
@@ -2496,29 +2558,16 @@ class AccountLocalStore:
                 "interval_days": int(confirmed["interval_days"]),
                 "due_at": str(confirmed["due_at"]),
             }
-            confirmed_version = int(confirmed["state_version"])
 
         uncovered = list(
             self._conn.execute(
-                """
+                f"""
                 SELECT a.*, o.id AS outbox_id, o.created_at AS outbox_created_at
-                FROM learning_attempts a
-                JOIN outbox o ON o.event_id = a.event_id AND o.kind = ?
-                WHERE a.language_code = ? AND a.vocab_id = ?
-                  AND (
-                        o.state = ?
-                     OR o.ack_state_version IS NULL
-                     OR o.ack_state_version < ?
-                  )
+                {_UNCOVERED_ATTEMPTS}
+                  AND o.language_code = ? AND o.vocab_id = ?
                 ORDER BY a.occurred_at ASC, a.event_id ASC
                 """,
-                (
-                    OUTBOX_KIND_PROGRESS,
-                    language_code,
-                    vocab_id,
-                    OUTBOX_PENDING,
-                    confirmed_version,
-                ),
+                (language_code, vocab_id),
             ).fetchall()
         )
         legacy_ids = {

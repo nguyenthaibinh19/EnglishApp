@@ -159,6 +159,10 @@ An older snapshot must not be rejected just because the provisional streak is ah
 
 A local attempt is covered when its outbox row is acknowledged and the confirmed `state_version` for that vocabulary is greater than or equal to the `state_version` on that acknowledgement. Provisional folds only uncovered attempts, in local commit order, on top of confirmed. Folding a covered attempt again would double-count it.
 
+An attempt is also covered when its `server_seq` is not greater than the confirmed `last_server_seq` for that vocabulary. The server folds in `server_seq` order, so confirmed already contains it. This matters when a download brings an attempt of this PC before its acknowledgement arrives. Its outbox row stays `pending` and is sent again.
+
+Up to v1.8.0 the desktop app compared the acknowledged version the wrong way round and counted covered attempts twice. Opening an account rebuilds the provisional rows that this left behind, from confirmed and the uncovered attempts. Attempts, answers, the outbox and confirmed are not changed.
+
 Validation, in `change_id` order:
 
 1. An empty page commits nothing. The cursor stays.
