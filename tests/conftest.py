@@ -56,6 +56,20 @@ def _clear_phase20_runtime_markers(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _restore_account_token():
+    """A test that signs in must not leave its token to the next test.
+
+    Signing in and ``config.reload()`` set this global, also after a test's own patches
+    are undone. A later test that fakes being signed out would then be half signed in.
+    """
+    before = getattr(sys.modules.get("config"), "ACCOUNT_TOKEN", "")
+    yield
+    config = sys.modules.get("config")
+    if config is not None:
+        config.ACCOUNT_TOKEN = before
+
+
 @pytest.fixture
 def vocab_file(tmp_path: Path) -> Path:
     path = tmp_path / "vocab.json"
