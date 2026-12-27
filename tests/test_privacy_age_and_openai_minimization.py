@@ -948,7 +948,8 @@ def test_f2_beta_to_beta_upgrade_and_compatible_rollback_from_deployed_pr50(tmp_
         pytest.skip("bash executable not available")
 
     def _to_posix(p: Path) -> str:
-        s = str(p.resolve())
+        # A virtual environment is a link: its target would not have the packages.
+        s = str(p if p == Path(sys.executable) else p.resolve())
         if len(s) >= 2 and s[1] == ":":
             return f"/{s[0].lower()}{s[2:].replace(chr(92), '/')}"
         return s.replace("\\", "/")

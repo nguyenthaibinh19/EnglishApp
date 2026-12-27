@@ -73,7 +73,8 @@ def _find_bash() -> str:
 
 
 def _to_posix(path: Path) -> str:
-    text = str(path.resolve())
+    # A virtual environment is a link: its target would not have the packages.
+    text = str(path if path == Path(sys.executable) else path.resolve())
     if len(text) >= 2 and text[1] == ":":
         drive = text[0].lower()
         rest = text[2:].replace("\\", "/")

@@ -124,7 +124,7 @@ def isolated_root(tmp_path, monkeypatch):
     return root
 
 
-def test_learning_state_label_quiet_and_truthful():
+def test_learning_state_label_quiet_and_truthful(isolated_root):
     vocab = [
         {"id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "word": "new", "meaning": "n"},
         {"id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "word": "due", "meaning": "d"},
