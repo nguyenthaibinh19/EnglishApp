@@ -42,7 +42,7 @@ ADR-022 lists an over-long answer under "Conflict / Action required". This keeps
 
 ## Known limits
 
-- An older bug found here, uploaded answers counted twice in the local statistics, is corrected separately: see "covered" in [ADR-022](../decisions/ADR-022-event-first-automatic-account-sync.md) and `tests/test_synced_answer_counting.py`.
+- An older bug found here, uploaded answers counted twice in the local statistics, is corrected separately: see [SYNCED-ANSWER-COUNTING.md](SYNCED-ANSWER-COUNTING.md).
 - Found by reading the code, not fixed here: a *vocabulary* upload that the server refuses (for example a saved word over 32 KB) also ends the round.
 - How many learners have such an answer is not known. No production data was looked at.
 
