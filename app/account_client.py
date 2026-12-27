@@ -63,7 +63,9 @@ def _post(path: str, payload: dict, token: str = "", timeout: float = None) -> d
         except json.JSONDecodeError:
             message = detail or str(error)
         if error.code == 401:
-            config.clear_account()
+            # A late answer about an old session must not sign out the one in use now.
+            if token == config.account_token():
+                config.clear_account()
             raise SessionExpired(str(message)) from error
         raise AccountError(str(message)) from error
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as error:

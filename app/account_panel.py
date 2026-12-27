@@ -9,8 +9,10 @@ from typing import Callable, Optional
 import account_session
 import app_environment
 import config
+import sync_notice
 import ui_common
 import ui_foundation
+import updater
 
 
 class AccountSyncStatusPoller:
@@ -177,6 +179,8 @@ class AccountPanel:
             (self.switch_button, "Đổi tài khoản", "Switch account"),
         ):
             ui_foundation.bilingual(button, vi, en)
+        self.notice_button = ui_foundation.ctk_text_button(inner, "", self._show_notice)
+        ui_foundation.bilingual(self.notice_button, "Dữ liệu nào được đồng bộ?", "What is synced?")
         self.refresh()
 
     def pack(self, **kwargs):
@@ -207,7 +211,9 @@ class AccountPanel:
                 f"{ui_foundation.environment_badge(identity)} · "
                 f"{identity.runtime_environment} · {host or '(none)'}"
             )
-        signature = (signed_in, status_text, detail_text, sync_text, self.allow_logout)
+        # The dialog would cover the emergency exit, so not while the screen is locked.
+        notice = signed_in and not updater.session_locked(self.parent.winfo_toplevel())
+        signature = (signed_in, status_text, detail_text, sync_text, self.allow_logout, notice)
         if signature != getattr(self, "_display_signature", None):
             self._display_signature = signature
             self.status_label.configure(text=status_text)
@@ -220,6 +226,10 @@ class AccountPanel:
                 self.detail_label.pack_forget()
             self.sync_label.configure(text=sync_text)
             self._pack_account_actions(signed_in)
+            if notice:
+                self.notice_button.pack(anchor="w", pady=(6, 0))
+            else:
+                self.notice_button.pack_forget()
         if notify:
             hook = getattr(self, "on_refreshed", None)
             if callable(hook):
@@ -257,6 +267,12 @@ class AccountPanel:
             return
         account_session.logout_session()
         self._notify()
+
+    def _show_notice(self) -> None:
+        if sync_notice.open_dialog(self.parent) == sync_notice.GUEST:
+            self._notify()
+        else:
+            self.refresh()
 
     def _switch(self) -> None:
         account_session.switch_account(self.parent, on_success=self._notify)

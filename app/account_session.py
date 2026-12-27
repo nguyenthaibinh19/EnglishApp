@@ -78,6 +78,16 @@ def is_signed_in() -> bool:
     return _signed()
 
 
+def session_stamp() -> tuple:
+    """Who is signed in, and in which sign-in. Signing in again makes a new one.
+
+    A window that acts on an account takes it when it opens and compares it before it
+    acts, because the account can change while the window waits for the learner.
+    """
+    with config._settings_access():
+        return config.account_token(), config.account_user_id(), config.account_auth_epoch()
+
+
 def account_display_name() -> str:
     if not is_signed_in():
         return config.ui("Khách", "Guest")
@@ -119,6 +129,9 @@ def pending_sync_summary() -> PendingSyncSummary:
                 store.close()
     except Exception:
         return PendingSyncSummary()
+
+
+NOTICE_STATE = "Signed in / Sync disabled until notice"
 
 
 @dataclass(frozen=True)
@@ -171,8 +184,18 @@ def friendly_sync(label: str) -> FriendlySync:
         return FriendlySync(
             config.ui("Lưu trên máy này", "Saved on this PC"),
             config.ui(
-                "Đăng nhập nếu bạn muốn học trên nhiều máy.",
-                "Sign in to study on more than one PC.",
+                "Đăng nhập nếu bạn muốn học trên nhiều máy. "
+                "Khi đó dữ liệu học tự động đồng bộ với tài khoản.",
+                "Sign in to study on more than one PC. "
+                "Your study data then syncs to your account automatically.",
+            ),
+        )
+    if state == NOTICE_STATE.lower():
+        return FriendlySync(
+            config.ui("Chưa đồng bộ", "Not synced"),
+            config.ui(
+                "Đồng bộ đang chờ bạn đọc thông báo. Bài học vẫn lưu trên máy này.",
+                "Sync is waiting for you to read the notice. Your work is saved on this PC.",
             ),
         )
     return FriendlySync(
@@ -209,6 +232,10 @@ def describe_cloud_sync() -> tuple[str, str]:
 
         engine = active_engine()
         if engine is None:
+            import sync_notice
+
+            if sync_notice.due():
+                return NOTICE_STATE, "The sync notice has not been shown for this account yet."
             return (
                 "Signed in / Server Sync disabled",
                 config.ui(
@@ -300,7 +327,15 @@ def logout_session() -> None:
 
 
 def confirm_leave_account(parent) -> bool:
-    """Warn about pending unsynced changes before logout/switch. Returns True to proceed."""
+    """Warn about pending unsynced changes before logout/switch. Returns True to proceed.
+
+    A yes counts only for the sign-in that the question was about.
+    """
+    asked_for = session_stamp()
+    return _ask_to_leave(parent) and session_stamp() == asked_for
+
+
+def _ask_to_leave(parent) -> bool:
     from tkinter import messagebox
 
     summary = pending_sync_summary()
