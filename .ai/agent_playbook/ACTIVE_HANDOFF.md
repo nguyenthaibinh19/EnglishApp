@@ -27,10 +27,15 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
     - The final tree is `19a494fa0b952754dbd89563d8aa4089a9977a04`, equal to the integration tree that the Tech Lead reviewed.
   - PR [#81](https://github.com/nguyenthaibinh19/EnglishApp/pull/81) (tests only, accepted HEAD `b0af0d6cc7aec27af783c076299784b19886a582`) merged at `42f202cdede14dacf1be1562993b4b61e000c617` (2026-12-27); the tree `28836908afcffb000cb34b80a8d795715f1f2f8b` equals the accepted one.
   - PR [#80](https://github.com/nguyenthaibinh19/EnglishApp/pull/80) (accepted HEAD `537c8e2bea0fe43f64ba37f9c69af00e2ebcd263`) merged at `cede15d58b19b0a9fe918ffb29952f21f86a370e` (2026-12-27); the tree `8be5d30351dd64d22e5306984987cd0f807239d4` equals the accepted one.
-- **Public release:** **`v1.8.0`** (2026-12-24, tag at `683d5efbe922`). `main` now holds unreleased desktop changes (PR #72, #73, #75, #76) and an undeployed backend change (PR #74).
+  - PR [#82](https://github.com/nguyenthaibinh19/EnglishApp/pull/82) (accepted HEAD `a410c86bd2a8e4cc31307bac8b456e0480697bca`) merged at `8bd3b28be4e9cd84b9ef3598c1bc182d4acc269b` (2026-12-27); the tree `43fda5a90dbef8ad6697ba809fb5c69d7760e4d5` equals the accepted one.
+- **Public release:** **`v1.8.0`** (2026-12-24, tag at `683d5efbe922`). `main` now holds unreleased desktop changes (PR #72, #73, #75, #76, #80, #82) and an undeployed backend change (PR #74).
 - **Personal AI Brain:** Synchronized against `origin/main` after `v1.6.1` push (`sync-brain.ps1`); Layer 4 staleness (`BRAIN_ENGLISHAPP_STALE_LAYER4_AFTER_CANONICAL_SYNC`) tracked separately.
 
 ## 2. Active task and scope
+
+- **ACTIVE: desktop v1.8.1 release candidate, PR [#83](https://github.com/nguyenthaibinh19/EnglishApp/pull/83), IN REVIEW** (Tech Lead assignment 2026-12-27). Contents, evidence, risks, blockers and next actions: [record](../plans/DESKTOP-v1.8.1-RELEASE.md).
+  - **Scope is frozen.** Only reviewed corrections of release blockers may enter. Do not merge PR #83, tag, publish, deploy, or contact production, MyMemory or a mail service.
+  - **For the next agent:** a production build accepts only `https://langstudyguard.com` and stops otherwise. Do not loosen that check or the one in the `.spec` files. Release the exact EXE and ZIP that were validated; do not rebuild after the merge. The Windows checklist and its tools are private; keep them out of this repository. Linux results are not Windows results.
 
 - **Privacy pull requests #71 to #78: Tech Lead accepted and MERGED on 2026-12-27** (Owner-authorized). **None is released or deployed.** Merge commits are in Section 1. Meaning of the words: [deployment_state.md](../deployment_state.md) Section 2.
 
@@ -45,16 +50,16 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
   | #77 | Two unstable tests corrected | `82678ea367ae` | Merged, tests only |
   | #78 | The sync notice and online translation tested together | `d5b4dcfdf78c` | Merged, tests only |
 
-  - **Local progress:** synced answers count once, PR [#80](https://github.com/nguyenthaibinh19/EnglishApp/pull/80), **merged, not released**; the Tech Lead accepted the limits of F1 and F2. The order of waiting answers, PR [#82](https://github.com/nguyenthaibinh19/EnglishApp/pull/82) on `claude/project-thread-srl4vt` (code `e94fabecd7d6`), is **IN REVIEW**. [Evidence, limits, how to go on](../plans/SYNCED-ANSWER-COUNTING.md). **Do not merge PR #82 before the Tech Lead's review.**
+  - **Local progress:** synced answers count once, PR [#80](https://github.com/nguyenthaibinh19/EnglishApp/pull/80), **merged, not released**; the Tech Lead accepted the limits of F1 and F2. The order of waiting answers, PR [#82](https://github.com/nguyenthaibinh19/EnglishApp/pull/82): **accepted and merged, not released**. [Evidence, limits](../plans/SYNCED-ANSWER-COUNTING.md).
   - **Tech Lead decision 2026-12-27:** desktop release **NO-GO**, Windows and EXE validation **PENDING**, backend deployment **not authorized**.
   - **Incident 2026-12-27, test preparation:** in a Linux rehearsal of the Windows checklist, a lowercase `https_proxy` won over the intended proxy, and a few requests with an invented token reached the production server. They were refused; no learner data was involved. The private test kit now refuses to start the app unless the proxy proves that it is the local one and the firewall blocks other addresses. Tested on Linux only. A proxy variable alone is not isolation.
-  - **Before the next desktop release:** the order of waiting answers (PR #82); #72, #73, #75 and #76 together; the website's MyMemory policy update (Web Agent); tests on **Windows** with the packaged EXE, which are **pending**. The release itself needs the Owner.
+  - **Before the next desktop release:** #72, #73, #75 and #76 together; the website's MyMemory policy update (Web Agent); tests on **Windows** with the packaged EXE, which are **pending**. The release itself needs the Owner.
   - **Tests:** Linux only, with invented data and a replaced network. `tests/test_sync_and_translation_together.py` must run and not skip on `main`. Tests that share a process with a server or a sync worker use the fixture `window_thread`. Do not retry until green, and do not count an unexplained failure as passed.
   - **Microsoft Store drafts #66 to #70 stay pending** and are not merged. Accepted for later: `support@langstudyguard.com` as the report address, both the Startup and the online translation settings, the privacy link of PR #72, and submission notes that name MyMemory. Nothing is to be submitted.
 - **Next, needs its own brief:** the engineering follow-up of the L1 privacy audit, listed in [roadmap.md](../roadmap.md), "Privacy follow-up". Items 1, 3, 4 and 10 are merged and not released. The rest is not authorized to start. The detailed audit report stays outside this public repository.
   - **For the next agent:** do not remove typed answers or add a sync switch to simplify privacy work (ADR-033). Do not read the D1 and D2 approvals as approval of new processing or of keeping raw answers. Do not mark a finding closed without evidence.
 
-- **Desktop v1.8.0: RELEASED 2026-12-24.** PR [#65](https://github.com/nguyenthaibinh19/EnglishApp/pull/65), source `0c5518b9238c956543aade03d941a7a64126f47d`, merge and tag `683d5efbe92245bd2b7283f83d6cf597b4e023e9`. [Release](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.8.0), [record: hashes, validation, limits](../plans/DESKTOP-v1.8.0-RELEASE.md). No desktop task is active. The Microsoft Store work runs on its own branches and is not part of this release.
+- **Desktop v1.8.0: RELEASED 2026-12-24.** PR [#65](https://github.com/nguyenthaibinh19/EnglishApp/pull/65), source `0c5518b9238c956543aade03d941a7a64126f47d`, merge and tag `683d5efbe92245bd2b7283f83d6cf597b4e023e9`. [Release](https://github.com/nguyenthaibinh19/EnglishApp/releases/tag/v1.8.0), [record: hashes, validation, limits](../plans/DESKTOP-v1.8.0-RELEASE.md). The Microsoft Store work runs on its own branches and is not part of this release.
 - **Merged via PR [#72](https://github.com/nguyenthaibinh19/EnglishApp/pull/72), not released: sync notice before sign-in.** [ADR-035](../decisions/ADR-035-sync-notice.md), [fields sent](../../docs/SYNC_DATA_FIELDS.md).
   - **Implemented:** the notice on every sign-in form and once for a saved session; no sync before it is read; Guest from the first window. **Approved by the Tech Lead (2026-12-26):** its sentence on online translation. **Approved on 2026-12-27:** the text for an account that changed meanwhile. Test results are in the pull request. **Not tested:** Windows and a packaged EXE, both required before a release.
   - **Release condition:** never release it without the permission check of PR [#73](https://github.com/nguyenthaibinh19/EnglishApp/pull/73), because the notice promises it.
@@ -113,6 +118,9 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 3. Latest Leader / Owner decisions
 
+- Tech Lead (2026-12-27): PR #82 approved and merged. The next version is v1.8.1, its scope is frozen, and a candidate is to be prepared but not merged. F1 and F2 stay accepted limits. No release, tag or deployment.
+- Tech Lead (2026-12-27, later): PR #83 approved at `856b16c01839` with a required correction of the production build, and the plan to release the exact validated files accepted. Not merged; final review pending.
+- **Waiting for the Owner:** D3, whether v1.8.1 ships with MyMemory switched off or with the learner's permission ([comparison](../plans/DESKTOP-v1.8.1-RELEASE.md)); D5, whether 24 months after closing means removal then or keeping for at least that long.
 - Tech Lead and Owner (2026-12-27): PR #71 to #78 accepted, and the Owner authorized merging exactly these. F6 to F9, the bilingual text for a changed account (PR #72), the state "Partly synced" and the ADR-022 amendment (PR #76) are accepted. The server limit stays at 500 characters, and nothing is truncated or deleted. D3, D4 and D8 stay open. No release, no deployment, no Store submission.
 - Tech Lead (2026-12-26, review of PR #71 to #75): changes requested, all corrected and accepted since. `MYMEMORY_ENABLED_WITH_EXPLICIT_USER_OPT_IN` is confirmed. No merge, release or deployment.
 - Owner (2026-12-26): saved translations are kept apart for each person, and learners can delete them. Old shared ones are not deleted automatically (PR #75).
@@ -173,10 +181,10 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 ## 6. Next permitted action
 
-**Wait for the Tech Lead's review of PR [#82](https://github.com/nguyenthaibinh19/EnglishApp/pull/82) (Section 2).** Then the Windows and EXE checklist, on the Tech Lead's word. Other privacy remediation starts only with its own brief.
+**Wait for the Tech Lead's review of PR [#83](https://github.com/nguyenthaibinh19/EnglishApp/pull/83) (Section 2).** Then the Windows and EXE checklist, on the Tech Lead's word. Other privacy remediation starts only with its own brief.
 
 - **PR #74 is merged and waits for the Owner:** signature of the Zoho agreement (recommended first), then the go-ahead for the deployment and the `.env` line. Nothing else is waiting to be deployed. PR #54 and PR #55 are live; do not deploy them again.
-- Desktop: v1.8.0 is released. The next release is not authorized, and Windows validation is pending. Do not move the v1.7.0 or v1.8.0 tag or replace the published files.
+- Desktop: v1.8.0 is released. v1.8.1 is a candidate in review; its release is not authorized, and Windows validation is pending. Do not move the v1.7.0 or v1.8.0 tag or replace the published files.
 - `VACUUM`, a change to the clean-up timer or the log settings, and any erasure or restore each need their own Owner approval.
 - Do not deploy, change registration, change OpenAI/Resend configuration, rebuild the Desktop EXE, modify `langstudyguard-web`, touch production data, or run Brain sync without Owner authorization.
 - To pause sign-ups in an emergency, use [PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md](../procedures/PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md) Section 5. Sections 3 and 4 there are for a closed service, not for the live one.

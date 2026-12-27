@@ -1,6 +1,6 @@
 # Each synced answer counts once in the local progress
 
-> Status: **counting: TECH LEAD ACCEPTED AND MERGED 2026-12-27, not released** (PR [#80](https://github.com/nguyenthaibinh19/EnglishApp/pull/80), accepted HEAD `537c8e2bea0f`, merge `cede15d58b19b0a9fe918ffb29952f21f86a370e`, tree `8be5d30351dd64d22e5306984987cd0f807239d4` equal to the accepted one). **Order of waiting answers: IN REVIEW, not merged** (PR [#82](https://github.com/nguyenthaibinh19/EnglishApp/pull/82)). Tested on Linux only; Windows and the packaged EXE are **PENDING**. Desktop only: server, schema and sync contract do not change. Rule: [ADR-022](../decisions/ADR-022-event-first-automatic-account-sync.md), "covered".
+> Status: **counting: TECH LEAD ACCEPTED AND MERGED 2026-12-27, not released** (PR [#80](https://github.com/nguyenthaibinh19/EnglishApp/pull/80), accepted HEAD `537c8e2bea0f`, merge `cede15d58b19b0a9fe918ffb29952f21f86a370e`, tree `8be5d30351dd64d22e5306984987cd0f807239d4` equal to the accepted one). **Order of waiting answers: TECH LEAD ACCEPTED AND MERGED 2026-12-27, not released** (PR [#82](https://github.com/nguyenthaibinh19/EnglishApp/pull/82), accepted HEAD `a410c86bd2a8`, merge `8bd3b28be4e9cd84b9ef3598c1bc182d4acc269b`, tree `43fda5a90dbef8ad6697ba809fb5c69d7760e4d5` equal to the accepted one). Tested on Linux only; Windows and the packaged EXE are **PENDING**. Desktop only: server, schema and sync contract do not change. Rule: [ADR-022](../decisions/ADR-022-event-first-automatic-account-sync.md), "covered".
 
 ## Problem and cause
 
@@ -75,6 +75,5 @@ The 33 failures are the same tests each time: 30 need Windows, 3 in `test_vps_le
 
 ## For the next agent
 
-- Wait for the Tech Lead's review of PR #82. Do not merge it, change `APP_VERSION`, release or deploy.
-- After a merge: update this status, [current_state.md](../current_state.md), [roadmap.md](../roadmap.md) and [ACTIVE_HANDOFF.md](../agent_playbook/ACTIVE_HANDOFF.md).
-- Next: the Windows and EXE checklist, on the Tech Lead's word.
+- Both corrections are in the [v1.8.1 candidate](DESKTOP-v1.8.1-RELEASE.md). Next: the Windows and EXE checklist, on the Tech Lead's word.
+- The cost at opening is an optimization for later ([roadmap.md](../roadmap.md)), not part of v1.8.1.
