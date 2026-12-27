@@ -387,6 +387,8 @@ def test_many_changes_from_two_threads(settings):
 def test_learner_and_sync_do_not_block_each_other(settings, tmp_path, monkeypatch):
     """The sync worker holds the store lock when it changes the settings."""
     monkeypatch.undo()
+    # The threads below can load the saved token. The next test must not see it.
+    monkeypatch.setattr(config, "ACCOUNT_TOKEN", "")
     monkeypatch.setattr(config, "SETTINGS_FILE", str(settings))
     monkeypatch.setattr(config, "data_dir", lambda: str(tmp_path))
     monkeypatch.setattr(config, "READING_LEVEL", "A2")
