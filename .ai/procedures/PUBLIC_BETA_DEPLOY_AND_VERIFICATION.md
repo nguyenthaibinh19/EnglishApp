@@ -365,7 +365,7 @@ A passed private smoke is **not** a decision to open registration, and neither i
 
 > Workflow, deadlines, identity checks, breach steps, measured retention gaps and the archive-removal procedure: [GDPR_OPERATIONS.md](GDPR_OPERATIONS.md) (Tech Lead accepted, 2026-12-22). This section keeps the exact erasure and restore commands.
 
-- **Controller & Contact:** Independent individual developer in the Netherlands (`mrbin12192003@gmail.com`). Signed DPAs (Hetzner, Resend, OpenAI — executed 2026-12-21) and private controller details are stored offline by the Owner and **never** committed to Git.
+- **Controller & Contact:** Independent individual developer in the Netherlands (`privacy@langstudyguard.com`). Signed DPAs (Hetzner, Resend, OpenAI — executed 2026-12-21) and private controller details are stored offline by the Owner and **never** committed to Git.
 - **Exact Retention Classification (Never conflate count-based, time-based, archive, and processor retention):**
   1. **Rolling local database backups — COUNT-BASED retention (NOT guaranteed 14-day wall-clock expiry):**
      - `deploy/hetzner/backup_accounts.py` retains the **14 newest** `0600` SQLite snapshots (`KEEP = 14`) in `/var/backups/language-guard`. If the backup timer runs less than daily or is paused/triggered manually, older snapshots can remain on disk longer than 14 calendar days. Do **not** claim all backups automatically expire within 14 calendar days unless time-based pruning is implemented and verified.
@@ -385,7 +385,7 @@ A passed private smoke is **not** a decision to open registration, and neither i
      - **Abuse-monitoring retention:** Standard OpenAI API abuse-monitoring retention (governed by OpenAI's executed DPA and API data-usage policy) still applies independently of `store=False` and data-sharing settings; Privacy Notice disclosures must reflect this accurately rather than claiming "zero retention".
 - **GDPR Article 12 Response Deadline & Request Intake:**
   - Statutory deadline: **one month** from receipt of a valid request (with applicable GDPR Article 12(3) extension/legal exceptions documented in the Privacy Notice).
-  - **Operational note:** `POST /api/account/data-request` records a row in `accounts.db::data_requests` (`status='received'`, rate-limited `5/24h` per `user_id`) and returns `mrbin12192003@gmail.com`, but does **not** automatically email the Owner. Owner must run a regular weekly check (read-only) in addition to monitoring `mrbin12192003@gmail.com`:
+  - **Operational note:** `POST /api/account/data-request` records a row in `accounts.db::data_requests` (`status='received'`, rate-limited `5/24h` per `user_id`) and returns `privacy@langstudyguard.com` (the earlier personal address until the [contact migration](../plans/BACKEND-ZOHO-CONTACT-MIGRATION.md) is deployed), but does **not** automatically email the Owner. Owner must run a regular weekly check (read-only) in addition to reading `privacy@langstudyguard.com` and the earlier mailbox:
     ```bash
     sudo -u guard sqlite3 -readonly /opt/language-guard/accounts.db \
       "SELECT id, user_id, request_type, status, created_at FROM data_requests WHERE status != 'completed' ORDER BY id;"

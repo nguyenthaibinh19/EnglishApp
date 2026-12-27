@@ -338,6 +338,11 @@ entries:
   status: HISTORICAL
   strategy: controlled_archive
   notes: 'stub'
+- path: plans/BACKEND-ZOHO-CONTACT-MIGRATION.md
+  tier: WARM
+  status: ACTIVE
+  strategy: maintained_reference
+  notes: 'Accepted; not merged or deployed; D4 open'
 - path: plans/C-APP-AI-001-consumer-conformance.md
   tier: WARM
   status: HISTORICAL

@@ -37,7 +37,7 @@ PORT = int(os.getenv("ACCOUNT_PORT") or "8765")
 _MAX_BODY = 80_000
 _LEMMATIZE_MAX_BODY = 8_192
 _AUTH_MAX_BODY = 4_096
-_PUBLIC_CONTACT_EMAIL = "mrbin12192003@gmail.com"
+_PUBLIC_CONTACT_EMAIL = "privacy@langstudyguard.com"
 
 # Backward-compatible aliases for tests that instantiate a custom lemmatize guard.
 _LemmatizeUsageGuard = lemmatize_quota.PersistentLemmatizeGuard
