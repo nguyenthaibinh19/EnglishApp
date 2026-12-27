@@ -1,6 +1,6 @@
 # Backlog: an answer longer than 500 characters blocks later sync
 
-> Status: **OPEN, not started** (recorded 2026-12-26). Older than PR #72 and not fixed there, by Tech Lead decision. **For the Tech Lead: decide before the next desktop release.** The fix needs its own brief, pull request and regression tests.
+> Status: **CORRECTED by PR [#76](https://github.com/nguyenthaibinh19/EnglishApp/pull/76), merged 2026-12-27, not released.** Current behavior, trade-offs and limits: [OVERSIZED-ANSWER-SYNC.md](OVERSIZED-ANSWER-SYNC.md). Kept as the record of the problem as found on 2026-12-26; the text below describes `main` before the correction, and released versions up to v1.8.0 still behave this way.
 
 ## What happens
 

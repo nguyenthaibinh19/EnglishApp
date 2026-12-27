@@ -1,6 +1,6 @@
 # D3: online translation only with the learner's permission
 
-> Status: **implemented, waiting for the Tech Lead review. Not merged, not released.** Released versions, v1.8.0 included, are not changed by it.
+> Status: **Tech Lead accepted and MERGED on 2026-12-27 (PR [#73](https://github.com/nguyenthaibinh19/EnglishApp/pull/73) and [#75](https://github.com/nguyenthaibinh19/EnglishApp/pull/75)), not released.** Released versions, v1.8.0 included, still look up online without asking.
 
 ## Owner decision, 2026-12-26
 
@@ -64,7 +64,7 @@ A request that is already on its way cannot be called back.
 
 ## Saved translations belong to one person
 
-Owner decision, 2026-12-26: keep them apart, and let learners delete them. Implemented in a pull request on top of #73; not merged, not released. It must be in the release that contains #73. The Tech Lead's findings F6 (deletion of the shared files after an account change) and F7 (an answer that brought deleted translations back) of 2026-12-26 are corrected.
+Owner decision, 2026-12-26: keep them apart, and let learners delete them. Implemented in PR #75, merged on 2026-12-27, not released. It must be in the release that contains #73. The Tech Lead's findings F6 (deletion of the shared files after an account change) and F7 (an answer that brought deleted translations back) of 2026-12-26 are corrected.
 
 | Files in `dicts/` | What | Who reads | Who writes |
 |---|---|---|---|
@@ -85,7 +85,7 @@ Owner decision, 2026-12-26: keep them apart, and let learners delete them. Imple
 
 ## Together with PR #72
 
-PR #72 owns `app/sync_notice.py`, the notice about sync at sign-in. This change does not edit that file and has no second version of it. The new sentence there says that online translation works independently of sync, and that text is sent only when the service is available and the learner has given permission on this device. Only this change makes that true, so **#72 must not be released without this change.** This change does not need #72.
+Both are merged. PR #72 owns `app/sync_notice.py`, the notice about sync at sign-in. This change does not edit that file and has no second version of it. The new sentence there says that online translation works independently of sync, and that text is sent only when the service is available and the learner has given permission on this device. Only this change makes that true, so **#72 must not be released without this change.** This change does not need #72.
 
 ## What learners notice
 

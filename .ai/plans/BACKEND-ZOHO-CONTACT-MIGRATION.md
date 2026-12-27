@@ -1,6 +1,6 @@
 # Backend contact addresses: from a personal mailbox to LangStudyGuard mailboxes
 
-> Status 2026-12-26: **implemented, tested and accepted in the Tech Lead review. Not merged, not deployed.** The production backend still gives the Owner's earlier personal address. Sections 3 and 4 prepare a deployment; they do not authorize one. Every production command is Owner-only.
+> Status 2026-12-27: **Tech Lead accepted and MERGED (PR [#74](https://github.com/nguyenthaibinh19/EnglishApp/pull/74) at `07c987dfac37`). NOT DEPLOYED.** The production backend still gives the Owner's earlier personal address. Sections 3 and 4 prepare a deployment; they do not authorize one. Every production command is Owner-only.
 
 ## 1. Who uses which address
 
@@ -136,4 +136,4 @@ Product commit `2d0afbf7682077bef111ef238b19d0d9de0bc3f3`, base `10ffbd8263a839d
 
 - **D4 stays OPEN.** Moving the address does not settle it. The Zoho data processing agreement is waiting for a signature, and its scope has to be confirmed. Privacy requests contain personal data, and the website already publishes `privacy@`, so the agreement should be signed soon. The recommendation is to have it signed before this backend change is deployed.
 - **D8 stays OPEN.** Nothing here is a statement that the service complies with the GDPR.
-- After PR #71 is merged, update row P10 (mailbox provider) and D4 in the [register](PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md); that PR changes the same lines.
+- The [register](PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md) (row P10 and D4) names Zoho since 2026-12-27. When this change is deployed, update [deployment_state.md](../deployment_state.md) with the evidence.

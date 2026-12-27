@@ -1,6 +1,6 @@
 # An answer longer than 500 characters must not block sync
 
-> Status: **IMPLEMENTED and tested on Linux; not reviewed, not merged, not released.** Windows and the packaged EXE are not tested (Tech Lead review 2026-12-26, Section 7, P1 before the next desktop release). Desktop only. The server, its database and the sync contract do not change.
+> Status: **Tech Lead accepted and MERGED on 2026-12-27 (PR [#76](https://github.com/nguyenthaibinh19/EnglishApp/pull/76)), not released.** Tested on Linux. Windows and the packaged EXE are not tested. Problem as found: [backlog record](BACKLOG-OVERSIZED-ANSWER-SYNC.md). Desktop only. The server, its database and the sync contract do not change.
 
 ## The problem
 
@@ -10,7 +10,7 @@ On that PC, later answers are never uploaded, progress from other PCs is not dow
 
 `prompt` is the meaning of the word. A saved word with a meaning over 500 characters therefore has the same effect with every answer, however short.
 
-## Proposed behavior
+## Behavior
 
 1. **The app checks the length before sending**, with the server's own limit and way of counting. A too long answer is *held*: it is not sent, and the round goes on with the next one.
 2. **The check runs on the outbox, not when the answer is saved.** Answers that are already stuck in an installed version are released by the update itself.
@@ -31,7 +31,9 @@ On that PC, later answers are never uploaded, progress from other PCs is not dow
 
 ADR-022 lists an over-long answer under "Conflict / Action required". This keeps its rules (blocks "Synced", applies to that event only, no endless retry) with its own state, because the existing conflict text asks the learner to choose between two devices, and there is no such choice here.
 
-## Not implemented: needs a Tech Lead decision first
+## Not implemented
+
+**Tech Lead, 2026-12-27:** the server limit stays at 500 characters; nothing is truncated or deleted, and the payload is not expanded. So A and B are not to be built. C and D would need their own decision.
 
 - **A. Raise the server limit**, so that held answers reach the account. Expanded payload and a changed ADR-022 contract; needs a server deployment before the desktop release, and new totals for storage and the 32 KB request limit.
 - **B. Upload the event with a note in place of the long text.** The totals would be right everywhere, but other PCs would show a text that the learner did not type. Contrary to the decision to keep wrong answers verbatim. Not recommended.
@@ -40,7 +42,7 @@ ADR-022 lists an over-long answer under "Conflict / Action required". This keeps
 
 ## Known limits
 
-- **Older bug, needs its own fix and review:** `_rebuild_provisional_unlocked` in `app/account_local_store.py` counts an uploaded answer again when the account has a newer one for the same word (`o.ack_state_version < confirmed_version`; ADR-022 defines the opposite). On `main` at `10ffbd8`, four correct answers to one word, each synced, give 7 answers and streak 7 on that PC and 4 and 4 in the account, so the word comes back too late. This change neither causes nor corrects it.
+- **Older bug, needs its own fix and review:** `_rebuild_provisional_unlocked` in `app/account_local_store.py` counts an uploaded answer again when the account has a newer one for the same word (`o.ack_state_version < confirmed_version`; ADR-022 defines the opposite). On `main` at `10ffbd8`, four correct answers to one word, each synced, give 7 answers and streak 7 on that PC and 4 and 4 in the account, so the word comes back too late. This change neither causes nor corrects it. **P1 before the next desktop release** (Tech Lead, 2026-12-27), in its own pull request.
 - Found by reading the code, not fixed here: a *vocabulary* upload that the server refuses (for example a saved word over 32 KB) also ends the round.
 - How many learners have such an answer is not known. No production data was looked at.
 
