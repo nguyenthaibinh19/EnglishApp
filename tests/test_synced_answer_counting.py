@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import sys
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from account_sync_engine import AccountSyncEngine
 from test_legacy_attempt_ledger import _import, _line
 from test_oversized_answer_sync import BOOM, HUIS, LONG, OFFLINE_URL, PC, lab  # noqa: F401
 
+THIRD = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 LADDER = (1, 3, 7, 14, 30)
 COUNTS = ("seen", "correct", "wrong", "streak")
 SCHEDULE = ("interval_days", "due_at")
@@ -153,6 +155,15 @@ def everything_except_the_projection(store):
     tables = ("learning_attempts", "outbox", "progress_confirmed", "legacy_import_ledger",
               "daily_activity", "sync_conflicts", "meta")
     return {t: [tuple(r) for r in store._conn.execute(f"SELECT * FROM {t}")] for t in tables}
+
+
+def projection(pc):
+    return [
+        tuple(row)
+        for row in pc.store._conn.execute(
+            "SELECT * FROM progress_provisional ORDER BY language_code, vocab_id"
+        )
+    ]
 
 
 # --- answers of this PC ---
@@ -321,7 +332,7 @@ def test_an_acknowledgement_without_progress_keeps_the_answer_until_the_download
     assert shown(pc) == in_account(pc) == expected(*history)
 
 
-# --- the PC's clock is set back between two answers (ADR-022, separate from the above) ---
+# --- waiting answers count in the order in which they were saved (ADR-022) ---
 
 
 @pytest.mark.parametrize("verdicts", [(True, False), (False, True), (True, True, False, True)])
@@ -337,10 +348,6 @@ def test_a_clock_that_goes_back_does_not_matter_once_synced(pc, clock, verdicts)
     assert shown(pc) == in_account(pc) == expected(*[(ok, received) for ok in verdicts])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Known: waiting answers are ordered by occurred_at, ADR-022 says local commit order",
-)
 @pytest.mark.parametrize("verdicts", [(True, False), (False, True), (True, True, False, True)])
 def test_waiting_answers_follow_the_order_in_which_they_were_saved(pc, clock, verdicts):
     history = []
@@ -348,6 +355,106 @@ def test_waiting_answers_follow_the_order_in_which_they_were_saved(pc, clock, ve
         history.append(answer(pc, clock, ok, sync=False))
         clock.tick(hours=-2)
     assert shown(pc)["streak"] == expected(*history)["streak"]
+    assert shown(pc) == expected(*history)
+
+
+def numbered_event_ids(monkeypatch, *, downwards):
+    """Event IDs whose own order is known. Normally they are random."""
+    numbers = iter(range(900, 100, -1) if downwards else range(100, 900))
+    monkeypatch.setattr(
+        account_local_store.uuid, "uuid4", lambda: uuid.UUID(int=next(numbers), version=4)
+    )
+
+
+@pytest.mark.parametrize("downwards", [True, False])
+@pytest.mark.parametrize("verdicts", [(True, False), (False, True), (True, True, False, True)])
+def test_answers_of_the_same_second(pc, clock, monkeypatch, downwards, verdicts):
+    history = [answer(pc, clock)]
+    numbered_event_ids(monkeypatch, downwards=downwards)
+    at = clock.tick()
+    for ok in verdicts:
+        pc.answer(verdict="exact" if ok else "wrong")
+        history.append((ok, at))
+        assert shown(pc) == expected(*history)
+
+
+def test_a_clock_that_goes_back_during_a_partly_acknowledged_upload(pc, clock):
+    history = [answer(pc, clock)]
+    for ok in (True, False, True, True):
+        history.append(answer(pc, clock, ok, sync=False))
+        clock.tick(hours=-2)
+    waiting = pc.store.pending_outbox(OUTBOX_KIND_PROGRESS)
+    received = clock.tick()
+    for count, item in enumerate(waiting, start=2):
+        reply = pc.client.accept_progress(item["payload"])
+        for _ in range(2):  # the same acknowledgement again changes nothing
+            pc.store.acknowledge_progress_upload(item["event_id"], reply)
+            accepted = [history[0], *[(ok, received) for ok, _ in history[1:count]]]
+            assert in_account(pc) == expected(*accepted)
+            assert shown(pc) == expected(*accepted, *history[count:])
+
+
+def test_a_clock_that_goes_back_with_words_languages_accounts_and_a_restart(lab, clock):  # noqa: F811
+    pcs = {user: PC(lab, "pc", user) for user in lab.users}
+    histories = {}
+    for number, ok in enumerate((True, False, True, True, False, True)):
+        for user, pc in pcs.items():
+            pc.client.base_url = OFFLINE_URL
+            for word in (HUIS, BOOM):
+                for language in ("nl", "de"):
+                    good = ok ^ (user == "bob") ^ (word == BOOM) ^ (language == "de")
+                    pc.store.record_learning_attempt(
+                        language_code=language, vocab_id=word, hint_used=False,
+                        verdict="exact" if good else "wrong", word_snapshot="w",
+                        user_answer="a", expected_answer="b", prompt="p",
+                    )
+                    histories.setdefault((user, word, language), []).append((good, clock.now))
+        clock.tick(hours=-3 if number % 2 else 5)
+
+    def check(row_of, history_of):
+        for (user, word, language), history in histories.items():
+            row = row_of(pcs[user].store)(language, word)
+            assert {name: row[name] for name in COUNTS + SCHEDULE} == expected(*history_of(history))
+
+    check(lambda store: store.provisional_progress, lambda history: history)
+    for pc in pcs.values():
+        pc.restart()
+        pc.client.base_url = OFFLINE_URL
+        pc.engine.sync_once()
+    check(lambda store: store.provisional_progress, lambda history: history)
+    for pc in pcs.values():
+        reconnect(pc)
+        pc.engine.sync_once()
+    check(lambda store: store.confirmed_progress, lambda history: [(ok, clock.now) for ok, _ in history])
+    check(lambda store: store.provisional_progress, lambda history: [(ok, clock.now) for ok, _ in history])
+
+
+def test_a_clock_that_goes_back_with_a_held_answer(pc, clock):
+    first = answer(pc, clock, sync=False)
+    clock.tick(hours=-2)
+    long = answer(pc, clock, False, sync=False, text=LONG)
+    clock.tick(hours=-2)
+    last = answer(pc, clock, sync=False)
+    assert shown(pc) == expected(first, long, last)
+    received = clock.tick()
+    pc.engine.sync_once()
+    account = expected((True, received), (True, received))
+    assert in_account(pc) == account
+    assert shown(pc) == {**account, "seen": 3, "wrong": 1}
+
+
+def test_a_clock_that_goes_back_with_a_guest_import(pc, clock):
+    history = [answer(pc, clock, False, sync=False)]
+    clock.tick(hours=-2)
+    imported_at = clock.tick()
+    assert _import(pc.store, _line(HUIS, timestamp="2020-01-01T00:00:00+00:00"))["imported"] == 1
+    history.append((True, imported_at))
+    clock.tick(hours=-2)
+    history.append(answer(pc, clock, sync=False))
+    assert shown(pc) == expected(*history)
+    received = clock.tick()
+    pc.engine.sync_once()
+    assert shown(pc) == in_account(pc) == expected(*[(ok, received) for ok, _ in history])
 
 
 # --- other PCs and accounts ---
@@ -557,6 +664,72 @@ def test_going_back_to_v180_and_updating_again(old, clock):
         assert shown(pc)["seen"] > len(history)
     pc = change_version(pc, PC)
     assert shown(pc) == in_account(pc) == expected(*history)
+
+
+# --- a schedule that an older version already stored in the wrong order ---
+
+
+@pytest.mark.parametrize("synced", [0, 2])
+@pytest.mark.parametrize("verdicts", [(True, False), (False, True), (True, True, False, True)])
+def test_opening_the_account_repairs_a_stored_order(old, clock, synced, verdicts):
+    history = [answer(old, clock) for _ in range(synced)]
+    if synced:  # v1.8.0 counts these twice; the first start corrects that, not the order
+        old = change_version(change_version(old, PC), V180PC)
+    for ok in verdicts:
+        history.append(answer(old, clock, ok, sync=False))
+        clock.tick(hours=-2)
+    right = expected(*history)
+    if not synced:  # only the schedule is wrong, so the totals cannot show it
+        assert [shown(old)[n] for n in COUNTS[:3]] == [right[n] for n in COUNTS[:3]]
+    assert shown(old)["streak"] != right["streak"]
+    assert shown(old)["due_at"] != right["due_at"]
+    before = everything_except_the_projection(old.store)
+
+    clock.tick(days=1)
+    pc = change_version(old, PC)
+    stored = projection(pc)
+    for _ in range(3):
+        assert shown(pc) == right
+        assert everything_except_the_projection(pc.store) == before
+        clock.tick(days=1)
+        pc.restart()
+        pc.client.base_url = OFFLINE_URL
+        assert projection(pc) == stored  # not written again
+
+    pc = change_version(change_version(pc, V180PC), PC)
+    assert shown(pc) == right
+
+
+def test_the_order_repair_leaves_other_words_and_accounts_alone(lab, old, clock):  # noqa: F811
+    bob = V180PC(lab, "pc", "bob")
+    for ok in (True, False):
+        answer(old, clock, ok, sync=False)
+        answer(old, clock, ok, sync=False, word=BOOM)
+        answer(bob, clock, ok, sync=False)
+        clock.tick(hours=-2)
+    for ok in (True, True):
+        answer(old, clock, ok, sync=False, word=THIRD)
+    untouched = [row for row in projection(old) if row[1] == THIRD]
+    his = projection(bob)
+    pc = change_version(old, PC)
+    assert shown(pc)["streak"] == shown(pc, BOOM)["streak"] == 0
+    assert [row for row in projection(pc) if row[1] == THIRD] == untouched
+    assert projection(bob) == his
+    assert shown(change_version(bob, PC))["streak"] == 0
+
+
+def test_the_order_repair_with_a_refused_answer_keeps_the_schedule(pc, clock):
+    """Refusals are forgotten at a restart. An unchanged order gives no reason to rebuild."""
+    refused = answer(pc, clock, False, sync=False)
+    event = pc.store.pending_outbox(OUTBOX_KIND_PROGRESS)[0]["event_id"]
+    pc.store.refuse_progress_upload(event)
+    later = answer(pc, clock, sync=False)
+    item = pc.store.pending_outbox(OUTBOX_KIND_PROGRESS)[1]
+    pc.store.acknowledge_progress_upload(item["event_id"], pc.client.accept_progress(item["payload"]))
+    right = {**expected(later), "seen": 2, "wrong": 1}
+    assert shown(pc) == right and refused
+    pc.restart()
+    assert shown(pc) == right
 
 
 def test_opening_an_account_with_right_statistics_writes_no_projection(pc, clock):
