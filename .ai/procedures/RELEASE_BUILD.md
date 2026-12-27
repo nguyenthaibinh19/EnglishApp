@@ -36,6 +36,8 @@ Production RC must not overwrite an existing Owner `dist/langstudyguard.exe`. Do
 
 Each build writes `build_manifest.json` (`channel`, `version`, `commit_sha`) and embeds it in the EXE. `bundle_secrets.py` writes `bundled_secrets.json` with the account-server URL only. It does not copy `EMERGENCY_PASSWORD`, an API key, a session token, or the developer `.env`. Staging bundling never embeds a production `ACCOUNT_SERVER_URL` from `.env`; it forces `http://127.0.0.1:8765`.
 
+A **production** build needs an `.env` with `ACCOUNT_SERVER_URL=https://langstudyguard.com`, written exactly like that, and Git on `PATH` for the commit ID. Otherwise it stops. The production `.spec` files repeat the check. The scripts rename an earlier EXE and ZIP to `*.previous.*`; only one earlier build is kept, so copy accepted artifacts elsewhere first.
+
 ## Rules
 
 - Do not overwrite a Product Owner–prepared production EXE with a staging build.

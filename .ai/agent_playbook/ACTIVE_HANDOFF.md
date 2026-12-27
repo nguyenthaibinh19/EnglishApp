@@ -35,7 +35,7 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 
 - **ACTIVE: desktop v1.8.1 release candidate, PR [#83](https://github.com/nguyenthaibinh19/EnglishApp/pull/83), IN REVIEW** (Tech Lead assignment 2026-12-27). Contents, evidence, risks, blockers and next actions: [record](../plans/DESKTOP-v1.8.1-RELEASE.md).
   - **Scope is frozen.** Only reviewed corrections of release blockers may enter. Do not merge PR #83, tag, publish, deploy, or contact production, MyMemory or a mail service.
-  - **For the next agent:** a production build takes its server address from `.env` without a check. Inspect the finished EXE. The Windows checklist and its tools are private; keep them out of this repository. Linux results are not Windows results.
+  - **For the next agent:** a production build accepts only `https://langstudyguard.com` and stops otherwise. Do not loosen that check or the one in the `.spec` files. Release the exact EXE and ZIP that were validated; do not rebuild after the merge. The Windows checklist and its tools are private; keep them out of this repository. Linux results are not Windows results.
 
 - **Privacy pull requests #71 to #78: Tech Lead accepted and MERGED on 2026-12-27** (Owner-authorized). **None is released or deployed.** Merge commits are in Section 1. Meaning of the words: [deployment_state.md](../deployment_state.md) Section 2.
 
@@ -119,7 +119,8 @@ Rolling HOT coordination for continuous recovery. Product position: [current_sta
 ## 3. Latest Leader / Owner decisions
 
 - Tech Lead (2026-12-27): PR #82 approved and merged. The next version is v1.8.1, its scope is frozen, and a candidate is to be prepared but not merged. F1 and F2 stay accepted limits. No release, tag or deployment.
-- **Waiting for the Owner:** D5, whether 24 months after closing means removal then or keeping for at least that long.
+- Tech Lead (2026-12-27, later): PR #83 approved at `856b16c01839` with a required correction of the production build, and the plan to release the exact validated files accepted. Not merged; final review pending.
+- **Waiting for the Owner:** D3, whether v1.8.1 ships with MyMemory switched off or with the learner's permission ([comparison](../plans/DESKTOP-v1.8.1-RELEASE.md)); D5, whether 24 months after closing means removal then or keeping for at least that long.
 - Tech Lead and Owner (2026-12-27): PR #71 to #78 accepted, and the Owner authorized merging exactly these. F6 to F9, the bilingual text for a changed account (PR #72), the state "Partly synced" and the ADR-022 amendment (PR #76) are accepted. The server limit stays at 500 characters, and nothing is truncated or deleted. D3, D4 and D8 stay open. No release, no deployment, no Store submission.
 - Tech Lead (2026-12-26, review of PR #71 to #75): changes requested, all corrected and accepted since. `MYMEMORY_ENABLED_WITH_EXPLICIT_USER_OPT_IN` is confirmed. No merge, release or deployment.
 - Owner (2026-12-26): saved translations are kept apart for each person, and learners can delete them. Old shared ones are not deleted automatically (PR #75).

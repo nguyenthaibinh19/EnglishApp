@@ -15,6 +15,8 @@ dist\langstudyguard.exe
 dist\langstudyguard.zip
 ```
 
+The build stops unless `.env` has `ACCOUNT_SERVER_URL=https://langstudyguard.com` ([details](RELEASE_BUILD.md)). Publish the files that were validated and do not build again after the merge.
+
 Prefer distributing the **zip** (fewer browser/SmartScreen rough edges than a bare `.exe`).
 
 ## Publish
