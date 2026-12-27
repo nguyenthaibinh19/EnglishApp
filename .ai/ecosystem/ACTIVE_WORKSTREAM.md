@@ -53,6 +53,14 @@ The 2026-11-18 assignment and gate table above are historical. Read [current_sta
 
 The 2026-11-18 assignment table is historical ecosystem governance. Cross-repo System Leader / Architect remains ChatGPT. EnglishApp-only Owner decision **2026-12-19**: Product Owner controls EnglishApp roadmap/scope/pace; Antigravity is the primary EnglishApp implementation agent and `.ai/` maintainer; ChatGPT reviews major EnglishApp phases as Tech Lead / Architect; Codex independent QA after those reviews; Cursor optional EnglishApp support. This note does **not** rewrite GOV-0A/GOV-0E decisions, Web/AI day-to-day assignments, or historical FAIL gates above. Read [current_state.md](../current_state.md) and [AI_AGENT_WORKFLOW.md](../agent_playbook/AI_AGENT_WORKFLOW.md) for the EnglishApp working model.
 
+## Later checkpoint — 2026-12-25
+
+Earlier checkpoints on this page are history. App and website deployment facts: [deployment_state.md](../deployment_state.md) (Owner-confirmed).
+
+- Desktop v1.8.0 is public. The Free Public Beta is live with open registration. Production Cloud Sync is on.
+- The website is deployed on `langstudyguard.com` by the Owner. It stays a separate repository, and its details belong there.
+- Unchanged: Google Drive **NOT CONFIGURED**, Phase 18B.9 **PAUSED, NOT CLOSED**, `LocalAIProvider` **NOT AUTHORIZED**.
+
 ## Change control
 
 Update this file only when a [LEADERSHIP_HANDOFF_PROTOCOL.md](LEADERSHIP_HANDOFF_PROTOCOL.md) handoff completes or the Owner corrects a factual error.

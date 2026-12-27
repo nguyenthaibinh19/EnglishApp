@@ -10,7 +10,7 @@ Owner-approved documentation lifecycle for reducing startup context while preser
 
 | Tier | Intent | Typical contents | Default agent behavior |
 |------|--------|------------------|------------------------|
-| **HOT** | Current operational orientation | `current_state.md`, `ACTIVE_HANDOFF.md`, `LEADER_ONBOARDING_PROMPT.md`, compact navigation (`README.md`), applicable STOP/safety boundaries surfaced in briefing | Read at session start (or via MCP briefing) |
+| **HOT** | Current operational orientation | `current_state.md`, `deployment_state.md`, `ACTIVE_HANDOFF.md`, `LEADER_ONBOARDING_PROMPT.md`, compact navigation (`README.md`), applicable STOP/safety boundaries surfaced in briefing | Read at session start (or via MCP briefing) |
 | **WARM** | Task-relevant depth | Active ADRs, `invariants.md`, `architecture.md`, active/deferred plans, procedures, `lessons.md`, contracts | Retrieve on demand for the active task |
 | **COLD** | Historical investigation | Archived checkpoints, superseded designs, retired procedures, completed evidence no longer needed routinely | Retrieve **only** for explicit historical investigation |
 
@@ -45,6 +45,7 @@ Temperature ≠ lifecycle status. An **ACTIVE** restriction may live in a WARM p
 | Category | Strategy | Default tier |
 |----------|----------|--------------|
 | `current_state.md` | Rolling replacement | HOT |
+| `deployment_state.md` | Rolling replacement (Section 3 grows by one line per deployment) | HOT |
 | `ACTIVE_HANDOFF.md` | Rolling replacement | HOT |
 | `LEADER_ONBOARDING_PROMPT.md` | Maintained reference | HOT |
 | `README.md` (`.ai/`) | Rolling replacement | HOT |

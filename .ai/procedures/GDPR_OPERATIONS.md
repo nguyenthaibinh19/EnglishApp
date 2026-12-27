@@ -1,19 +1,21 @@
 # GDPR operations: retention, requests, breaches and archive removal
 
-> Status: **Accepted by the Tech Lead and merged (PR [#53](https://github.com/nguyenthaibinh19/EnglishApp/pull/53), 2026-12-22).** The gaps in Section 1.3 stay open. Documentation only. A documented step does not authorize running it: every production command is Owner-only.
+> Status: **Accepted by the Tech Lead and merged (PR [#53](https://github.com/nguyenthaibinh19/EnglishApp/pull/53), 2026-12-22).** The technical remedies were deployed on 2026-12-22 and 2026-12-23 (Owner-confirmed, [deployment_state.md](../deployment_state.md)); Section 1.3 lists what is still open. Documentation only. A documented step does not authorize running it: every production command is Owner-only.
 > Register, legal assessments, transfer checklist and open decisions: [PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md](../plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md).
 > Exact erasure and restore commands: [PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md](PUBLIC_BETA_DEPLOY_AND_VERIFICATION.md) Section 6. They are not repeated here.
 > Never put request details, exports, names, addresses or incident evidence in Git, issues, pull requests or chat.
 
 ## 1. What is really kept, and for how long
 
-Read from the source at `8f044268a8d4`. The password-reset, session, pending-registration, `auth_hits`, `ai_quota.db` and `secure_delete` behaviour was also reproduced on 2026-12-22 with synthetic data in a temporary folder. No agent inspected the live server; two live values reported by the Owner are in Section 1.3.
+Read from the source at `8f044268a8d4`. The password-reset, session, pending-registration, `auth_hits`, `ai_quota.db` and `secure_delete` behaviour was also reproduced on 2026-12-22 with synthetic data in a temporary folder. No agent inspected the live server; live values come from the Owner (Section 1.3 and [deployment_state.md](../deployment_state.md)).
 
 ### 1.1 Databases
 
 "Validity" is when a record stops working. It is not when the row is deleted.
 
-| Data | Validity | When rows are actually deleted |
+**Since 2026-12-23 a daily clean-up also runs on production** (02:30 UTC, Owner-confirmed). It removes the expired rows that the table marks "never" or "only when", with the values in Section 1.4. The table shows what the service does by itself, so it describes production again if that timer stops.
+
+| Data | Validity | When the service itself deletes rows |
 |---|---|---|
 | `pending_registrations` (email, password hash, code hash) | 15 minutes | More than 24 hours after expiry (failed sends about 1 hour after creation), but **only when someone starts a registration with a new email**. While registration is closed, nothing removes them |
 | `password_reset_codes` (email, code hash) | 15 minutes | Undelivered rows: at that user's next reset request, after 1 hour. **Used and expired rows: never**, except by erasure |
@@ -27,37 +29,39 @@ Read from the source at `8f044268a8d4`. The password-reset, session, pending-reg
 | `users`, `study_sync.db` | Life of the account | Only by erasure. Words deleted by the user leave a deletion record and earlier versions in the change history |
 | Erased-account identity records | None | Never. Reviewed every 12 months (assessment 3.2) |
 
-So "14 days" and "24 hours" are clean-up rules that run on later activity, **not guaranteed maximum periods**. Do not publish them as maximums.
+So "14 days" and "24 hours" are clean-up rules that depend on later activity or on the daily timer, **not guaranteed maximum periods**. Do not publish them as maximums.
 
 ### 1.2 Backups, archives and logs
 
 | Item | Behaviour |
 |---|---|
 | `accounts.db` snapshots (`/var/backups/language-guard`) | The **14 newest** scheduled snapshots. Not a guaranteed 14 days: if the timer stops, old ones stay |
-| `study_sync.db` snapshots (`…/study-sync`) | Also the 14 newest. The timer was recorded as active on 2026-11-24; confirm it is |
+| `study_sync.db` snapshots (`…/study-sync`) | Also the 14 newest. The timer was recorded as active on 2026-11-24, and the monitor verified a sync backup on 2026-12-22 |
 | Pre-upgrade archives (`/var/backups/language-guard-admin/updates/<backup-id>/`) | `accounts-pre-migration.db` is a full copy of `accounts.db`. No automatic removal. Section 5 |
 | Off-site backup | Not configured |
-| App log (systemd journal) | Method, path, status and error type. Behind Caddy the logged address is the loopback proxy. No email, code, token or learning text was found in the log calls |
-| Caddy log | The repository's template turns on no access log. Caddy's error log can include visitor IP addresses. **The live Caddyfile differs and was not inspected** |
-| Journal retention | **No limit is defined in this repository.** By default systemd limits size, not age |
+| App log (own journal namespace `language-guard`) | Peer address, method and route from fixed lists, status and error type. No query strings. Behind Caddy the logged address is the loopback proxy |
+| Caddy log | Live inspection by the Owner: no runtime access log and no custom logger configured. Caddy's own operational and error log still goes to the system journal and can include visitor IP addresses. **No period is set for it** |
+| Journal retention | Account service namespace: `MaxRetentionSec=14day`, `MaxFileSec=1day` (Owner-confirmed). **Not covered:** its entries from before the change, every other system log, Caddy, provider logs, backups and archives |
 
 ### 1.3 Gaps and proposed remedies
 
-Nothing below was executed. **Remedies A–C change the product or the server: STOP until the Tech Lead and Owner approve each one.**
+**Position on 2026-12-25 (Owner-confirmed):** remedies A, B and C are deployed. A deployed remedy closes the technical gap only. It does not settle the legal and retention questions, which stay with the [register](../plans/PUBLIC-BETA-GDPR-REGISTER-AND-ASSESSMENTS.md) Section 5.
 
-**Owner decision (2026-12-22):** deployment comes first. The remedies are deferred to the **first post-launch maintenance patch**. Deferred does not mean resolved or accepted as compliant: every gap below stays **OPEN**, and until it is fixed, public statements must describe the real behaviour in Sections 1.1 and 1.2.
+**History:** on 2026-12-22 the Owner first deferred the remedies to a post-launch maintenance patch, then authorized them the same day. Public statements must always describe the real behaviour in Sections 1.1 and 1.2.
 
-| Backlog item | Priority | Covers | Status | Done when |
-|---|---|---|---|---|
-| **GDPR-RET-01** Clean-up of expired codes (OTP), sessions, rate-limit and quota rows | High | G1, G3, G4, G5 and the expired rows in G2; remedy A | **OPEN, deferred** | Approved change deployed, tests pass, and old rows are shown to be gone |
-| **GDPR-ERASE-01** Explicit SQLite `secure_delete` | High | G7; remedy B | **OPEN, deferred.** Live default is on (below) | The code sets it itself, and a test proves erased data is gone from the file and a new snapshot |
-| **GDPR-LOG-01** Operational log retention | High | G6; remedy C | **OPEN, deferred** | Time limit chosen, applied and verified; live Caddy logging known |
+| Item | Covers | Technical part | Still open |
+|---|---|---|---|
+| **GDPR-RET-01** Clean-up of expired codes (OTP), sessions, rate-limit and quota rows | G1, G3, G4, G5 and the expired rows in G2; remedy A | **DEPLOYED.** First run removed 29 rows, 0 eligible left, accounts unchanged. Daily timer verified on 2026-12-23 | Legal review of the periods; carrying out D5 (private logs) and D6 (inactive accounts); `data_requests` rows; no alert is recorded for a clean-up that stops |
+| **GDPR-ERASE-01** Explicit SQLite `secure_delete` | G7; remedy B | **DEPLOYED** with PR #55 | No production erasure after the deployment is recorded. Older traces are not shown to be gone; no `VACUUM` was run (E1). Existing backups were not erased. A manual erasure does not check for unexpected triggers |
+| **GDPR-LOG-01** Operational log retention | G6; remedy C | **DEPLOYED.** Log privacy test passed, query strings excluded, 14 days for the account service, Caddy inspected | Older journal entries, other system logs, and a period for Caddy's operational and error log (L2) |
 
 Storing session tokens only as hashes (rest of G2) is in none of these items and still needs its own decision.
 
-**Live evidence (Owner-provided, 2026-12-22; not observed by an agent)**
+**Live evidence from before the deployment (Owner-provided, 2026-12-22; not observed by an agent)**
 - `SECURE_DELETE=1`. This lowers the present risk in G7. It is the server's default, not a guarantee by the application: repeat the check before each erasure and after any change to Python, SQLite or the operating system.
 - Journal disk usage: **2.4 GB**. This confirms that logs accumulate. It does not show how old the oldest entry is or which personal data is in it.
+
+The gaps as they were found on 2026-12-22, before the remedies were deployed. **The token storage in G2 is still open.**
 
 | Gap | Finding |
 |---|---|
@@ -83,21 +87,21 @@ systemctl list-timers 'language-guard*' --no-pager
 ```
 If the first line prints `(0,)`, tell the Tech Lead **before** carrying out any erasure.
 
-### 1.4 Prepared remediation (merged, not deployed)
+### 1.4 Deployed remediation (PR #55)
 
-PR #55, authorized by the Owner on 2026-12-22 for the first maintenance release, accepted by the Tech Lead and merged at `0dc048a8448c`. **Until it is deployed and checked, Sections 1.1–1.3 still describe production, and all three items stay OPEN.** Tested with synthetic data only.
+PR #55, authorized by the Owner on 2026-12-22 for the first maintenance release, accepted by the Tech Lead and merged at `0dc048a8448c`. **Deployed by the Owner on 2026-12-22**, with the first clean-up, the timer and the log change as later separate steps ([deployment_state.md](../deployment_state.md) Section 3). Agents tested with synthetic data only.
 
-| Item | Prepared in the code | Still needed |
+| Item | In the code | Owner steps |
 |---|---|---|
-| **GDPR-RET-01** | `account_server.py cleanup` counts, `cleanup --apply` deletes. `account_store.purge_expired_records()` | R1, R2, deployment, then a count of 0 on the server |
-| **GDPR-ERASE-01** | `secure_delete=ON` on every server connection to `accounts.db`, `study_sync.db`, `ai_quota.db`, `lemmatize_quota.db` and `auth_limits.db`. An erasure reads it back on each database and stops before deleting if it is not exactly on | E1, deployment |
-| **GDPR-LOG-01** | The request log holds only the peer address, a method and route from fixed lists (`other` or `invalid` for everything else) and the status. Paths, queries, headers, malformed requests and exception texts are not written | L1, L2, live inspection, the server change below |
+| **GDPR-RET-01** | `account_server.py cleanup` counts, `cleanup --apply` deletes. `account_store.purge_expired_records()` | Done: deployment, R1, R2, count of 0 |
+| **GDPR-ERASE-01** | `secure_delete=ON` on every server connection to `accounts.db`, `study_sync.db`, `ai_quota.db`, `lemmatize_quota.db` and `auth_limits.db`. An erasure reads it back on each database and stops before deleting if it is not exactly on | Done: deployment. Open: E1 |
+| **GDPR-LOG-01** | The request log holds only the peer address, a method and route from fixed lists (`other` or `invalid` for everything else) and the status. Paths, queries, headers, malformed requests and exception texts are not written | Done: L1, live inspection, the server change below. Open: L2 for the error log |
 
 **What the clean-up deletes**
 
 | Rows | Deleted when | Origin of the value |
 |---|---|---|
-| `pending_registrations` | More than 24 hours after expiry; never sent: 1 hour after creation | Existing rule, until now run only by a new registration |
+| `pending_registrations` | More than 24 hours after expiry; never sent: 1 hour after creation | Existing rule, before that run only by a new registration |
 | `password_reset_codes` | The same two rules | 24 hours: remedy A. 1 hour: existing rule |
 | `sessions` | At expiry. A valid session is never touched | Remedy A |
 | `auth_hits`, `ai_window_hits`, `window_hits` | 24 hours old, the longest limit window in use | Remedy A |
@@ -115,9 +119,9 @@ Counting uses read-only connections. A closed WAL database is read into memory, 
 - While any connection is open, deleted text can remain in the `-wal` file. It goes when the last connection closes, which is why an erasure runs with the service stopped.
 - It does not change existing snapshots, pre-upgrade archives, or blocks the file system or provider has already freed. Section 2.6 still applies.
 
-**Log retention: scoped proposal, not applied**
+**Log retention: applied by the Owner with 14 days**
 
-A setting in `journald.conf` would change the whole server. This one covers only the account service. The Owner fills in the period.
+A setting in `journald.conf` would change the whole server. This one covers only the account service. The files below are the reviewed proposal with the confirmed values; the live files were not read by an agent.
 
 ```ini
 # /etc/systemd/system/language-guard.service.d/log-namespace.conf
@@ -126,30 +130,30 @@ LogNamespace=language-guard
 
 # /etc/systemd/journald@language-guard.conf
 [Journal]
-MaxRetentionSec=<period from decision L1>
+MaxRetentionSec=14day
 MaxFileSec=1day
 ```
 
 - `MaxFileSec` is needed. Journald removes whole files, so without it an entry can stay up to a month longer than the period.
-- The change takes effect after `daemon-reload` and a service restart. Logs are then read with `journalctl --namespace=language-guard -u language-guard.service`. Any runbook command or script that reads this service's log must be changed at the same time.
+- The change takes effect after `daemon-reload` and a service restart. Logs are then read with `journalctl --namespace=language-guard -u language-guard.service`. **Without `--namespace` the command can return nothing and look like a pass.** Older runbook blocks do not have it.
 - Old entries stay in the main journal. This proposal does not delete them.
 - To undo it, remove both files, run `daemon-reload` and restart the service.
-- It was not tested on a systemd host. Test it in staging first.
-- Caddy is separate. Its access log is off in the repository template, but the live file differs, and its error log can hold IP addresses. Run the read-only checks in Section 1.3 before choosing. The same `LogNamespace=` drop-in is possible for Caddy.
+- It was not rehearsed by an agent on a systemd host. The Owner verified the namespace and the service health on production.
+- Caddy is separate. The live inspection found no access log and no custom logger, but its error log can hold IP addresses. The same `LogNamespace=` drop-in is possible for Caddy.
 
 **Decisions for the Owner**
 
-| # | Decision | Recommendation |
+| # | Decision | Position on 2026-12-25 |
 |---|---|---|
-| R1 | Approve the values in the clean-up table | Approve. They delete only rows without effect |
-| R2 | What starts the clean-up | The daily timer `language-guard-cleanup.timer` (template, not installed), after one count-only run. The alternative is a manual weekly run, which can be forgotten |
-| E1 | Whether to run one `VACUUM` of `accounts.db` and `study_sync.db` to remove possible older traces | Only if secure deletion may have been off before. It needs the service stopped, a verified fresh backup, free disk space and a separate approval |
-| L1 | Log period for the account service | Owner's choice. 30 days was the earlier example, not a decision |
-| L2 | Whether and for how long Caddy may log IP addresses | Decide after the live inspection |
+| R1 | Approve the values in the clean-up table | **Carried out** by the Owner (`FIRST_PRODUCTION_CLEANUP_OK`) |
+| R2 | What starts the clean-up | **Carried out:** the daily timer `language-guard-cleanup.timer` (`AUTOMATIC_CLEANUP_ENABLED_OK`) |
+| E1 | **OPEN, not done.** Whether to run one `VACUUM` of `accounts.db` and `study_sync.db` to remove possible older traces | Only if secure deletion may have been off before. It needs the service stopped, a verified fresh backup, free disk space and a separate approval |
+| L1 | Log period for the account service | **Applied: 14 days** |
+| L2 | Whether and for how long Caddy may log IP addresses | Access log: none configured. Operational and error log: **OPEN** |
 
-**Deferred to a separate maintenance task:** the check for unexpected triggers protects the clean-up only. A manual account erasure does not run it yet.
+**Still open, for a separate maintenance task:** the check for unexpected triggers protects the clean-up only. A manual account erasure does not run it yet.
 
-**After deployment (Owner only).** Deploy with [MONITORING_AND_PRIVACY_DEPLOY_RUNBOOK.md](MONITORING_AND_PRIVACY_DEPLOY_RUNBOOK.md). The code files are part of the normal `--public-beta` deployment and need no database migration. The timer and the log change are separate steps.
+**Order used for the deployment (done, kept as the pattern).** Deployed with [MONITORING_AND_PRIVACY_DEPLOY_RUNBOOK.md](MONITORING_AND_PRIVACY_DEPLOY_RUNBOOK.md). The code files are part of the normal `--public-beta` deployment and need no database migration. The timer and the log change are separate steps.
 
 1. Count only, then read the output:
    ```bash
@@ -158,9 +162,9 @@ MaxFileSec=1day
 2. Check that a good new snapshot exists. After approval of R1, run it with `--apply` and repeat step 1. Every count must be 0, apart from rows that expired in between.
 3. Only after approval of R2, install the two templates and enable the timer.
 
-To undo: disable the timer and roll back the code. Deleted rows are not restored, and nothing uses them. Older snapshots keep them until rotation. After restoring one, reconcile first and then run the clean-up.
+To undo: disable the timer **first**, then roll back the code. PR #51 has no `cleanup` command, so an enabled timer would fail every night. Deleted rows are not restored, and nothing uses them. Older snapshots keep them until rotation. After restoring one, reconcile first and then run the clean-up.
 
-**Handoff to `langstudyguard-web`** (not edited here). The Privacy Notice must keep describing the behaviour in Sections 1.1 and 1.2 until the clean-up runs on the server. After that, and only with the approved values, it can say: with a clean-up that runs every day, codes and unfinished registrations are removed within two days after they expire, expired sessions within a day, limit records within two days after the request, and daily usage counts within 16 days. Backups can hold older copies. Give no log period before L1 and L2 are decided and applied. This is input for the notice, not legal approval.
+**Handoff to `langstudyguard-web`** (not edited here). The Privacy Notice must keep describing the behaviour in Sections 1.1 and 1.2 as they are now. The technical conditions for more precise wording are met since 2026-12-23, but whether the live notice was changed is not recorded here. With legal review it can say: with a clean-up that runs every day, codes and unfinished registrations are removed within two days after they expire, expired sessions within a day, limit records within two days after the request, and daily usage counts within 16 days. Backups can hold older copies. The 14 days may be given only for the account service log, not for all logs. This is input for the notice, not legal approval.
 
 ## 2. Access and erasure requests
 
@@ -173,7 +177,7 @@ To undo: disable the timer and roll back the code. Deleted rows are not restored
 ### 2.2 Intake
 
 1. Requests arrive as a row in `data_requests` (from a signed-in user) or as an email. **The server sends the Owner no alert.** Check both at least weekly with the read-only query in the runbook, Section 6.
-2. Write each request in the **private request log**: reference, date received, route, type, user ID, deadline, identity check, actions, date closed. Do this first: erasure deletes the `data_requests` row, so this log is the only remaining proof.
+2. Write each request in the **private request log**: reference, date received, route, type, user ID, deadline, identity check, actions, date closed. Do this first: erasure deletes the `data_requests` row, so this log is the only remaining proof. Keep it minimal, without copies of exported data, and remove an entry 24 months after it is closed unless a reason to keep it is recorded (Owner decision D5).
 3. Confirm receipt.
 
 ### 2.3 Identity check
@@ -230,7 +234,11 @@ The EU "Digital Omnibus" proposal would change these breach rules. In October 20
 
 ## 4. Yearly check
 
-Every 12 months, and before registration opens: register and legal bases; both legitimate-interest assessments, including the erased-account review; provider and transfer checklist; Section 1 against the current code; open requests, breaches and archives.
+Every 12 months (registration opened on 2026-12-23; whether this check was done before it is not recorded): register and legal bases; both legitimate-interest assessments, including the erased-account review; provider and transfer checklist; Section 1 against the current code; open requests, breaches and archives.
+
+**Inactive accounts (Owner decision D6):** review by hand after 12 months without activity. If deletion is planned, tell the person at least 30 days before, and then use the erasure procedure in Section 2.5. Nothing is deleted automatically. A way to find these accounts has not been written or tested.
+
+**Older accounts without an 18+ confirmation (D7):** handle each one separately. Never set the confirmation for someone or backdate it.
 
 ## 5. Manual removal of pre-upgrade archives
 
@@ -245,6 +253,7 @@ Every 12 months, and before registration opens: register and legal bases; both l
 | Archive | Verified | Due |
 |---|---|---|
 | `20261222-085348-RuWYvM` (PR #51) | 2026-12-22 | **2027-01-21** |
+| `20261222-210514-GGwjP4` (PR #55) | 2026-12-22, to be confirmed by the Owner | **2027-01-21** |
 | Older archives, including PR #50 | Date to be taken from the Owner's records | Verification date + 30 days |
 
 **Holds.** The Owner may postpone for one of these reasons only, written in the private archive log with a new review date at most 30 days ahead:

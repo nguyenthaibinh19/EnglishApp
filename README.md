@@ -11,7 +11,7 @@ The current public release, v1.8.0, is a local-first study application with acco
 The test badge is the older v1.5.0 checkpoint. Results for v1.8.0 are in its [release record](.ai/plans/DESKTOP-v1.8.0-RELEASE.md). This repository does not publish a continuously updated CI status.
 
 - [GitHub Releases](https://github.com/nguyenthaibinh19/EnglishApp/releases)
-- [Installation](#9-getting-started)
+- [Installation](#getting-started)
 - Website, account and API host: [https://langstudyguard.com](https://langstudyguard.com)
 - [Documentation](.ai/README.md) and [project overview](docs/PROJECT_OVERVIEW.md)
 
@@ -43,7 +43,7 @@ The current release includes:
 - AI sentence feedback and AI-generated reading exercises, called through the account server. The desktop build does not contain an API key.
 - Listening practice that uses compatible Windows voices already installed on the PC. A missing voice makes listening unavailable for that language only. The product does not claim that all seven languages have a voice on every computer, and it does not fall back to another language or to an online voice.
 - Local-first storage. Study remains possible without a network.
-- Account synchronization: an offline outbox, explicit conflict handling, and idempotent progress events. Guest data stays on the PC.
+- Account synchronization: an offline outbox, explicit conflict handling, and idempotent progress events. While you are signed in, synchronization is automatic and has no separate switch. It includes your exact answers, also those given offline before the connection returned. Guest data stays on the PC.
 - Optional screen lock. The learner can turn it on or off in Settings. It stays off until the learner confirms an emergency code on that computer. The code is protected with Windows DPAPI and is not shipped in the download.
 - Fox reminders. If the learner agrees, now and then a fox cycles along the top of the screen with a word from the learner's list. While this is on, closing the window leaves the app running behind an icon in the notification area.
 - One running copy at a time: opening the app again brings the open window forward.
@@ -169,7 +169,7 @@ Google Drive off-box backup is not operational. This page does not report privat
 2. Download `langstudyguard.zip` from that release.
 3. Extract it and start `langstudyguard.exe`.
 
-The executable is unsigned. Windows may say the publisher is unknown. Download the zip only from this repository's GitHub Releases. This project does not ask you to disable Windows security checks.
+The executable is unsigned. Windows may say the publisher is unknown. Download the zip only from this repository's GitHub Releases or with the download button on langstudyguard.com, which gives the same GitHub file. This project does not ask you to disable Windows security checks.
 
 On first launch the app copies itself under `%LOCALAPPDATA%\langstudyguard\` and can add a Startup entry. It also adds itself to the Start Menu and asks whether to add a desktop icon. A later release is offered inside the app. Accepting it replaces the installed program and leaves the local study data in place. Starting a downloaded file does not replace an installed copy.
 

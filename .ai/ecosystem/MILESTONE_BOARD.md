@@ -8,7 +8,7 @@ Preserve ACCEPTED ≠ COMMITTED ≠ MERGED ≠ DEPLOYED.
 
 | Milestone | Status | Notes |
 |---|---|---|
-| Phase 18B.8 monitoring | CLOSED — Leader Accepted | Cloud Sync still OFF |
+| Phase 18B.8 monitoring | CLOSED — Leader Accepted | Cloud Sync was OFF then |
 | Phase 18B.9 off-box | **OPEN** | Production NOT READY; inactive VPS packaging installed (reported 2026-11-19); one read-only executable-path audit OWNER APPROVED, NOT YET RUN; Issue #8 |
 | D5A2D0-P1 source import | CLOSED — accepted import-only | Branch `phase18b9/d5a2d0-p1-source-import` @ `98b590e`; **not merged** |
 | D5A2D2 WSL isolation | **OVERALL FAIL** | Formal A/D/E not proven; do not reclassify |
@@ -31,7 +31,7 @@ Preserve ACCEPTED ≠ COMMITTED ≠ MERGED ≠ DEPLOYED.
 |---|---|
 | GOV-0B2 documentation standard | System Architect Accepted on review branch `gov0b2/web-documentation-standard` @ `c1296181`; **not merged** to `main` (`c17c218`) |
 | W1.3 hybrid redesign | Owner Approved on feature branch @ `b0b5c8a1`; **not merged** to `main` |
-| Website production deploy | **NOT AUTHORIZED** |
+| Website production deploy | Deployed later by the Owner ([deployment_state.md](../deployment_state.md)) |
 
 ChatGPT receives Web **milestone summaries** only, unless shared contracts/security escalate. Day-to-day: Product Owner → Antigravity Web.
 

@@ -4,6 +4,8 @@
 
 Historical D5A2D2/D5A2D3 **FAIL** preserved. Drive **NOT CONFIGURED**. Cloud Sync **OFF**. Production **NOT READY**.
 
+> **Note (2026-12-25):** production Cloud Sync has been turned on since this was written ([deployment_state.md](../deployment_state.md)).
+
 ## Problem (observed)
 
 - `/opt/language-guard` is `guard:guard 0755` and writable by `guard` (not sticky).

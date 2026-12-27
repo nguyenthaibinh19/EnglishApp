@@ -11,6 +11,7 @@ They do not own product position or design:
 | Subject | Authority |
 |---|---|
 | Position snapshot | [`../current_state.md`](../current_state.md) |
+| What is merged, released and deployed | [`../deployment_state.md`](../deployment_state.md) |
 | Latest coordination checkpoint | [`ACTIVE_HANDOFF.md`](ACTIVE_HANDOFF.md) |
 | Cross-repo governance | [`../ecosystem/README.md`](../ecosystem/README.md) |
 | Rules that must hold | [`../invariants.md`](../invariants.md) |
@@ -26,7 +27,7 @@ Documentation checkpoints are standing owner authorization as of 2026-11-16. The
 
 ## Reading order
 
-1. [`../current_state.md`](../current_state.md)
+1. [`../current_state.md`](../current_state.md) and [`../deployment_state.md`](../deployment_state.md)
 2. [`ACTIVE_HANDOFF.md`](ACTIVE_HANDOFF.md)
 3. [`../invariants.md`](../invariants.md)
 4. [`AI_AGENT_WORKFLOW.md`](AI_AGENT_WORKFLOW.md)

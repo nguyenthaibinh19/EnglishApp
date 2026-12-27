@@ -1,6 +1,8 @@
 # Deploy runbook: monitoring (PR #54) and privacy maintenance (PR #55)
 
-> **Status: prepared, NOT executed.** Owner-only, over SSH. This document does not authorize a deployment. No agent has production access. Rehearsed on 2026-12-22 with synthetic data in a container without systemd (see "What was not rehearsed").
+> **Status: EXECUTED by the Owner on 2026-12-22. History and pattern, do not run it again.** Result and limits: [deployment_state.md](../deployment_state.md). The blocks expect the old backend (`OLD`) and stop or mislead on today's server. The text below is unchanged apart from notes marked "Update". Owner-only; no agent has production access. Rehearsed before the deployment with synthetic data in a container without systemd (see "What was not rehearsed").
+>
+> **Update, before any use as a pattern:** the account service now logs to its own namespace, so its log needs `journalctl --namespace=language-guard`. Before a rollback with Section 2E, stop and disable `language-guard-cleanup.timer`, because PR #51 has no `cleanup` command.
 
 Two components, deployed and rolled back **separately**. Do Part 1, wait for its scheduled check, then do Part 2. Either part can stay deployed when the other is rolled back.
 
@@ -291,6 +293,8 @@ Expect `ROLLBACK_COMPLETE`. PR #51 keeps every identity-ledger protection, so ac
 
 ## 3. Later steps that need their own approval
 
+> **Update:** R1, R2 and L1 (14 days) were carried out by the Owner. E1 was not. L2 is open for Caddy's error log. Details: [GDPR_OPERATIONS.md](GDPR_OPERATIONS.md) Section 1.4.
+
 1. **R1, first real deletion.** After the Owner approves the values and the counts from 2D, and with a good snapshot from the same day: the 2D command with `--apply`, then 2D again. Counts must be 0, apart from rows that expired in between. Deleted rows do not come back.
 2. **R2, automatic clean-up.** Only after step 1 was checked and with a **separate** approval: [GDPR_OPERATIONS.md](GDPR_OPERATIONS.md) Section 1.4. Until then `systemctl list-unit-files 'language-guard-cleanup*'` must list nothing.
 3. **E1, L1, L2:** not prepared for execution here.
@@ -309,6 +313,6 @@ sudo journalctl -u language-guard-health-report.service -u language-guard-health
 
 ## 5. What to report
 
-The output of 1A, 1D, 2A (compatibility), 2C, 2D and Section 4, the `$BACKUP` path, and any `STOP`. Leave out `.env`, addresses and message bodies. GDPR-RET-01, GDPR-ERASE-01 and GDPR-LOG-01 stay **OPEN** until the Tech Lead accepts this production evidence and the open decisions are made.
+The output of 1A, 1D, 2A (compatibility), 2C, 2D and Section 4, the `$BACKUP` path, and any `STOP`. Leave out `.env`, addresses and message bodies. GDPR-RET-01, GDPR-ERASE-01 and GDPR-LOG-01 stay **OPEN** until the Tech Lead accepts this production evidence and the open decisions are made. (Update: the technical parts are deployed; what is left is in GDPR_OPERATIONS.md Section 1.3.)
 
 **What was not rehearsed:** real systemd units and timers, sandboxing, Caddy, the public address, Telegram, email, and the live versions of Python, SQLite and the databases.
