@@ -201,8 +201,8 @@ class AccountPanel:
             status_text = config.ui(f"Đang đăng nhập: {name}", f"Signed in as {name}")
         else:
             status_text = config.ui("Bạn chưa đăng nhập", "You are not signed in")
-        friendly = account_session.friendly_sync(sync_label)
-        sync_text = f"{friendly.short}. {friendly.sentence}".replace("….", "…")
+        short = account_session.friendly_sync(sync_label).short
+        sync_text = f"{short}. {account_session.sync_sentence(sync_label)}".replace("….", "…")
         # A test build must never pass for the real one, so it names its backend.
         detail_text = ""
         if ui_foundation.environment_badge(identity):

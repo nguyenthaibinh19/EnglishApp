@@ -17,7 +17,7 @@ def native(request, monkeypatch):
     return request.param
 
 
-STATES = ("Synced", "Pending", "Offline", "Conflict", "Guest / Disabled", "Unavailable", "???", "")
+STATES = ("Synced", "Partial", "Pending", "Offline", "Conflict", "Guest / Disabled", "Unavailable", "???", "")
 
 
 def test_only_synced_claims_the_account_has_the_data(native):

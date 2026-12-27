@@ -344,6 +344,8 @@ The indicator describes confirmed local state:
 | Offline | The worker cannot reach the server. Local study continues. The account database still commits new events. |
 | Conflict / Action required | A reused `event_id` did not match, an equal `state_version` carried different snapshot content, a page failed validation, a legacy source was truncated or replaced, a replacement overlap is waiting for reconciliation, or a vocabulary revision conflicted. Any one of these blocks Synced. Stored attempts and the newer confirmed snapshot stay. The learner can open the item. An over-long answer is this state for that event, not an endless retry. Ordinary sync does not ask for a click. |
 
+**Proposed amendment (2026-12-26, pending Tech Lead review):** an over-long answer, or one that the server refuses with HTTP 400, has its own state "Partly synced" instead of "Conflict / Action required". It still blocks Synced and is not retried endlessly. Its outbox row stays `pending`, later answers are uploaded without it, and it stops setting the local schedule once the account has a later answer for that word. [Behavior and trade-offs](../plans/OVERSIZED-ANSWER-SYNC.md).
+
 ## Security and operational gates
 
 ADR-022 does not pass the Phase 18B.3 gates and does not replace them. Before any production progress sync:
