@@ -40,7 +40,7 @@ Public-safe remote observations (2026-11-17, D5A2D3 Stage 0; do not treat branch
 | `origin/gov0b2/web-documentation-standard` | `c1296181` | **not** ancestor of main (not merged) |
 | `origin/feature/w1.3-hybrid-redesign` | `b0b5c8a1` | **not** ancestor of main (not merged) |
 
-Website production deployment remains **NOT AUTHORIZED**. GOV-0B2 documentation was accepted by the System Architect on the review branch; that acceptance is not a merge or deploy.
+Superseded: the Owner has since deployed the website ([deployment_state.md](../deployment_state.md)). When this entry was written, website production deployment was **NOT AUTHORIZED**. GOV-0B2 documentation was accepted by the System Architect on the review branch; that acceptance is not a merge or deploy.
 
 ### AI — langstudyguard-ai
 

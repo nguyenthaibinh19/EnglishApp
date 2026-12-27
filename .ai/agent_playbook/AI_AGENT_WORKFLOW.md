@@ -92,7 +92,7 @@ Never blur: prepared ≠ committed ≠ pushed ≠ installed ≠ enabled ≠ oper
 ## 7. Project-specific non-negotiables (verify against current invariants)
 
 - Windows desktop is local-first; production AI credentials remain server-side.
-- Production Cloud Sync: last **reported** controlled-pilot observation was **ON** (2026-11-24) and was **not rechecked** (2026-11-27). That is historical observation, not a fresh verified status and not authorization for further activation. Do not enable timers or change `STUDY_SYNC_ENABLED` without an explicit Owner milestone; disabled Sync routes must not create `study_sync.db` when Sync is meant to stay inactive.
+- Production Cloud Sync is **ON** (Owner-confirmed 2026-12-22, [deployment_state.md](../deployment_state.md)). That is not authorization for a change: do not touch its timers or `STUDY_SYNC_ENABLED` without an explicit Owner milestone. Disabled Sync routes must not create `study_sync.db` when Sync is meant to stay inactive.
 - Accounts backup timer and `accounts.db` are protected from incidental Sync work.
 - Production Sync backups on the same VPS are **not** off-box recovery; 18B.9 is separate.
 - `setup.sh` is not the tool for a controlled narrow production deploy.
@@ -110,7 +110,7 @@ See `ENGINEERING_AND_DIFF_STANDARD.md` for coding/review standards. See [CHAT_HA
 
 1. Read [`.ai/current_state.md`](../current_state.md), then the roadmap, invariants, and the ADR for the task.
 2. In the worktree named by the brief, run `git rev-parse HEAD`, `git branch --show-current`, and `git status --short`. Uncommitted files are part of the baseline when the brief says so.
-3. Treat three trees as different facts: this worktree, GitHub `main` (`git ls-remote origin refs/heads/main` when a push or deploy is in scope), and the deployed VPS source SHA in `current_state.md`. A matching Git SHA does not mean the VPS is running it.
+3. Treat three trees as different facts: this worktree, GitHub `main` (`git ls-remote origin refs/heads/main` when a push or deploy is in scope), and the deployed backend source in [`deployment_state.md`](../deployment_state.md). A published desktop release is a fourth fact. **A merged commit, a published release and a deployed backend are separate states;** none proves another. Before you recommend a deployment, check that record. After the Owner confirms one, update it the same day, with date and provenance.
 4. Prefer code, tests, ADRs, and dated evidence over a chat summary. If they disagree, name the disagreement and stop before "correcting" production.
 5. Update `.ai/` in the same authorized change when a phase, architecture rule, operational state, or safety fix changes. A dated handoff is an immutable snapshot. `ACTIVE_HANDOFF.md` is the rolling coordination checkpoint. Neither overrides `current_state.md`. No agent may invent an Owner or Architect decision.
 6. Report commands, counts, skips, SHAs, and what was not run. Label `UNVERIFIED` when the evidence was not read.

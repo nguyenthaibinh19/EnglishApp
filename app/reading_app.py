@@ -17,6 +17,7 @@ import ai_teacher
 import brand
 import config
 import dictionary
+import online_translation_ui
 import lemmatizer
 import reading_source
 import street_scene
@@ -1257,8 +1258,12 @@ class ReadingApp:
                     _set_ai_btn_enabled(True)
                     raise
 
-            def _lookup_target(query_word: str, q_source: str, q_native: str):
-                return dictionary.lookup_with_headword(query_word, q_source, q_native)
+            def _lookup_target(query_word: str, q_source: str, q_native: str, permit):
+                if permit is None:
+                    return dictionary.lookup_with_headword(query_word, q_source, q_native)
+                return dictionary.lookup_with_headword(
+                    query_word, q_source, q_native, permit=permit
+                )
 
             def _report_headword_mismatch(snap: _PopupRequestSnapshot, matched_headword: str, glosses: list) -> None:
                 """Uniform B1 behavior for both Translate and Save on lexical headword mismatch."""
@@ -1311,11 +1316,14 @@ class ReadingApp:
                     if _is_snapshot_valid(snap):
                         result_label.configure(text=str(error))
 
-                ui_common.run_async(
+                online_translation_ui.run_lookup(
                     pop,
-                    lambda q=snap.requested_word, s=snap.source, n=snap.native: _lookup_target(q, s, n),
+                    lambda permit: _lookup_target(
+                        snap.requested_word, snap.source, snap.native, permit
+                    ),
                     show,
                     failed,
+                    lambda: _is_snapshot_valid(snap),
                 )
 
             def translate_sentence():
@@ -1343,11 +1351,14 @@ class ReadingApp:
                     if not state["closed"] and _scope_is_current():
                         result_label.configure(text=str(error))
 
-                ui_common.run_async(
+                online_translation_ui.run_lookup(
                     pop,
-                    lambda s=source, n=native: dictionary.translate_sentence(sentence, s, n),
+                    lambda permit: dictionary.translate_sentence(
+                        sentence, source, native, permit=permit
+                    ),
                     show,
                     failed,
+                    lambda: not state["closed"] and _scope_is_current(),
                 )
 
             def _report_duplicate(dup: lemmatizer.DuplicateCheckResult, target_word: str) -> bool:
@@ -1498,11 +1509,14 @@ class ReadingApp:
                     if _is_snapshot_valid(snap):
                         result_label.configure(text=str(error))
 
-                ui_common.run_async(
+                online_translation_ui.run_lookup(
                     pop,
-                    lambda q=snap.requested_word, s=snap.source, n=snap.native: _lookup_target(q, s, n),
+                    lambda permit: _lookup_target(
+                        snap.requested_word, snap.source, snap.native, permit
+                    ),
                     show,
                     failed,
+                    lambda: _is_snapshot_valid(snap),
                 )
 
             pop._word_var = word_var

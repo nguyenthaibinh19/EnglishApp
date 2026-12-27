@@ -41,7 +41,7 @@ Still forbidden without a separate Owner/Leader brief:
 - Merge of offbox source-import branch without explicit decision
 - Claiming Google Drive configured or production off-box ready
 
-Current preserved gates: Phase 18B.9 **OPEN**; production **NOT READY**; Drive **NOT CONFIGURED**; Cloud Sync **OFF**; D5A2D2 **FAIL**.
+Preserved gates: Phase 18B.9 **PAUSED, NOT CLOSED**; Drive **NOT CONFIGURED**; D5A2D2 **FAIL**. Cloud Sync is **on**, and every change to it stays Owner-gated ([deployment_state.md](../deployment_state.md)).
 
 ## Domain / API protection
 

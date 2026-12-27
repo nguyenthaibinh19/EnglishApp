@@ -3,20 +3,35 @@
 Tiếng Anh: một file SQLite WikDict (CC BY-SA) cho đúng ngôn ngữ đang học.
 Tiếng Việt: WikDict không có bản Việt, nên tra trực tuyến rồi lưu kết quả
 trên máy. Lần sau cùng một từ không cần gọi mạng nữa.
+
+Tra trực tuyến (MyMemory) cần hai điều kiện: ``ONLINE_LOOKUP_ENABLED`` và người học
+đã cho phép (``online_translation``). App không tự tra trực tuyến khi không ai bấm nút.
 """
 
 import json
 import os
 import sqlite3
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 
 import languages
+import online_translation
 from text_utils import fold_accents, normalize, without_article, without_elision
 
 WIKIDICT_VERSION = "2_2026-06"
 _USER_AGENT = "LanguageGuard/1.0"
+
+# May the app use MyMemory at all? The Owner decided on 2026-12-26 that it may, for learners
+# who have allowed it. That is about operation only: the legal assessment (decision D3) is
+# still pending. False stops every request, whatever the learner has allowed. This is a
+# source constant on purpose: no setting, environment variable or account can change it.
+ONLINE_LOOKUP_ENABLED = True
+
+_sending = set()  # online lookups on their way, so a second click does not send again
+_sending_lock = threading.Lock()
 
 # Đuôi hay gặp khi từ trong bài đã bị chia. Tra dạng gốc nếu dạng đủ không có.
 _SUFFIXES = {
@@ -34,6 +49,22 @@ class DictionaryError(Exception):
     pass
 
 
+class OnlineLookupUnavailable(DictionaryError):
+    """Not saved on this computer, and MyMemory is switched off for everybody."""
+
+
+class OnlineLookupNeedsPermission(DictionaryError):
+    """Not saved on this computer, and this learner has not allowed online lookups."""
+
+
+class OnlineLookupOutdated(DictionaryError):
+    """Another person or another sign-in is in use than when the button was pressed."""
+
+
+class OnlineLookupBusy(DictionaryError):
+    """The same text is already on its way."""
+
+
 def _msg(vi: str, en: str) -> str:
     import config
 
@@ -49,9 +80,167 @@ def dict_dir() -> str:
 
 
 def pack_path(source: str, native: str) -> str:
+    """The downloaded English file, or the Vietnamese meanings saved by older versions."""
     if native == "en":
         return os.path.join(dict_dir(), f"{source}-en.sqlite3")
-    return os.path.join(dict_dir(), f"{source}-vi.sqlite")
+    return os.path.join(dict_dir(), _words_file(source))
+
+
+# ---------- translations saved from the online service ----------
+#
+# Each account and Guest has its own folder. Versions up to 1.8.0 kept one set of files
+# directly in ``dict_dir()`` for everybody. Nobody can tell who looked up what in those, so
+# they stay readable for everybody, are never written, and go only when a learner says so.
+
+_SIDECARS = ("-journal", "-wal", "-shm")  # SQLite may leave these behind; they hold text too
+
+# {(owner, language)}: when that person last deleted these translations. A lookup that was
+# started earlier may still show its answer, but must not save it again.
+_deleted_at = {}
+
+
+def _words_file(source: str) -> str:
+    return f"{source}-vi.sqlite"
+
+
+def _phrases_file(source: str, native: str) -> str:
+    return f"{source}-{native}.phrases.sqlite"
+
+
+def _own_dir() -> str:
+    """The folder of the person using the app, or empty when the account is not known."""
+    who = online_translation.owner()
+    return os.path.join(dict_dir(), "people", who.replace(":", "-")) if who else ""
+
+
+@contextmanager
+def _open_saved(table: str, name: str):
+    """Read-only connections to the saved files called ``name``: the learner's own first."""
+    connections = []
+    try:
+        for folder in (_own_dir(), dict_dir()):
+            path = os.path.join(folder, name) if folder else ""
+            if not os.path.isfile(path):
+                continue
+            connection = sqlite3.connect(path)
+            connections.append(connection)
+            connection.execute("PRAGMA query_only = ON")
+            if not connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+            ).fetchone():
+                connections.pop().close()
+        yield connections
+    except sqlite3.Error as error:
+        raise DictionaryError(_msg(
+            f"Không đọc được từ điển đã lưu: {error}",
+            f"Couldn't read the saved dictionary: {error}",
+        )) from error
+    finally:
+        for connection in connections:
+            connection.close()
+
+
+def _saved_meaning(connections: list, word: str) -> str:
+    for connection in connections:
+        row = connection.execute("SELECT gloss FROM gloss WHERE word = ?", (word,)).fetchone()
+        if row and row[0]:
+            return row[0]
+    return ""
+
+
+def _save(name: str, table: str, key: str, text: str, gloss: str):
+    folder = _own_dir()
+    if not folder:
+        return
+    os.makedirs(folder, exist_ok=True)
+    connection = sqlite3.connect(os.path.join(folder, name))
+    try:
+        connection.execute(f"CREATE TABLE IF NOT EXISTS {table}({key} TEXT PRIMARY KEY, gloss TEXT)")
+        connection.execute(
+            f"INSERT OR REPLACE INTO {table}({key}, gloss) VALUES (?, ?)", (text, gloss)
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def _translation_files(folder: str, sources=None) -> list:
+    """``[database, sidecar, ...]`` for each saved translation file. Nothing else is listed."""
+    if not folder:
+        return []
+    found = []
+    for source in languages.codes() if sources is None else sources:
+        for name in (
+            _words_file(source),
+            _phrases_file(source, "vi"),
+            _phrases_file(source, "en"),
+        ):
+            path = os.path.join(folder, name)
+            files = [path + ending for ending in ("", *_SIDECARS)]
+            files = [each for each in files if os.path.isfile(each)]
+            if files:
+                found.append(files)
+    return found
+
+
+def _delete(databases: list):
+    """Delete as many as possible, then raise the first problem.
+
+    The sidecars of a database that stays are kept: SQLite may need them to repair it.
+    """
+    problem = None
+    for files in databases:
+        for path in files:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                problem = problem or error
+                break
+    if problem is not None:
+        raise problem
+
+
+def has_own_translations() -> bool:
+    return bool(_translation_files(_own_dir()))
+
+
+def has_shared_translations() -> bool:
+    return bool(_translation_files(dict_dir()))
+
+
+@contextmanager
+def _still_asked_by(asked_by):
+    """No sign-in and no saving of an answer can come between this check and the deletion."""
+    with online_translation.no_changes():
+        if online_translation.context() != asked_by:
+            raise permission_error(asked_by)
+        yield
+
+
+def _delete_own(sources: list):
+    who = online_translation.owner()
+    now = online_translation.moment()
+    for source in sources:
+        _deleted_at[who, source] = now
+    _delete(_translation_files(_own_dir(), sources))
+
+
+def clear_own_translations(asked_by) -> None:
+    """Delete what the person of ``asked_by`` (an ``online_translation.Context``) saved.
+
+    Raises ``OnlineLookupOutdated``, and deletes nothing, when the person or the sign-in has
+    changed. Raises OSError when a file could not be deleted.
+    """
+    with _still_asked_by(asked_by):
+        _delete_own(languages.codes())
+
+
+def clear_shared_translations(asked_by) -> None:
+    """Delete the translations of older versions, for everybody. Raises as above."""
+    with _still_asked_by(asked_by):
+        _delete(_translation_files(dict_dir()))
 
 
 def probe_word(source: str) -> str:
@@ -129,24 +318,17 @@ def has_headword(word: str, source: str) -> bool:
         finally:
             if connection is not None:
                 connection.close()
-    vi_path = pack_path(source, "vi")
-    if os.path.isfile(vi_path):
-        connection = None
-        try:
-            connection = sqlite3.connect(vi_path)
-            for probe in probe_keys:
-                row = connection.execute(
-                    "SELECT 1 FROM gloss WHERE word = ? LIMIT 1",
-                    (probe,),
+    try:
+        with _open_saved("gloss", _words_file(source)) as saved:
+            return any(
+                connection.execute(
+                    "SELECT 1 FROM gloss WHERE word = ? LIMIT 1", (probe,)
                 ).fetchone()
-                if row is not None:
-                    return True
-        except sqlite3.Error:
-            pass
-        finally:
-            if connection is not None:
-                connection.close()
-    return False
+                for connection in saved
+                for probe in probe_keys
+            )
+    except DictionaryError:
+        return False
 
 
 def _direct_lookup_keys(word: str, source: str, *, extra_keys: list = None) -> list:
@@ -261,7 +443,7 @@ def lookup_wikdict_with_headword(
 
 
 def lookup_with_headword(
-    word: str, source: str, native: str, *, extra_keys: list = None
+    word: str, source: str, native: str, *, extra_keys: list = None, permit=None
 ) -> tuple[str, list]:
     """Conservative ``lookup()`` returning ``(matched_headword, glosses)``."""
     if not word or source == native:
@@ -279,63 +461,38 @@ def lookup_with_headword(
     direct_keys = _direct_lookup_keys(word, source, extra_keys=extra_keys)
     if not direct_keys:
         return "", []
-    path = pack_path(source, "vi")
-    if os.path.isfile(path):
-        connection = None
+    with _open_saved("gloss", _words_file(source)) as saved:
+
+        def _query_vi(key: str) -> list:
+            return split_glosses(_saved_meaning(saved, key))[:6]
+
+        for key in direct_keys:
+            glosses = _query_vi(key)
+            if glosses:
+                return key, glosses
+
         try:
-            connection = sqlite3.connect(path)
-            connection.execute("CREATE TABLE IF NOT EXISTS gloss(word TEXT PRIMARY KEY, gloss TEXT)")
+            import lemmatizer
 
-            def _query_vi(key: str) -> list:
-                row = connection.execute(
-                    "SELECT gloss FROM gloss WHERE word = ?", (key,)
-                ).fetchone()
-                return split_glosses(row[0])[:6] if row and row[0] else []
+            def _vi_has_headword(cand: str, _lang: str) -> bool:
+                raw_c = str(cand or "").strip()
+                norm_c = normalize(raw_c)
+                probes = [raw_c, norm_c] if raw_c and raw_c != norm_c else [norm_c]
+                return any(p and _saved_meaning(saved, p) for p in probes)
 
-            for key in direct_keys:
-                glosses = _query_vi(key)
-                if glosses:
-                    return key, glosses
-
-            try:
-                import lemmatizer
-
-                def _vi_has_headword(cand: str, _lang: str) -> bool:
-                    raw_c = str(cand or "").strip()
-                    norm_c = normalize(raw_c)
-                    probes = [raw_c, norm_c] if raw_c and raw_c != norm_c else [norm_c]
-                    for p in probes:
-                        if p and connection.execute(
-                            "SELECT 1 FROM gloss WHERE word = ? LIMIT 1",
-                            (p,),
-                        ).fetchone() is not None:
-                            return True
-                    return False
-
-                resolved = lemmatizer.resolve_lemma(
-                    word, source, headword_exists=_vi_has_headword
-                )
-                if resolved.changed and resolved.lemma:
-                    for key in _direct_lookup_keys(resolved.lemma, source):
-                        glosses = _query_vi(key)
-                        if glosses:
-                            return key, glosses
-            except Exception:
-                pass
-        except sqlite3.Error as error:
-            raise DictionaryError(_msg(
-                f"Không đọc được từ điển đã lưu: {error}",
-                f"Couldn't read the saved dictionary: {error}",
-            )) from error
-        finally:
-            if connection is not None:
-                connection.close()
+            resolved = lemmatizer.resolve_lemma(word, source, headword_exists=_vi_has_headword)
+            if resolved.changed and resolved.lemma:
+                for key in _direct_lookup_keys(resolved.lemma, source):
+                    glosses = _query_vi(key)
+                    if glosses:
+                        return key, glosses
+        except Exception:
+            pass
     cloud_key = normalize(direct_keys[0])
-    glosses = _cloud_glosses(cloud_key, source, "vi")
-    if glosses:
-        _store_cache(source, cloud_key, glosses)
-        return cloud_key, glosses
-    return "", []
+    glosses = _cloud_glosses(
+        cloud_key, source, "vi", permit, lambda found: _store_cache(source, cloud_key, found)
+    )
+    return (cloud_key, glosses) if glosses else ("", [])
 
 
 def split_glosses(text: str) -> list:
@@ -381,6 +538,8 @@ def lookup_wikdict(path: str, word: str, source: str) -> list:
 def is_ready(source: str, native: str) -> bool:
     if source == native:
         return True
+    if native == "vi":
+        return True  # there is no Vietnamese file to download
     path = pack_path(source, native)
     if not os.path.isfile(path):
         return False
@@ -388,9 +547,7 @@ def is_ready(source: str, native: str) -> bool:
     if not word:
         return False
     try:
-        if native == "en":
-            return bool(lookup_wikdict(path, word, source))
-        return bool(_cached_glosses(path, [word]))
+        return bool(lookup_wikdict(path, word, source))
     except DictionaryError:
         return False
 
@@ -405,7 +562,7 @@ def install(source: str, native: str, on_progress=None):
         _install_wikdict(source, report)
         return
     if native == "vi":
-        _install_vietnamese(source, report)
+        report(1)  # nothing to download, and no sample word is looked up
         return
     raise DictionaryError(_msg(
         "Chỉ dịch được sang tiếng Việt hoặc tiếng Anh.",
@@ -423,19 +580,20 @@ def remove_pack(source: str, native: str):
                 pass
 
 
-def remove_language(source: str):
-    """Xóa mọi gói từ điển của một ngôn ngữ, cả bản tiếng Anh và bản tiếng Việt."""
-    for native in ("en", "vi"):
-        remove_pack(source, native)
-        phrase = _phrase_path(source, native)
-        if os.path.isfile(phrase):
-            try:
-                os.remove(phrase)
-            except OSError:
-                pass
+def remove_language(source: str, asked_by):
+    """Delete the English file and the saved translations that ``asked_by`` has of a language.
+
+    Translations of other people, and the shared ones of older versions, stay.
+    """
+    remove_pack(source, "en")
+    try:
+        with _still_asked_by(asked_by):
+            _delete_own([source])
+    except (OnlineLookupOutdated, OSError):
+        pass
 
 
-def translate_sentence(text: str, source: str, native: str) -> str:
+def translate_sentence(text: str, source: str, native: str, *, permit=None) -> str:
     """Dịch một câu sang ngôn ngữ gốc. Kết quả được lưu để lần sau không gọi mạng."""
     cleaned = " ".join((text or "").split())
     if len(cleaned) < 2 or source == native:
@@ -443,42 +601,27 @@ def translate_sentence(text: str, source: str, native: str) -> str:
     cached = _phrase_get(source, native, cleaned)
     if cached:
         return cached
-    glosses = _cloud_glosses(cleaned, source, native)
-    result = glosses[0] if glosses else ""
-    if result:
-        _phrase_put(source, native, cleaned, result)
-    return result
-
-
-def _phrase_path(source: str, native: str) -> str:
-    return os.path.join(dict_dir(), f"{source}-{native}.phrases.sqlite")
+    glosses = _cloud_glosses(
+        cleaned,
+        source,
+        native,
+        permit,
+        lambda found: _phrase_put(source, native, cleaned, found[0]),
+    )
+    return glosses[0] if glosses else ""
 
 
 def _phrase_get(source: str, native: str, text: str) -> str:
-    path = _phrase_path(source, native)
-    if not os.path.isfile(path):
-        return ""
-    connection = sqlite3.connect(path)
-    try:
-        connection.execute("CREATE TABLE IF NOT EXISTS phrase(text TEXT PRIMARY KEY, gloss TEXT)")
-        row = connection.execute("SELECT gloss FROM phrase WHERE text = ?", (text,)).fetchone()
-    finally:
-        connection.close()
-    return (row[0] if row else "") or ""
+    with _open_saved("phrase", _phrases_file(source, native)) as saved:
+        for connection in saved:
+            row = connection.execute("SELECT gloss FROM phrase WHERE text = ?", (text,)).fetchone()
+            if row and row[0]:
+                return row[0]
+    return ""
 
 
 def _phrase_put(source: str, native: str, text: str, gloss: str):
-    path = _phrase_path(source, native)
-    connection = sqlite3.connect(path)
-    try:
-        connection.execute("CREATE TABLE IF NOT EXISTS phrase(text TEXT PRIMARY KEY, gloss TEXT)")
-        connection.execute(
-            "INSERT OR REPLACE INTO phrase(text, gloss) VALUES (?, ?)",
-            (text, gloss),
-        )
-        connection.commit()
-    finally:
-        connection.close()
+    _save(_phrases_file(source, native), "phrase", "text", text, gloss)
 
 
 def learner_gloss(word: str, source: str = None) -> str:
@@ -496,8 +639,11 @@ def learner_gloss(word: str, source: str = None) -> str:
     return glosses[0] if glosses else ""
 
 
-def lookup(word: str, source: str, native: str) -> list:
-    """Tra một từ. Tiếng Anh đọc file đã tải. Tiếng Việt dùng bản lưu, thiếu thì gọi mạng."""
+def lookup(word: str, source: str, native: str, *, permit=None) -> list:
+    """Tra một từ. Tiếng Anh đọc file đã tải. Tiếng Việt dùng bản lưu, thiếu thì gọi mạng.
+
+    Chỉ gọi mạng khi có ``permit`` lấy từ ``online_translation.permit()`` lúc người học bấm.
+    """
     if not word or source == native:
         return []
     keys = lookup_keys(word, source)
@@ -514,14 +660,14 @@ def lookup(word: str, source: str, native: str) -> list:
     if native != "vi":
         return []
 
-    path = pack_path(source, "vi")
-    cached = _cached_glosses(path, keys)
-    if cached:
-        return cached
-    glosses = _cloud_glosses(keys[0], source, "vi")
-    if glosses:
-        _store_cache(source, keys[0], glosses)
-    return glosses
+    with _open_saved("gloss", _words_file(source)) as saved:
+        for key in keys:
+            glosses = split_glosses(_saved_meaning(saved, key))[:6]
+            if glosses:
+                return glosses
+    return _cloud_glosses(
+        keys[0], source, "vi", permit, lambda found: _store_cache(source, keys[0], found)
+    )
 
 
 def _install_wikdict(source: str, report):
@@ -580,63 +726,65 @@ def _index_wikdict(path: str):
         connection.close()
 
 
-def _install_vietnamese(source: str, report):
-    word = probe_word(source)
-    if not word:
-        raise DictionaryError(_msg(
-            "Không có từ mẫu để kiểm tra từ điển.",
-            "There is no sample word to check this dictionary.",
-        ))
-    report(0.3)
-    glosses = _cloud_glosses(word, source, "vi")
-    if not glosses:
-        raise DictionaryError(_msg(
-            f"Không tra được từ mẫu “{word}” sang tiếng Việt.",
-            f"Couldn't translate the sample word “{word}” into Vietnamese.",
-        ))
-    _store_cache(source, word, glosses)
-    report(1)
-
-
-def _cached_glosses(path: str, keys: list) -> list:
-    if not path or not os.path.isfile(path) or not keys:
-        return []
-    connection = None
-    try:
-        connection = sqlite3.connect(path)
-        connection.execute("CREATE TABLE IF NOT EXISTS gloss(word TEXT PRIMARY KEY, gloss TEXT)")
-        for key in keys:
-            row = connection.execute(
-                "SELECT gloss FROM gloss WHERE word = ?", (key,)
-            ).fetchone()
-            if row and row[0]:
-                return split_glosses(row[0])[:6]
-    except sqlite3.Error as error:
-        raise DictionaryError(_msg(
-            f"Không đọc được từ điển đã lưu: {error}",
-            f"Couldn't read the saved dictionary: {error}",
-        )) from error
-    finally:
-        if connection is not None:
-            connection.close()
-    return []
-
-
 def _store_cache(source: str, word: str, glosses: list):
-    path = pack_path(source, "vi")
-    connection = sqlite3.connect(path)
+    _save(_words_file(source), "gloss", "word", normalize(word), " | ".join(glosses))
+
+
+def permission_error(asked_by) -> DictionaryError:
+    """Why a lookup of ``asked_by`` (an ``online_translation.Context``) may not go on."""
+    if asked_by is not None and asked_by != online_translation.context():
+        return OnlineLookupOutdated(_msg(
+            "Tài khoản đang dùng đã thay đổi, nên app đã dừng lần dịch này. Hãy bấm lại.",
+            "The account in use has changed, so the app stopped this translation. "
+            "Please press the button again.",
+        ))
+    return OnlineLookupNeedsPermission(_msg(
+        "Không có sẵn trên máy này, và dịch trực tuyến đang tắt. Bạn có thể bật trong "
+        "Cài đặt, hoặc tự gõ nghĩa của từ.",
+        "Not saved on this computer, and online translation is off. You can turn it on in "
+        "Settings, or type the meaning of the word yourself.",
+    ))
+
+
+def _cloud_glosses(word: str, source: str, native: str, permit, save) -> list:
+    """The only place that contacts MyMemory. Both conditions come before the URL exists.
+
+    ``save`` keeps a found answer on this computer. It runs only while the permit holds and
+    the learner has not deleted these translations since the click.
+    """
+    asked_by = permit.context if permit is not None else None
+    if not ONLINE_LOOKUP_ENABLED:
+        raise OnlineLookupUnavailable(_msg(
+            "Không có sẵn trên máy này, và dịch trực tuyến tạm thời chưa dùng được. "
+            "Bạn có thể tự gõ nghĩa của từ.",
+            "Not saved on this computer, and online translation is temporarily unavailable. "
+            "You can type the meaning of the word yourself.",
+        ))
+    # A click after a deletion is a new lookup, also while the older one is on its way.
+    owner = asked_by.owner if asked_by is not None else ""
+    key = (owner, _deleted_at.get((owner, source)), word, source, native)
+    with _sending_lock:
+        if key in _sending:
+            raise OnlineLookupBusy(_msg("Đang dịch, bạn chờ một chút.", "Still translating."))
+        _sending.add(key)
     try:
-        connection.execute("CREATE TABLE IF NOT EXISTS gloss(word TEXT PRIMARY KEY, gloss TEXT)")
-        connection.execute(
-            "INSERT OR REPLACE INTO gloss(word, gloss) VALUES (?, ?)",
-            (normalize(word), " | ".join(glosses)),
-        )
-        connection.commit()
+        if not online_translation.is_valid(permit):
+            raise permission_error(asked_by)
+        permit.used = True
+        glosses = _ask_mymemory(word, source, native)
     finally:
-        connection.close()
+        with _sending_lock:
+            _sending.discard(key)
+    # A withdrawal, a sign-in or a deletion cannot come between these checks and the write.
+    with online_translation.holding(permit) as still_valid:
+        if still_valid:
+            if glosses and permit.clicked > _deleted_at.get((owner, source), 0):
+                save(glosses)
+            return glosses
+    raise permission_error(asked_by)
 
 
-def _cloud_glosses(word: str, source: str, native: str) -> list:
+def _ask_mymemory(word: str, source: str, native: str) -> list:
     query = urllib.parse.urlencode({"q": word, "langpair": f"{source}|{native}"})
     url = "https://api.mymemory.translated.net/get?" + query
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})

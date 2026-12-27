@@ -1,6 +1,6 @@
 # ADR-028 One look with the website, and plain words for learners
 
-Status: **Accepted.** Requested by the Owner and approved by the Tech Lead on 2026-12-23 (review of PR #57 at `6c06c20c774d`). The pull request itself is still under review. Amends one rule of [ADR-025](ADR-025-environment-identity-and-isolation.md); the rest of ADR-025 stands.
+Status: **Accepted.** Requested by the Owner and approved by the Tech Lead on 2026-12-23 (review of PR #57 at `6c06c20c774d`). The pull request was still under review then; it is merged and released in v1.7.0. Amends one rule of [ADR-025](ADR-025-environment-identity-and-isolation.md); the rest of ADR-025 stands.
 
 ## Context
 

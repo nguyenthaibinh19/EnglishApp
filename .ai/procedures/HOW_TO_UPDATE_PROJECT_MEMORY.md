@@ -13,8 +13,9 @@ Follow [KNOWLEDGE_LIFECYCLE.md](../agent_playbook/KNOWLEDGE_LIFECYCLE.md): keep 
 | Architecture / subsystem boundaries | [`architecture.md`](../architecture.md) and a new or existing ADR where appropriate |
 | Invariant / must-not-break rule | [`invariants.md`](../invariants.md) **and** corresponding tests |
 | Schema / persistence contracts | [`current_state.md`](../current_state.md) + relevant ADR and/or procedure (e.g. vocab schema) |
+| Published desktop release | [`deployment_state.md`](../deployment_state.md) + [`current_state.md`](../current_state.md) + the release record. A release does not deploy a backend |
 | Completed or current roadmap phase | [`current_state.md`](../current_state.md) + [`roadmap.md`](../roadmap.md) |
-| Deployed, enabled, or still blocked operations | [`current_state.md`](../current_state.md). Do not mark a plan milestone deployed because its source commit exists |
+| Deployed, enabled, or still blocked operations | [`deployment_state.md`](../deployment_state.md) only, with date and provenance; other files link to it. Update it the day the Owner confirms a deployment. Do not mark a plan milestone deployed because its source commit exists |
 | Windows install or Startup safety | [`current_state.md`](../current_state.md), [`invariants.md`](../invariants.md), and [ADR-023](../decisions/ADR-023-windows-installation-safety.md) |
 
 ## What does not belong in `.ai/`

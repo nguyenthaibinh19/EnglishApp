@@ -25,6 +25,7 @@ import fox_companion
 import install
 import language_setup
 import languages
+import online_translation
 import setup_wizard
 import single_instance
 import street_scene
@@ -442,10 +443,14 @@ class StudyMasterApp:
             ui_foundation.ctk_label(
                 activities, "", size=12, muted=True, wraplength=780
             ),
-            "Bấm Bỏ nếu bạn chưa muốn học một tiếng. Từ đã lưu vẫn còn, "
-            "chỉ từ điển phải tải lại khi bạn thêm lại tiếng đó.",
-            "Press Remove to pause a language. Your saved words stay. Only its "
-            "dictionary has to be downloaded again when you add it back.",
+            "Bấm Bỏ nếu bạn chưa muốn học một tiếng. Từ đã lưu và tiến độ vẫn còn. "
+            "Từ điển và các bản dịch của bạn cho tiếng đó trên máy này bị xóa. Các bản "
+            "dịch có thể không lấy lại được. Bản dịch từ phiên bản cũ vẫn còn, bạn có thể "
+            "xóa trong Cài đặt.",
+            "Press Remove to pause a language. Your saved words and progress stay. Its "
+            "dictionary and your saved translations are deleted from this PC. You may not "
+            "be able to get the translations back. Translations of older versions stay; "
+            "you can delete them in Settings.",
         ).pack(anchor="w", pady=(12, 0))
 
         self._build_language_rows()
@@ -734,10 +739,11 @@ class StudyMasterApp:
         self._refresh_status()
 
     def _remove_language(self, code: str):
+        asked_by = online_translation.context()
         result = config.remove_study_code(code)
         # Another device may have added it again since, and then its files are needed.
         if result == config.LANGUAGE_REMOVED and code not in config.study_codes():
-            dictionary.remove_language(code)
+            dictionary.remove_language(code, asked_by)
             if code in config.study_codes():
                 self._ensure_dictionary([(code, config.native_code())])
         chosen = config.study_codes()
@@ -933,8 +939,10 @@ class StudyMasterApp:
             if code != native and not dictionary.is_ready(code, native):
                 name = config.language_name(code)
                 warnings.append(config.ui(
-                    f"{name} chưa có từ điển. Bấm Bỏ rồi thêm lại để tải.",
-                    f"{name} has no dictionary yet. Press Remove, then add it again to download.",
+                    f"{name} chưa có từ điển. Bấm Bỏ rồi thêm lại để tải. "
+                    "Các bản dịch bạn đã lưu cho tiếng đó sẽ bị xóa.",
+                    f"{name} has no dictionary yet. Press Remove, then add it again to download. "
+                    "Your saved translations for it will be deleted.",
                 ))
             count = open_study_data(code).vocab.count()
             if count == 0:

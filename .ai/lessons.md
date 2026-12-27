@@ -76,3 +76,9 @@ Durable engineering lessons from Phases 1–14. Prefer these over repeating past
 - Pack buttons before long labels and decoration: Tk shortens what is packed last.
 - A test that waits on the main thread for a server thread in the same process can hang: if the garbage collector runs in the server thread, it destroys a leftover Tk font there, and Tk waits for the main thread. Seen in `test_login_api_compatibility.py` and `test_health_monitor.py`; adding any test file can move the timing. Check with `gc.collect()` on the main thread before the test. The app itself can freeze the same way when the window thread waits for a lock that a worker holds: since the B2 correction the app collects only on the window thread (`app/tk_lifetime.py`), which covers every lock. Tests and scripts that open a window without `main()` need `tk_lifetime.window_collection()` too. The older `config.pause_collection()` stays around the settings and preference locks. It counts pauses across threads; two independent pauses are not enough, because ending one ends the other (reproduced with real Tk on Linux).
 - On one Windows PC, opening Tk while pytest captures output sometimes failed, even for an empty window; `--capture=no` did not fail. Cause not known.
+
+## Deployment records (2026-12-25)
+
+- PR #54 and PR #55 were live on 2026-12-22, but `.ai/` still said "not deployed" three days later, in more than ten files. An agent reading them could have recommended a second deployment. Record the Owner's evidence the same day, in [deployment_state.md](deployment_state.md) only, and link to it from everywhere else.
+- "Merged", "released" and "deployed" drift apart quietly: `app/config.py` is part of both the desktop app and the backend set, so a desktop-only release changes a "backend file" on `main`.
+- After a service moves to its own journal namespace, `journalctl -u <unit>` without `--namespace` can return nothing. An empty result then looks like a clean check.
