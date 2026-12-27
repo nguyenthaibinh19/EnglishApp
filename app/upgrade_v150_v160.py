@@ -458,6 +458,8 @@ def demonstrate_rollback_compatibility(root: Path, *, language: str = "nl") -> U
                 "app/progress.py",
                 "app/attempt_history.py",
                 "app/vocab_identity.py",
+                "app/vocabulary_model.py",
+                "app/text_utils.py",
                 "app/config.py",
                 "app/srs.py",
                 "app/scheduler.py",

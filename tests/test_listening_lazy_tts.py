@@ -44,6 +44,7 @@ def _bare_studymaster() -> StudyMasterApp:
     app.listening_window = None
     app.vocab_window = None
     app.reading_window = None
+    app.sentence_window = None
     app.listening_unavailable = False
     app.listening_check_label = MagicMock()
     app.root = MagicMock()
