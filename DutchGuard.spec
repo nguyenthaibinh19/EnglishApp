@@ -5,8 +5,17 @@ Chạy: python -m PyInstaller DutchGuard.spec --noconfirm
 """
 
 import os
+import sys
 
 from PyInstaller.utils.hooks import collect_data_files
+
+# Stops the build unless the two bundled files are those of a valid production build.
+sys.path.insert(0, os.path.join(SPECPATH, "app"))
+import bundle_secrets
+
+sys.path.pop(0)
+
+bundle_secrets.assert_production_bundle(SPECPATH)
 
 _ctk_datas = collect_data_files("customtkinter")
 _ctk_dist = os.path.join(
