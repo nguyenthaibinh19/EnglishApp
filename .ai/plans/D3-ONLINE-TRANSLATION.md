@@ -39,7 +39,7 @@ No other translation service replaces MyMemory.
 - No clear yes means no: a damaged record, another notice version, an unknown account ID or an unreadable file. A damaged `settings.json` is left as it is.
 - A withdrawal counts at once. When it cannot be saved, it still counts until the app closes, and the learner is told.
 - Raise `online_translation.NOTICE_VERSION` when the notice changes in a way that needs a new yes. Version 2 added the retention and withdrawal sentences. Neither version was ever released, so the approved wording did not need version 3.
-- The Tech Lead approved the retention and withdrawal paragraphs as product text on 2026-12-26. They are used word for word, and the tests check them. **This is not a completed legal assessment**; that stays part of D3.
+- The Tech Lead approved the retention and withdrawal paragraphs as product text on 2026-12-26. They are used word for word, and the tests check them. On the same day the sentence about saying no and the setup sentence about typing or translating were approved too. **This is not a completed legal assessment**; that stays part of D3.
 
 ## The notice
 
@@ -62,21 +62,26 @@ The notice does not open while the screen is locked for study, because it could 
 
 A request that is already on its way cannot be called back.
 
-## Owner decision needed before a release: one translation cache for everybody on the PC
+## Saved translations belong to one person
 
-Saved translations (`dicts/<language>-vi.sqlite`, `<language>-<own language>.phrases.sqlite`) are shared by Guest and all accounts of one Windows user, as before this change. So:
+Owner decision, 2026-12-26: keep them apart, and let learners delete them. Implemented in a pull request on top of #73; not merged, not released. It must be in the release that contains #73. The Tech Lead's findings F6 (deletion of the shared files after an account change) and F7 (an answer that brought deleted translations back) of 2026-12-26 are corrected.
 
-- A sentence that one person looked up stays on the PC in readable form after they sign out, and another person who looks up the same text gets the saved result without a request and without a permission.
-- A withdrawal or sign-out does not delete it. Only removing the study language does, for everybody.
+| Files in `dicts/` | What | Who reads | Who writes |
+|---|---|---|---|
+| `<language>-en.sqlite3` | The WikDict download; says nothing about a learner | Everybody | The download |
+| `people/guest/`, `people/account-<id>/` | Words and sentences answered by the online service | That person | That person's lookups |
+| `<language>-vi.sqlite`, `*.phrases.sqlite` directly in `dicts/` | Translations of versions up to 1.8.0, shared by everybody | Everybody, after their own | **Nobody** |
 
-This change does not separate, clear or migrate the cache.
+- Nobody can tell who looked up what in the old files. So they are not given to an account, not copied and not deleted by the app itself.
+- Two people who look up the same text each send it, each with their own permission.
+- **Settings** deletes the translations of the person using the app, and separately the old shared ones, with a warning that this is for everybody on the PC. Both ask first, and both belong to the person and the sign-in that pressed the button: after any change nothing is deleted. That check and the deletion are one step under the settings lock. A file that is in use is reported and can be tried again.
+- **A deletion also counts for lookups that are under way.** A lookup keeps the moment of its click (`Permit.clicked`). When the learner has deleted these translations since, the answer is still shown but not saved. This holds for all translations and for the removal of one language, per person, and it does not touch the permission. No lock is held while the network is used.
+- Only the known file names are deleted, with their SQLite sidecars (`-journal`, `-wal`, `-shm`). The sidecars of a database that could not be deleted stay, because SQLite may need them.
+- **Removing a study language** deletes the English file and the learner's own translations of it. The old shared files and those of other people stay.
+- Sign-out and a withdrawal delete nothing, as the notice says.
+- After going back to 1.8.0, the old files work and the new folders are not read.
 
-**Proposed design. Backlog, not implemented:**
-
-- WikDict dictionary data may stay shared; it says nothing about a learner.
-- Word translations and sentence translations that came from the online service are kept apart for each account and for Guest.
-- Settings gets a function that clears the learner's saved translations.
-- The present cache does not say who looked something up. It needs a safe migration: its entries must not be given to whichever account is signed in, and must not be deleted silently.
+**What this does not solve:** the files are not encrypted. Somebody who uses the same Windows account can still open the files of another person on purpose.
 
 ## Together with PR #72
 
@@ -87,7 +92,7 @@ PR #72 owns `app/sync_notice.py`, the notice about sync at sign-in. This change 
 - **New installation:** nothing is sent during setup. With Vietnamese as own language there is no dictionary file, so learners type a meaning or allow online translation at their first lookup. Setup says so.
 - **Update from v1.8.0:** v1.8.0 looked up online without asking. After the update nobody has given permission, so the first lookup that finds nothing on this PC opens the notice and sends nothing before a yes. Saved translations keep working.
 - With English as own language the WikDict file works as before.
-- Removing a study language deletes its dictionary and saved translations, as before. Both languages now say so.
+- Removing a study language deletes its dictionary and the learner's own saved translations. Both languages now say so.
 
 The WikDict file download, the GitHub update check and the AI features are unchanged.
 
@@ -101,6 +106,6 @@ Set `dictionary.ONLINE_LOOKUP_ENABLED` to `False` and release. Learners then see
 
 ## Before a release
 
-- The Owner decides about the shared translation cache above.
+- Saved translations apart for each person are in the same release.
 - Check on Windows and in the packaged EXE.
 - When the provider answers, or its Terms change, check the notice against them. Raise `NOTICE_VERSION` when learners need to be asked again.

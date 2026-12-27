@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tkinter as tk
 import webbrowser
+from tkinter import messagebox
 
 import config
 import dictionary
@@ -48,12 +49,14 @@ def _screen_is_locked(widget: tk.Misc) -> bool:
 # ---------- the notice ----------
 
 
+def _person(who: str) -> str:
+    if who == online_translation.GUEST:
+        return config.ui("chế độ Khách", "Guest")
+    return config.ui("tài khoản này", "this account")
+
+
 def _paragraphs(who: str) -> tuple:
-    person = (
-        config.ui("chế độ Khách", "Guest")
-        if who == online_translation.GUEST
-        else config.ui("tài khoản này", "this account")
-    )
+    person = _person(who)
     return (
         config.ui(
             "MyMemory là dịch vụ dịch trực tuyến của một công ty khác. App chỉ dùng dịch vụ "
@@ -210,7 +213,7 @@ def run_lookup(widget: tk.Misc, work, on_success, on_error, still_wanted=lambda:
     this click: after a change of either, nothing is asked, sent or shown for it. After a
     withdrawal, only a result that was found on this PC is still shown.
     """
-    asked_by = online_translation.context()
+    asked_by, clicked = online_translation.context(), online_translation.moment()
 
     def start(permit, may_ask: bool):
         def succeeded(value):
@@ -240,7 +243,7 @@ def run_lookup(widget: tk.Misc, work, on_success, on_error, still_wanted=lambda:
     def answered(error):
         if not widget.winfo_exists():
             return
-        permit = online_translation.permit(asked_by)
+        permit = online_translation.permit(asked_by, clicked)
         if permit is not None and still_wanted():
             start(permit, False)
         elif online_translation.context() != asked_by:
@@ -248,7 +251,7 @@ def run_lookup(widget: tk.Misc, work, on_success, on_error, still_wanted=lambda:
         else:
             on_error(error)
 
-    start(online_translation.permit(asked_by), True)
+    start(online_translation.permit(asked_by, clicked), True)
 
 
 # ---------- Settings ----------
@@ -274,6 +277,56 @@ def add_settings(parent: tk.Misc) -> None:
             text = _not_saved_text(False)
         draw(text)
 
+    def clear(asked_by, question: str, delete):
+        if not messagebox.askyesno(
+            config.ui("Xóa bản dịch", "Delete translations"), question, parent=body
+        ):
+            return
+        text = ""
+        try:
+            delete(asked_by)
+        except dictionary.DictionaryError:
+            text = config.ui(
+                "Tài khoản đang dùng đã thay đổi, nên app chưa xóa gì.",
+                "The account in use has changed, so nothing was deleted.",
+            )
+        except OSError:
+            text = config.ui(
+                "Chưa xóa được hết các bản dịch. Hãy thử lại sau.",
+                "Not all translations could be deleted. Try again later.",
+            )
+        draw(text)
+
+    def clear_own():
+        asked_by = online_translation.context()
+        person = _person(asked_by.owner)
+        clear(
+            asked_by,
+            config.ui(
+                f"Xóa các bản dịch đã lưu của {person} trên máy này?\n\nTừ vựng và tiến độ học "
+                "vẫn còn. Bạn có thể không lấy lại được các bản dịch. Nội dung đã gửi cho "
+                "MyMemory không bị xóa.",
+                f"Delete the translations saved for {person} on this PC?\n\nYour words and "
+                "progress stay. You may not be able to get the translations back. Text already "
+                "sent to MyMemory is not deleted.",
+            ),
+            dictionary.clear_own_translations,
+        )
+
+    def clear_shared():
+        clear(
+            online_translation.context(),
+            config.ui(
+                "Xóa các bản dịch từ phiên bản cũ cho mọi người dùng app trên máy này?\n\n"
+                "Từ vựng và tiến độ học vẫn còn. Có thể không lấy lại được các bản dịch. Nội "
+                "dung đã gửi cho MyMemory không bị xóa.",
+                "Delete the translations of older versions for everybody who uses the app on "
+                "this PC?\n\nWords and progress stay. You may not be able to get the "
+                "translations back. Text already sent to MyMemory is not deleted.",
+            ),
+            dictionary.clear_shared_translations,
+        )
+
     def draw(trouble: str = ""):
         if not body.winfo_exists():
             return
@@ -287,6 +340,11 @@ def add_settings(parent: tk.Misc) -> None:
             ui_foundation.ctk_label(body, text, size=11, muted=True, wraplength=420).pack(
                 anchor="w", pady=(6, 0)
             )
+
+        def button(label, command):
+            ui_foundation.ctk_secondary_button(
+                body, label, command, height=34, font_size=12
+            ).pack(anchor="w", pady=(8, 0))
 
         if enabled:
             chosen = tk.BooleanVar(value=allowed)
@@ -317,21 +375,25 @@ def add_settings(parent: tk.Misc) -> None:
             )
         note(
             config.ui(
-                "Các bản dịch đã lưu trên máy vẫn dùng được. Lựa chọn này chỉ lưu trên máy "
-                "này, riêng cho chế độ Khách và từng tài khoản.",
-                "Translations saved on this PC keep working. This choice stays on this PC, "
-                "separately for Guest and for each account.",
+                "Các bản dịch đã lưu trên máy vẫn dùng được. Lựa chọn này và các bản dịch mới "
+                "chỉ lưu trên máy này, riêng cho chế độ Khách và từng tài khoản.",
+                "Translations saved on this PC keep working. This choice and new translations "
+                "stay on this PC, separately for Guest and for each account.",
             )
         )
         if allowed and not enabled:
             note(config.ui("Bạn đã cho phép trước đây.", "You gave permission earlier."))
-            ui_foundation.ctk_secondary_button(
-                body,
-                config.ui("Rút lại quyền", "Withdraw permission"),
-                withdraw,
-                height=34,
-                font_size=12,
-            ).pack(anchor="w", pady=(8, 0))
+            button(config.ui("Rút lại quyền", "Withdraw permission"), withdraw)
+        if dictionary.has_own_translations():
+            button(config.ui("Xóa bản dịch của tôi", "Delete my translations"), clear_own)
+        if dictionary.has_shared_translations():
+            note(
+                config.ui(
+                    "Các bản dịch từ phiên bản cũ được dùng chung cho mọi người trên máy này.",
+                    "Translations of older versions are shared by everybody on this PC.",
+                )
+            )
+            button(config.ui("Xóa bản dịch cũ", "Delete old translations"), clear_shared)
         ui_foundation.ctk_text_button(
             body,
             config.ui("Về dịch trực tuyến", "About online translation"),
